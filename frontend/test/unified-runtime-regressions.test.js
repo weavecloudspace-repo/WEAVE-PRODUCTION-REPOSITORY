@@ -60,5 +60,5 @@ test("remembered browser and standalone PWA sessions resume before login", async
   assert.match(login, /authService\.bootstrapSession\(\)/);
   assert.match(login, /isRestoringSession/);
   assert.match(login, /resolvePostLoginRoute\(data, role\)/);
-  assert.match(authService, /authRefreshCoordinator\.refresh\(\)/);
+  assert.match(authService, /authRefreshCoordinator\.refresh\(\{ trigger: "bootstrap" \}\)/);
 });
