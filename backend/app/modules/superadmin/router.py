@@ -43,9 +43,7 @@ router = APIRouter(prefix="/superadmin", tags=["Superadmin"])
 SuperadminActor: TypeAlias = Annotated[SuperAdmin, Depends(get_current_superadmin)]
 
 
-@router.post(
-    "/maintenance/results/reconcile", response_model=ExistingResultReconciliationResponse
-)
+@router.post("/maintenance/results/reconcile", response_model=ExistingResultReconciliationResponse)
 async def reconcile_existing_results(
     payload: ExistingResultReconciliationRequest,
     db: DbSession,
