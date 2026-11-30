@@ -654,13 +654,13 @@ const requestRefresh = async (operation) => {
 };
 
 const tokenIdentity = (token) => decodeTokenPayload(token)?.sid || null;
-const authChannel = typeof window.BroadcastChannel === "function"
+const authChannel = typeof globalThis.window?.BroadcastChannel === "function"
   ? new window.BroadcastChannel("weave:auth:coordination:v1")
   : null;
 
 export const authRefreshCoordinator = createAuthRefreshCoordinator({
   storage: localStorage,
-  locks: window.navigator?.locks,
+  locks: globalThis.window?.navigator?.locks,
   uuid: () => globalThis.crypto.randomUUID(),
   getToken: authSession.getToken,
   getIdentity: tokenIdentity,
@@ -687,7 +687,7 @@ export const authRefreshCoordinator = createAuthRefreshCoordinator({
   },
   channel: authChannel,
 });
-window.addEventListener("storage", (event) => {
+globalThis.window?.addEventListener("storage", (event) => {
   if (event.key === AUTH_SYNC_KEY) authRefreshCoordinator.syncSession();
 });
 const refreshAccessToken = (options) => authRefreshCoordinator.refresh(options);
@@ -851,9 +851,9 @@ export const api = {
     request(endpoint, { method: "DELETE", ...options }),
 };
 
-authRefreshCoordinator.syncSession();
+if (typeof window !== "undefined") authRefreshCoordinator.syncSession();
 const initialToken = authSession.getToken();
-if (initialToken) {
+if (initialToken && typeof window !== "undefined") {
   scheduleAccessTokenRefresh(initialToken);
 }
 const resumeAuthentication = () => {
@@ -862,8 +862,8 @@ const resumeAuthentication = () => {
     refreshAccessToken().catch(handleRefreshFailure);
   }
 };
-window.addEventListener("online", resumeAuthentication);
-window.addEventListener("pageshow", resumeAuthentication);
+globalThis.window?.addEventListener("online", resumeAuthentication);
+globalThis.window?.addEventListener("pageshow", resumeAuthentication);
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) resumeAuthentication();

@@ -32,12 +32,8 @@ async def test_receipt_round_trip_and_operation_isolation(monkeypatch):
     )
     assert "replacement-secret" not in next(iter(values.values()))
     assert await refresh_recovery.recover_refresh_token(**args) == "replacement-secret"
-    assert await refresh_recovery.recover_refresh_token(
-        **{**args, "operation_id": uuid4()}
-    ) is None
-    assert await refresh_recovery.recover_refresh_token(
-        **{**args, "session_id": uuid4()}
-    ) is None
+    assert await refresh_recovery.recover_refresh_token(**{**args, "operation_id": uuid4()}) is None
+    assert await refresh_recovery.recover_refresh_token(**{**args, "session_id": uuid4()}) is None
 
 
 @pytest.mark.asyncio

@@ -54,9 +54,7 @@ def rotation(monkeypatch):
         AuthSessionService, "_claims_from_session", AsyncMock(return_value={"sub": "actor"})
     )
     monkeypatch.setattr(AuthSessionService, "_announce_revocation", AsyncMock())
-    monkeypatch.setattr(
-        session_service.SecurityAlertService, "notify_refresh_token_reuse", Mock()
-    )
+    monkeypatch.setattr(session_service.SecurityAlertService, "notify_refresh_token_reuse", Mock())
     monkeypatch.setattr(AuthSessionRepository, "touch_session", AsyncMock())
     monkeypatch.setattr(AuthSessionRepository, "mark_session_compromised", AsyncMock())
     monkeypatch.setattr(AuthRefreshTokenRepository, "mark_reuse_detected", AsyncMock())
@@ -64,9 +62,7 @@ def rotation(monkeypatch):
     monkeypatch.setattr(
         AuthRefreshTokenRepository, "get_by_hash", AsyncMock(return_value=replacement)
     )
-    monkeypatch.setattr(
-        AuthRefreshTokenRepository, "get_predecessor", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(AuthRefreshTokenRepository, "get_predecessor", AsyncMock(return_value=None))
     monkeypatch.setattr(
         AuthRefreshTokenRepository, "create_refresh_token", AsyncMock(return_value=replacement)
     )
@@ -128,7 +124,10 @@ async def test_redis_failure_does_not_consume_original_token(rotation, monkeypat
     )
     with pytest.raises(AppException) as error:
         await AuthSessionService.rotate_refresh_token(
-            db, background_tasks=BackgroundTasks(), refresh_token="old-token", idempotency_key=uuid4()
+            db,
+            background_tasks=BackgroundTasks(),
+            refresh_token="old-token",
+            idempotency_key=uuid4(),
         )
     assert error.value.status_code == 503
     assert old.refresh_operation_id is None
@@ -147,7 +146,10 @@ async def test_recovery_cannot_return_consumed_replacement(rotation):
 
     with pytest.raises(UnauthorizedException):
         await AuthSessionService.rotate_refresh_token(
-            db, background_tasks=BackgroundTasks(), refresh_token="old-token", idempotency_key=operation
+            db,
+            background_tasks=BackgroundTasks(),
+            refresh_token="old-token",
+            idempotency_key=operation,
         )
 
     AuthRefreshTokenRepository.create_refresh_token.assert_not_awaited()
