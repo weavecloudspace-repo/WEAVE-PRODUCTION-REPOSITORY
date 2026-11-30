@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { installBrowserHarness } from "../support/browserHarness.js";
+import { createJwt, installBrowserHarness } from "../support/browserHarness.js";
 
 class FakeWebSocket {
   static instances = [];
@@ -216,4 +216,23 @@ test("WebSocket construction failure cannot interrupt the REST application", asy
 
   assert.doesNotThrow(() => client.start());
   assert.equal(harness.window.__timers.size, 1);
+});
+
+
+test("membership identity changes replace rather than reauthenticate the socket", async () => {
+  const { client, setToken } = await setup();
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const first = createJwt({ sid: "session-a", sub: "a", tenant_id: "school-a", exp });
+  const second = createJwt({ sid: "session-b", sub: "b", tenant_id: "school-b", exp });
+  setToken(first);
+  client.start();
+  const socket = FakeWebSocket.instances[0];
+  socket.open();
+  socket.receive({ type: "connection.ready" });
+  setToken(second);
+  assert.equal(socket.closeCalls.length, 1);
+  assert.equal(FakeWebSocket.instances.length, 2);
+  const replacement = FakeWebSocket.instances[1];
+  replacement.open();
+  assert.deepEqual(replacement.sent[0], { type: "auth", access_token: second });
 });

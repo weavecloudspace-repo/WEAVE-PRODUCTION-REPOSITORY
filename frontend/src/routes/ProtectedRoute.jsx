@@ -38,6 +38,8 @@ function RestoringSessionScreen() {
 function ProtectedRoute() {
   const location = useLocation();
   const [bootstrapDone, setBootstrapDone] = useState(false);
+  const [accessToken, setAccessToken] = useState(() => authSession.getToken());
+  useEffect(() => authSession.subscribeToken(setAccessToken), []);
   const [bootstrapError, setBootstrapError] = useState(null);
   const [bootstrapVersion, setBootstrapVersion] = useState(0);
 
@@ -122,9 +124,10 @@ function ProtectedRoute() {
     return <RestoringSessionScreen />;
   }
 
-  const payload = getValidTokenPayload();
+  const payload = accessToken ? getValidTokenPayload() : null;
 
   if (!payload) {
+    if (authSession.getToken() || authSession.getUser()) return <RestoringSessionScreen />;
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 

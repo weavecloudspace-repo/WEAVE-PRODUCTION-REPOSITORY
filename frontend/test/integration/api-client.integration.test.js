@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  createJwt,
   importFreshApi,
   installBrowserHarness,
   jsonResponse,
@@ -224,4 +225,31 @@ test("a failed refresh clears the session and dispatches login navigation", asyn
   assert.equal(authSession.getToken(), null);
   assert.equal(authSession.getUser(), null);
   assert.deepEqual(navigation, { path: "/login" });
+});
+
+
+test("a delayed 401 reuses a newer access token rather than rotating again", async () => {
+  let releaseLate;
+  const newToken = createJwt({ sid: "s1", exp: Math.floor(Date.now() / 1000) + 300 });
+  const oldToken = createJwt({ sid: "s1", exp: Math.floor(Date.now() / 1000) - 1 });
+  let refreshCalls = 0;
+  const delayed = new Promise((resolve) => { releaseLate = resolve; });
+  installBrowserHarness({ fetchImpl: async (url, init) => {
+    if (String(url).endsWith("/auth/refresh")) {
+      refreshCalls += 1;
+      return jsonResponse(200, { access_token: newToken });
+    }
+    if (init.headers.Authorization === `Bearer ${oldToken}`) {
+      if (String(url).endsWith("/late")) return delayed;
+      return jsonResponse(401, { detail: "expired" });
+    }
+    return jsonResponse(200, { ok: true });
+  } });
+  const { api, authSession } = await importFreshApi();
+  authSession.setToken(oldToken);
+  const late = api.get("/late");
+  await api.get("/early");
+  releaseLate(jsonResponse(401, { detail: "expired" }));
+  await late;
+  assert.equal(refreshCalls, 1);
 });

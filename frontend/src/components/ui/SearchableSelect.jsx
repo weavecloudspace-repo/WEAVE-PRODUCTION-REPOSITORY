@@ -9,6 +9,8 @@ import {
 import { createPortal } from "react-dom";
 
 import { cn } from "../../utils/cn";
+import { isScrollbarPointer } from "./floatingMenuPosition";
+import { useFloatingMenu } from "./useFloatingMenu";
 
 const optionText = (option) =>
   [
@@ -65,9 +67,14 @@ function SearchableSelect({
   const id = useId();
   const containerRef = useRef(null);
   const searchRef = useRef(null);
+  const triggerRef = useRef(null);
+  const panelRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const mobile = useMobileViewport();
+  const { host, isModalHost, placement } = useFloatingMenu({
+    anchorRef: triggerRef, panelRef, open, matchAnchor: true, maxHeight: 320,
+  });
 
   const normalizedValue = String(value ?? "");
   const selected = useMemo(
@@ -86,13 +93,21 @@ function SearchableSelect({
       return undefined;
     }
 
-    const frame = window.requestAnimationFrame(() => searchRef.current?.focus());
+    if (!host) return undefined;
+    const frame = window.requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
     const closeOnEscape = (event) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+      }
     };
     const closeOnOutsideClick = (event) => {
       if (mobile) return;
-      if (!containerRef.current?.contains(event.target)) setOpen(false);
+      const scrollContainer = containerRef.current?.closest("[data-modal-scroll-container]");
+      if (isScrollbarPointer(event, scrollContainer)) return;
+      if (!containerRef.current?.contains(event.target) && !panelRef.current?.contains(event.target)) setOpen(false);
     };
 
     document.addEventListener("keydown", closeOnEscape);
@@ -102,35 +117,44 @@ function SearchableSelect({
       document.removeEventListener("keydown", closeOnEscape);
       document.removeEventListener("pointerdown", closeOnOutsideClick);
     };
-  }, [mobile, open]);
+  }, [host, mobile, open]);
 
   const selectOption = (option) => {
     if (option.disabled) return;
     onChange?.(String(option.value));
     setOpen(false);
     setQuery("");
+    triggerRef.current?.focus({ preventScroll: true });
   };
 
   const panel = (
     <div
+      ref={panelRef}
+      data-modal-popover="true"
       id={`${id}-listbox`}
       role="listbox"
       aria-label={label || placeholder}
+      onClick={(event) => event.stopPropagation()}
+      style={mobile ? undefined : { ...placement, visibility: placement ? "visible" : "hidden" }}
       className={cn(
-        "overflow-hidden border border-border bg-surface shadow-xl",
+        "flex min-h-0 flex-col overflow-hidden border border-border bg-surface shadow-xl",
+        isModalHost ? "absolute" : "fixed",
         mobile
-          ? "fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[120] max-h-[72dvh] rounded-[1.4rem]"
-          : "absolute left-0 right-0 top-[calc(100%+0.45rem)] z-[80] max-h-80 rounded-2xl",
+          ? "inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[120] max-h-[min(72dvh,calc(100%_-_1.5rem))] rounded-[1.4rem]"
+          : "z-[120] max-h-80 rounded-2xl",
       )}
     >
-      <div className="flex items-center justify-between border-b border-border px-3 py-3 md:hidden">
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-3 md:hidden">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-text">{label || placeholder}</p>
           <p className="mt-0.5 text-xs text-text-muted">Search and choose one option</p>
         </div>
         <button
           type="button"
-          onClick={() => setOpen(false)}
+          onClick={() => {
+            setOpen(false);
+            triggerRef.current?.focus({ preventScroll: true });
+          }}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-text-muted transition hover:bg-surface-muted hover:text-text"
           aria-label="Close options"
         >
@@ -139,7 +163,7 @@ function SearchableSelect({
       </div>
 
       {searchable ? (
-        <div className="border-b border-border p-3">
+        <div className="shrink-0 border-b border-border p-3">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-faint" />
             <input
@@ -155,7 +179,7 @@ function SearchableSelect({
         </div>
       ) : null}
 
-      <div className="max-h-[52dvh] overflow-y-auto overscroll-contain p-2 md:max-h-64">
+      <div data-floating-options="true" className="min-h-0 max-h-[52dvh] overflow-y-auto overscroll-contain p-2 md:max-h-64">
         {filteredOptions.length ? (
           filteredOptions.map((option) => {
             const isSelected = String(option.value) === normalizedValue;
@@ -217,6 +241,7 @@ function SearchableSelect({
             buttonClassName,
           )}
           disabled={disabled}
+          ref={triggerRef}
           role="combobox"
           aria-expanded={open}
           aria-controls={`${id}-listbox`}
@@ -241,7 +266,6 @@ function SearchableSelect({
             <X className="h-3.5 w-3.5" />
           </button>
         ) : null}
-        {!mobile && open ? panel : null}
       </div>
 
       {name ? <input type="hidden" name={name} value={normalizedValue} /> : null}
@@ -250,18 +274,24 @@ function SearchableSelect({
       ) : null}
       {error ? <span className="mt-1 block text-xs text-error">{error}</span> : null}
 
-      {mobile && open && typeof document !== "undefined"
+      {open && host
         ? createPortal(
             <>
-              <button
-                type="button"
-                aria-label="Close options"
-                className="fixed inset-0 z-[110] bg-slate-950/45 backdrop-blur-[1px]"
-                onClick={() => setOpen(false)}
-              />
+              {mobile && (
+                <button
+                  type="button"
+                  aria-label="Close options"
+                  className={cn("inset-0 z-[110] bg-slate-950/45 backdrop-blur-[1px]", isModalHost ? "absolute" : "fixed")}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setOpen(false);
+                    triggerRef.current?.focus({ preventScroll: true });
+                  }}
+                />
+              )}
               {panel}
             </>,
-            document.body,
+            host,
           )
         : null}
     </div>

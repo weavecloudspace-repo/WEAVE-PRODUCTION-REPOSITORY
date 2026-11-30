@@ -17,6 +17,9 @@ function MembershipScopeGuard({ role }) {
   const expectedActorType = normalizedRole === "parent" ? "parent" : "teacher";
 
   if (!payload) {
+    // The protected parent owns restoration; never enter a scoped workspace
+    // or redirect merely because an access token is waiting to be refreshed.
+    if (authSession.getToken() || authSession.getUser()) return null;
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 

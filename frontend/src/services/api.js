@@ -1,3 +1,9 @@
+import {
+  AUTH_SYNC_KEY,
+  createAuthRefreshCoordinator,
+  SessionChangedError,
+} from "./authRefreshCoordinator.js";
+
 const DEFAULT_API_URL =
   import.meta.env.MODE === "development"
     ? "http://localhost:8080/api/v1"
@@ -34,7 +40,7 @@ const TECHNICAL_ERROR_PATTERN =
   /traceback|sql|sqlalchemy|asyncpg|psycopg|uuid|pydantic|stack trace|internal server error|syntax error/i;
 const REFRESH_BEFORE_EXPIRY_MS = 75 * 1000;
 
-let refreshPromise = null;
+let refreshRetryDelay = 2000;
 let refreshTimerId = null;
 const authTokenListeners = new Set();
 
@@ -164,9 +170,20 @@ const redirectToLogin = () => {
   );
 };
 
-const handleRefreshFailure = () => {
-  authSession.clear();
-  redirectToLogin();
+const handleRefreshFailure = (error) => {
+  if (error instanceof SessionChangedError || isAbortError(error)) return;
+  const status = error?.response?.status ?? error?.status;
+  if (status === 401) {
+    // The coordinator has already handled definitive refresh rejection.
+    return;
+  }
+  if (!authSession.getToken() && !authSession.getUser()) return;
+  clearRefreshTimer();
+  const retryDelay = refreshRetryDelay;
+  refreshRetryDelay = Math.min(refreshRetryDelay * 2, 30_000);
+  refreshTimerId = window.setTimeout(() => {
+    refreshAccessToken({ force: true, trigger: "retry" }).catch(handleRefreshFailure);
+  }, retryDelay);
 };
 
 const scheduleAccessTokenRefresh = (token) => {
@@ -183,7 +200,7 @@ const scheduleAccessTokenRefresh = (token) => {
   );
 
   refreshTimerId = window.setTimeout(() => {
-    refreshAccessToken().catch(handleRefreshFailure);
+    refreshAccessToken({ force: true, rejectedToken: token, trigger: "scheduled" }).catch(handleRefreshFailure);
   }, refreshInMs);
 };
 
@@ -420,6 +437,7 @@ export const authSession = {
       return;
     }
 
+    refreshRetryDelay = 2000;
     sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
     scheduleAccessTokenRefresh(token);
     notifyAuthTokenListeners(token);
@@ -614,41 +632,68 @@ const handleControlResponse = (response, data) => {
   }
 };
 
-const refreshAccessToken = async () => {
-  if (!refreshPromise) {
-    refreshPromise = fetch(`${API_BASE_URL}${AUTH_REFRESH_ENDPOINT}`, {
-      method: "POST",
-      headers: {
-        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
-      },
-      credentials: "include",
-    })
-      .then(async (response) => {
-        const data = await response.json().catch(() => ({}));
-        const responseHeaders = Object.fromEntries(response.headers.entries());
-
-        if (!response.ok) {
-          handleControlResponse(response, data);
-          throw createApiError(response, data, responseHeaders);
-        }
-
-        if (!data?.access_token) {
-          throw new Error("Refresh response did not include an access token.");
-        }
-
-        authSession.setToken(data.access_token, {
-          remember: getStoredRememberPreference(),
-        });
-
-        return data.access_token;
-      })
-      .finally(() => {
-        refreshPromise = null;
-      });
+const requestRefresh = async (operation, { trigger, isRetry }) => {
+  const response = await fetch(`${API_BASE_URL}${AUTH_REFRESH_ENDPOINT}`, {
+    method: "POST",
+    headers: {
+      [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      "Idempotency-Key": operation,
+      "X-Weave-Refresh-Client": "coordinator-v1",
+      "X-Weave-Refresh-Trigger": trigger,
+      "X-Weave-Refresh-Retry": isRetry ? "1" : "0",
+    },
+    credentials: "include",
+  });
+  const data = await response.json().catch(() => ({}));
+  const responseHeaders = Object.fromEntries(response.headers.entries());
+  if (!response.ok) {
+    handleControlResponse(response, data);
+    throw createApiError(response, data, responseHeaders);
   }
-
-  return refreshPromise;
+  if (!data?.access_token) {
+    throw new Error("Refresh response did not include an access token.");
+  }
+  return data.access_token;
 };
+
+const tokenIdentity = (token) => decodeTokenPayload(token)?.sid || null;
+const authChannel = typeof globalThis.window?.BroadcastChannel === "function"
+  ? new window.BroadcastChannel("weave:auth:coordination:v1")
+  : null;
+
+export const authRefreshCoordinator = createAuthRefreshCoordinator({
+  storage: localStorage,
+  locks: globalThis.window?.navigator?.locks,
+  uuid: () => globalThis.crypto.randomUUID(),
+  getToken: authSession.getToken,
+  getIdentity: tokenIdentity,
+  isFresh: (token) => {
+    const expiresAt = decodeTokenPayload(token)?.exp * 1000;
+    return Number.isFinite(expiresAt) && expiresAt > Date.now() + REFRESH_BEFORE_EXPIRY_MS;
+  },
+  transport: requestRefresh,
+  applyToken: (token) => authSession.setToken(token, {
+    remember: getStoredRememberPreference(),
+  }),
+  onRejected: () => {
+    authSession.clear();
+    redirectToLogin();
+  },
+  onSessionChanged: (loggedOut) => {
+    authSession.clearToken();
+    sessionStorage.removeItem(USER_KEY);
+    sessionStorage.removeItem(ROLE_KEY);
+    window.dispatchEvent(new Event("weave:dashboard-cache-clear"));
+    window.dispatchEvent(new CustomEvent(APP_NAVIGATE_EVENT, {
+      detail: { path: loggedOut ? "/login" : "/login?resume=1" },
+    }));
+  },
+  channel: authChannel,
+});
+globalThis.window?.addEventListener("storage", (event) => {
+  if (event.key === AUTH_SYNC_KEY) authRefreshCoordinator.syncSession();
+});
+const refreshAccessToken = (options) => authRefreshCoordinator.refresh(options);
 
 async function request(endpoint, options = {}, hasRetried = false) {
   const {
@@ -662,6 +707,8 @@ async function request(endpoint, options = {}, hasRetried = false) {
     ...restOptions
   } = options;
   const token = auth ? authSession.getToken() : null;
+  const requestEpoch = authRefreshCoordinator.capture();
+  if (auth && token) authRefreshCoordinator.assertTokenCurrent(token, requestEpoch);
   const hasBody = restOptions.body !== undefined && restOptions.body !== null;
   const isFormData =
     typeof FormData !== "undefined" && restOptions.body instanceof FormData;
@@ -713,6 +760,7 @@ async function request(endpoint, options = {}, hasRetried = false) {
       const canAttemptRefresh =
         response.status === 401 &&
         auth &&
+        Boolean(token) &&
         clearAuthOnUnauthorized &&
         !skipAuthRefresh &&
         !hasRetried &&
@@ -720,20 +768,30 @@ async function request(endpoint, options = {}, hasRetried = false) {
 
       if (canAttemptRefresh) {
         try {
-          await refreshAccessToken();
+          if (token) authRefreshCoordinator.assertTokenCurrent(token, requestEpoch);
+          else authRefreshCoordinator.assertCurrent(requestEpoch);
+          await refreshAccessToken({ rejectedToken: token, force: true, trigger: "unauthorized" });
+          // Never replay a request under a different account or tenant.
+          const currentToken = authSession.getToken();
+          if (tokenIdentity(token) && tokenIdentity(currentToken) !== tokenIdentity(token)) {
+            throw new SessionChangedError();
+          }
+          if (token) authRefreshCoordinator.assertTokenCurrent(token, requestEpoch);
+          else if (requestEpoch !== null) authRefreshCoordinator.assertCurrent(requestEpoch);
+          if (requestSignal?.aborted) throw new DOMException("Request aborted", "AbortError");
           return request(endpoint, options, true);
         } catch (refreshError) {
-          handleRefreshFailure();
+          handleRefreshFailure(refreshError);
           throw refreshError;
         }
       }
 
-      if (response.status === 401 && clearAuthOnUnauthorized) {
-        authSession.clear();
-      }
+      // Only definitive rejection by the refresh endpoint ends a session.
 
       throw createApiError(response, data, responseHeaders);
     }
+
+    if (auth && token) authRefreshCoordinator.assertTokenCurrent(token, requestEpoch);
 
     // Invalidate after the server confirms a write, including lifecycle actions.
     if (
@@ -796,7 +854,21 @@ export const api = {
     request(endpoint, { method: "DELETE", ...options }),
 };
 
+if (typeof window !== "undefined") authRefreshCoordinator.syncSession();
 const initialToken = authSession.getToken();
-if (initialToken) {
+if (initialToken && typeof window !== "undefined") {
   scheduleAccessTokenRefresh(initialToken);
+}
+const resumeAuthentication = (trigger) => {
+  authRefreshCoordinator.syncSession();
+  if (authSession.getToken() || authSession.getUser()) {
+    refreshAccessToken({ trigger }).catch(handleRefreshFailure);
+  }
+};
+globalThis.window?.addEventListener("online", () => resumeAuthentication("network_resume"));
+globalThis.window?.addEventListener("pageshow", () => resumeAuthentication("pageshow"));
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) resumeAuthentication("visibility");
+  });
 }

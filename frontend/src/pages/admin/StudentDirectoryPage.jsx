@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Archive,
+  ArrowLeft,
+  ArrowRight,
   Ban,
   BookOpen,
   ChevronLeft,
@@ -31,6 +33,7 @@ import {
   PersonIdentity,
 } from "../../components/people/PeopleDirectory";
 import StudentAccessCodeSlipModal from "../../components/students/StudentAccessCodeSlipModal";
+import PlacementImpactPreview, { PlacementPath } from "../../components/students/PlacementImpactPreview";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
@@ -540,79 +543,6 @@ function StudentCard({ student, expanded, onExpandedChange, ...actions }) {
   );
 }
 
-function ImpactPreview({ preview }) {
-  if (!preview) return null;
-  const subjectNames = (items) =>
-    items?.length ? items.map((item) => item.subject_name).join(", ") : "None";
-  return (
-    <div className="space-y-3 rounded-xl border border-warning/30 bg-warning-soft/40 p-4 text-sm">
-      <p className="font-semibold text-text">Placement impact preview</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <p className="text-xs font-semibold uppercase text-text-muted">Department / specialization</p>
-          <p className="mt-1 text-text-soft">
-            {preview.current_department || "None"} → {preview.destination_department || "None"}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs font-semibold uppercase text-text-muted">Ranking context</p>
-          <p className="mt-1 text-text-soft">
-            {preview.ranking_context_affected ? "Affected; replacement reporting may be required" : "Unchanged"}
-          </p>
-        </div>
-      </div>
-      <div>
-        <p className="text-xs font-semibold uppercase text-text-muted">Remain applicable</p>
-        <p className="mt-1 text-text-soft">{subjectNames(preview.subjects_remaining_applicable)}</p>
-      </div>
-      <div>
-        <p className="text-xs font-semibold uppercase text-text-muted">Become historical-only in destination</p>
-        <p className="mt-1 text-text-soft">{subjectNames(preview.subjects_becoming_historical_only)}</p>
-      </div>
-      <div>
-        <p className="text-xs font-semibold uppercase text-text-muted">Destination subjects without scores</p>
-        <p className="mt-1 text-text-soft">{subjectNames(preview.destination_subjects_without_scores)}</p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {preview.teacher_comment_requires_review ? <Badge variant="warning">Teacher comment needs review</Badge> : null}
-        {preview.report_card_affected ? <Badge variant="warning">Report card affected</Badge> : null}
-      </div>
-      {preview.warnings?.length ? (
-        <ul className="list-disc space-y-1 pl-5 text-text-soft">
-          {preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}
-        </ul>
-      ) : null}
-      {preview.result_impacts?.length > 0 && (
-        <div className="space-y-2 border-t border-border/70 pt-3">
-          <p className="font-semibold text-text">Academic result continuity</p>
-          {preview.result_impacts.map((item) => (
-            <div key={item.result_id} className="flex items-start justify-between gap-3 text-sm">
-              <span>{preview.subjects_remaining_applicable?.find(
-                (subject) => subject.curriculum_subject_id === item.curriculum_subject_id
-              )?.subject_name || item.curriculum_subject_id}</span>
-              <span className="text-right text-text-muted">
-                {item.status.toUpperCase()} · {item.action === "automatic"
-                  ? "Carry forward automatically"
-                  : item.action === "requires_confirmation"
-                    ? "Admin confirmation required"
-                    : item.action === "historical_only"
-                      ? "Preserve as historical"
-                      : "Review required"}
-                {item.reason ? ` — ${item.reason}` : ""}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      <p className="text-xs text-text-muted">
-        Original CBT/TMA attempts and assessment scores remain intact. Compatible draft results
-        follow same-level class reassignment; finalized results require explicit authorization.
-        Subjects not offered by the destination remain historical.
-      </p>
-    </div>
-  );
-}
-
 function StudentDirectoryPage() {
   const navigate = useNavigate();
   const { showSuccess, showError, showWarning } = useToast();
@@ -993,6 +923,7 @@ function StudentDirectoryPage() {
     setPlacementState({
       type,
       student,
+      step: "configure",
       preview: null,
       previewLoading: false,
       carryFinalizedResults: false,
@@ -1021,21 +952,62 @@ function StudentDirectoryPage() {
       .map((item) => ({ value: item.id, label: classLabel(item) }));
   }, [classes, placementState]);
 
+  const reassignmentOpen = ["class", "level"].includes(placementState?.type);
+  const reassignmentStep = placementState?.step || "configure";
+  const reassignmentTitle = placementState?.type === "class" ? "Reassign Class" : "Reassign Academic Level";
+  const reassignmentBusy = Boolean(busyId || placementState?.previewLoading);
+  const sourceClassId = placementState?.preview?.current_class_id ?? placementState?.student?.class_id;
+  const destinationClassId = placementState?.preview?.destination_class_id || placementState?.form?.target_class_id;
+  const reassignmentSource = classOptions.find((item) => item.value === sourceClassId)?.label
+    || (sourceClassId === placementState?.student?.class_id ? studentClassLabel(placementState?.student) : "Previous class");
+  const reassignmentDestination = classOptions.find((item) => item.value === destinationClassId)?.label || "Destination class";
+
   const updatePlacementForm = (field, value) => {
-    setPlacementState((current) => ({
-      ...current,
-      preview: null,
-      carryFinalizedResults: false,
-      form: {
-        ...current.form,
-        [field]: value,
-        ...(field === "target_academic_level_id" ? { target_class_id: "" } : {}),
-      },
-    }));
+    setPlacementState((current) => {
+      if (!current?.form || current.previewLoading) return current;
+      const isReassignment = ["class", "level"].includes(current.type);
+      return {
+        ...current,
+        preview: null,
+        carryFinalizedResults: false,
+        form: {
+          ...current.form,
+          ...(isReassignment ? { reason: "" } : {}),
+          [field]: value,
+          ...(field === "target_academic_level_id" ? { target_class_id: "" } : {}),
+        },
+      };
+    });
+    setFieldErrors((current) => ({ ...current, [field]: undefined }));
   };
 
-  const previewPlacement = async () => {
-    if (!placementState?.form) return;
+  const updateReassignmentReason = (reason) => {
+    setPlacementState((current) =>
+      current?.step === "reason"
+        ? { ...current, form: { ...current.form, reason } }
+        : current,
+    );
+    setFieldErrors((current) => ({ ...current, reason: undefined }));
+  };
+
+  const moveReassignmentStep = (from, to) => {
+    setPlacementState((current) => {
+      if (current?.step !== from || current.previewLoading || busyId) return current;
+      if (to !== "configure" && !current.preview) return current;
+      return { ...current, step: to };
+    });
+  };
+
+  const focusPlacementStep = useCallback((node) => {
+    if (!node) return;
+    const scrollContainer = node.closest("[data-modal-scroll-container]");
+    if (scrollContainer) scrollContainer.scrollTop = 0;
+    node.focus({ preventScroll: true });
+  }, []);
+
+  const previewPlacement = async (event) => {
+    event.preventDefault();
+    if (placementState?.step !== "configure" || placementState.previewLoading || busyId) return;
     const { student, form } = placementState;
     if (
       !form.target_academic_level_id ||
@@ -1047,7 +1019,12 @@ function StudentDirectoryPage() {
       showWarning("Choose the destination, session, term and effective date before previewing impact.");
       return;
     }
-    setPlacementState((current) => ({ ...current, previewLoading: true }));
+    setPlacementState((current) => ({
+      ...current,
+      preview: null,
+      carryFinalizedResults: false,
+      previewLoading: true,
+    }));
     try {
       const preview = await studentService.previewPlacementImpact(student.id, {
         target_academic_level_id: form.target_academic_level_id,
@@ -1056,16 +1033,23 @@ function StudentDirectoryPage() {
         academic_term_id: form.academic_term_id,
         effective_date: form.effective_date,
       });
-      setPlacementState((current) => ({ ...current, preview, previewLoading: false }));
+      setPlacementState((current) =>
+        current?.form === form
+          ? { ...current, preview, step: "preview", previewLoading: false }
+          : current,
+      );
     } catch (requestError) {
       showError(parseApiError(requestError, "Failed to preview placement impact.").message);
-      setPlacementState((current) => ({ ...current, previewLoading: false }));
+      setPlacementState((current) =>
+        current?.form === form ? { ...current, previewLoading: false } : current,
+      );
     }
   };
 
   const submitReassignment = async (event) => {
     event.preventDefault();
-    if (!placementState?.form || !placementState.preview) {
+    if (busyId) return;
+    if (placementState?.step !== "reason" || !placementState.preview) {
       showWarning("Review the placement impact preview before confirming reassignment.");
       return;
     }
@@ -1721,95 +1705,161 @@ function StudentDirectoryPage() {
       </Modal>
 
       <Modal
-        open={["class", "level"].includes(placementState?.type)}
-        title={placementState?.type === "class" ? "Reassign Class" : "Reassign Academic Level"}
-        description="Reassignment remains allowed when academic evidence exists. Review the impact before confirming."
-        onClose={() => !busyId && setPlacementState(null)}
-        closeOnOverlay={!busyId}
-      >
-        {placementState?.form ? (
-          <form onSubmit={submitReassignment} className="space-y-4">
-            <div className="rounded-xl bg-surface-muted/35 px-4 py-3 text-sm">
-              <p className="font-semibold text-text">{displayName(placementState.student)}</p>
-              <p className="mt-1 text-text-muted">Current placement: {studentClassLabel(placementState.student)}</p>
-            </div>
-            {placementState.type === "level" ? (
-              <SelectField
-                label="Destination academic level"
-                value={placementState.form.target_academic_level_id}
-                options={levelOptions.filter((item) => item.value !== placementState.student.academic_level_id)}
-                required
-                onChange={(value) => updatePlacementForm("target_academic_level_id", value)}
-              />
-            ) : null}
-            <SelectField
-              label="Destination class"
-              value={placementState.form.target_class_id}
-              options={placementClassOptions}
-              required
-              disabled={!placementState.form.target_academic_level_id}
-              onChange={(value) => updatePlacementForm("target_class_id", value)}
-            />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <SelectField
-                label="Academic session"
-                value={placementState.form.academic_session_id}
-                options={sessionOptions}
-                required
-                onChange={(value) => updatePlacementForm("academic_session_id", value)}
-              />
-              <Input
-                label="Effective date"
-                type="date"
-                value={placementState.form.effective_date}
-                required
-                onChange={(event) => updatePlacementForm("effective_date", event.target.value)}
-              />
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={placementState.previewLoading}
-              onClick={previewPlacement}
-            >
-              {placementState.previewLoading ? "Previewing..." : "Preview placement impact"}
-            </Button>
-            <ImpactPreview preview={placementState.preview} />
-            {placementState.type !== "level" &&
-              placementState.preview?.result_impacts?.some(
-                (result) => result.action === "requires_confirmation"
-              ) && (
-                <label className="flex items-start gap-2 rounded-lg border border-warning/40 p-3 text-sm">
-                  <input type="checkbox"
-                    checked={Boolean(placementState.carryFinalizedResults)}
-                    onChange={(event) => setPlacementState((state) => ({
-                      ...state, carryFinalizedResults: event.target.checked,
-                    }))}
-                  />
-                  <span>Authorize an audited classroom-ownership correction for compatible
-                    submitted, approved, or locked results. Existing scores, original
-                    assessment history and result statuses will not be changed.
-                    Leave unchecked to retain finalized results under the previous classroom.</span>
-                </label>
-              )}
-            <label className="block">
-              <span className="mb-1.5 block text-sm font-semibold text-text-soft">Mandatory reason</span>
-              <textarea
-                className="input-base min-h-24"
-                maxLength={500}
-                required
-                value={placementState.form.reason}
-                onChange={(event) => updatePlacementForm("reason", event.target.value)}
-              />
-              {fieldErrors.reason ? <p className="mt-1 text-xs text-error">{fieldErrors.reason}</p> : null}
-            </label>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" disabled={Boolean(busyId)} onClick={() => setPlacementState(null)}>Cancel</Button>
-              <Button type="submit" disabled={Boolean(busyId) || !placementState.preview}>
-                {busyId ? "Saving..." : "Confirm reassignment"}
+        open={reassignmentOpen}
+        title={reassignmentStep === "preview" ? "Placement Preview" : reassignmentStep === "reason" ? "Provide a Reason" : reassignmentTitle}
+        description={reassignmentStep === "preview"
+          ? "Step 2 of 3 · Review subject movement and academic impact."
+          : reassignmentStep === "reason"
+            ? "Step 3 of 3 · Record why this placement is being changed."
+            : "Step 1 of 3 · Choose the destination and effective date."}
+        className={reassignmentStep === "preview" ? "max-w-4xl" : "max-w-lg"}
+        onClose={() => !reassignmentBusy && setPlacementState(null)}
+        closeOnOverlay={!reassignmentBusy}
+        footer={reassignmentOpen ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {reassignmentStep !== "configure" && (
+              <Button
+                type="button"
+                variant="outline"
+                className="mr-auto"
+                disabled={reassignmentBusy}
+                onClick={() => moveReassignmentStep(reassignmentStep, reassignmentStep === "reason" ? "preview" : "configure")}
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
               </Button>
-            </div>
-          </form>
+            )}
+            {reassignmentStep !== "preview" && (
+              <Button type="button" variant="outline" disabled={reassignmentBusy} onClick={() => setPlacementState(null)}>
+                Cancel
+              </Button>
+            )}
+            {reassignmentStep === "configure" ? (
+              <Button type="submit" form="reassignment-configuration" disabled={reassignmentBusy}>
+                {placementState.previewLoading ? "Previewing..." : "Preview Placement"}
+              </Button>
+            ) : reassignmentStep === "preview" ? (
+              <Button type="button" disabled={reassignmentBusy || !placementState.preview} onClick={() => moveReassignmentStep("preview", "reason")}>
+                Continue <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            ) : (
+              <Button type="submit" form="reassignment-reason" disabled={reassignmentBusy || !placementState.preview || placementState.form.reason.trim().length < 3}>
+                {busyId ? "Saving..." : "Confirm Reassignment"}
+              </Button>
+            )}
+          </div>
+        ) : null}
+      >
+        {reassignmentOpen && placementState.form ? (
+          <div key={reassignmentStep} ref={focusPlacementStep} tabIndex={-1} className="outline-none">
+            {reassignmentStep === "configure" ? (
+              <form id="reassignment-configuration" onSubmit={previewPlacement} className="space-y-4">
+                <div className="rounded-xl border border-border bg-surface-muted/35 px-4 py-3 text-sm">
+                  <p className="font-semibold text-text">{displayName(placementState.student)}</p>
+                  <p className="mt-1 text-text-muted">Current placement: {studentClassLabel(placementState.student)}</p>
+                </div>
+                {placementState.type === "level" ? (
+                  <SelectField
+                    label="Destination academic level"
+                    value={placementState.form.target_academic_level_id}
+                    options={levelOptions.filter((item) => item.value !== placementState.student.academic_level_id)}
+                    required
+                    disabled={reassignmentBusy}
+                    error={fieldErrors.target_academic_level_id}
+                    onChange={(value) => updatePlacementForm("target_academic_level_id", value)}
+                  />
+                ) : null}
+                <SelectField
+                  label="Destination class"
+                  value={placementState.form.target_class_id}
+                  options={placementClassOptions}
+                  required
+                  disabled={reassignmentBusy || !placementState.form.target_academic_level_id}
+                  error={fieldErrors.target_class_id}
+                  onChange={(value) => updatePlacementForm("target_class_id", value)}
+                />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <SelectField
+                    label="Academic session"
+                    value={placementState.form.academic_session_id}
+                    options={sessionOptions}
+                    required
+                    disabled={reassignmentBusy}
+                    error={fieldErrors.academic_session_id}
+                    onChange={(value) => updatePlacementForm("academic_session_id", value)}
+                  />
+                  <Input
+                    label="Effective date"
+                    type="date"
+                    value={placementState.form.effective_date}
+                    required
+                    disabled={reassignmentBusy}
+                    error={fieldErrors.effective_date}
+                    onChange={(event) => updatePlacementForm("effective_date", event.target.value)}
+                  />
+                </div>
+              </form>
+            ) : reassignmentStep === "preview" ? (
+              <div className="space-y-4">
+                <PlacementImpactPreview
+                  preview={placementState.preview}
+                  studentName={displayName(placementState.student)}
+                  sourceClass={reassignmentSource}
+                  destinationClass={reassignmentDestination}
+                  effectiveDate={formatDate(placementState.form.effective_date)}
+                  reassignmentTitle={reassignmentTitle}
+                />
+                {placementState.type === "class" &&
+                  placementState.preview?.result_impacts?.some(
+                    (result) => result.action === "requires_confirmation",
+                  ) && (
+                    <label className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning-soft/20 p-3 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-1 shrink-0"
+                        checked={Boolean(placementState.carryFinalizedResults)}
+                        disabled={reassignmentBusy}
+                        onChange={(event) => setPlacementState((state) => ({
+                          ...state,
+                          carryFinalizedResults: event.target.checked,
+                        }))}
+                      />
+                      <span>
+                        <span className="block font-semibold text-text">Authorize finalized-result transfer</span>
+                        <span className="mt-1 block text-text-soft">Authorize an audited classroom-ownership correction for compatible submitted, approved, or locked results. Existing scores, original assessment history and result statuses will not be changed. Leave unchecked to retain finalized results under the previous classroom.</span>
+                      </span>
+                    </label>
+                  )}
+              </div>
+            ) : (
+              <form id="reassignment-reason" onSubmit={submitReassignment} className="space-y-4">
+                <PlacementPath
+                  studentName={displayName(placementState.student)}
+                  sourceClass={reassignmentSource}
+                  destinationClass={reassignmentDestination}
+                  effectiveDate={formatDate(placementState.form.effective_date)}
+                />
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-text-soft">Reason for reassignment (required)</span>
+                  <textarea
+                    className="input-base min-h-28 resize-y"
+                    maxLength={500}
+                    minLength={3}
+                    required
+                    disabled={reassignmentBusy}
+                    value={placementState.form.reason}
+                    placeholder="Explain why the student's placement is changing."
+                    aria-invalid={Boolean(fieldErrors.reason)}
+                    aria-describedby="reassignment-reason-feedback"
+                    onChange={(event) => updateReassignmentReason(event.target.value)}
+                  />
+                </label>
+                <div id="reassignment-reason-feedback" className="flex items-start justify-between gap-3 text-xs">
+                  {fieldErrors.reason ? <p role="alert" className="text-error">{fieldErrors.reason}</p> : <p className="text-text-muted">At least 3 characters. This reason is recorded for audit.</p>}
+                  <span className="shrink-0 text-text-muted">{placementState.form.reason.length}/500</span>
+                </div>
+              </form>
+            )}
+          </div>
         ) : null}
       </Modal>
 
