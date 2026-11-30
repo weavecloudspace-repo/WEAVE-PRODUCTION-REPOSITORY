@@ -998,9 +998,7 @@ class StudentAcademicRepository:
                     TeacherMembership.tenant_id == tenant_id,
                 ),
             )
-            .outerjoin(
-                TeacherAccount, TeacherAccount.id == TeacherMembership.teacher_account_id
-            )
+            .outerjoin(TeacherAccount, TeacherAccount.id == TeacherMembership.teacher_account_id)
             .outerjoin(
                 AcademicSession,
                 and_(
