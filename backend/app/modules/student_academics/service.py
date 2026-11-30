@@ -53,7 +53,11 @@ from app.modules.student_academics.models import (
     TeacherAssignmentLifecycleAudit,
     TeacherAssignmentState,
 )
-from app.modules.student_academics.repository import StudentAcademicRepository
+from app.modules.student_academics.repository import (
+    ResultResponseMetadata,
+    StudentAcademicRepository,
+    result_display_name,
+)
 from app.modules.student_academics.schemas import (
     AcademicSessionCreate,
     AcademicSessionDependencyPreview,
@@ -2513,46 +2517,23 @@ class StudentAcademicService:
             component_rows = await StudentAcademicRepository.list_result_component_scores(
                 db, result.tenant_id, result
             )
-        components = [
-            component_score_response(component, score) for component, score in component_rows
-        ]
-        teacher_name = None
-        if teacher is not None:
-            teacher_name = (
-                " ".join(
-                    part
-                    for part in [
-                        teacher.teacher_account.first_name,
-                        teacher.teacher_account.last_name,
-                    ]
-                    if part
-                )
-                or None
-            )
-        student_name = (
-            " ".join(part for part in [student.first_name, student.last_name] if part)
-            if student is not None
-            else None
-        ) or None
-        return StudentSubjectResultResponse(
-            id=result.id,
-            tenant_id=result.tenant_id,
-            student_id=result.student_id,
-            student_name=student_name,
+        metadata = ResultResponseMetadata(
+            student_name=(
+                result_display_name(student.first_name, student.last_name) if student else None
+            ),
             admission_number=student.admission_number if student else None,
-            class_id=result.class_id,
             class_name=classroom.academic_level_name if classroom else None,
             class_arm=classroom.arm if classroom else None,
-            subject_id=result.subject_id,
             subject_name=subject.name if subject else None,
             subject_code=subject.code if subject else None,
-            teacher_membership_id=result.teacher_membership_id,
-            teacher_name=teacher_name,
-            curriculum_subject_id=result.curriculum_subject_id,
-            teacher_assignment_id=result.teacher_assignment_id,
-            academic_session_id=result.academic_session_id,
+            teacher_name=(
+                result_display_name(
+                    teacher.teacher_account.first_name, teacher.teacher_account.last_name
+                )
+                if teacher is not None
+                else None
+            ),
             academic_session_name=session.name if session else None,
-            academic_term_id=result.academic_term_id,
             academic_term_name=(
                 term.name.value
                 if term and hasattr(term.name, "value")
@@ -2560,6 +2541,42 @@ class StudentAcademicService:
                 if term
                 else None
             ),
+        )
+        return StudentAcademicService._assemble_result_response(
+            result, metadata, component_rows, scheme
+        )
+
+    @staticmethod
+    def _assemble_result_response(
+        result: StudentSubjectResult,
+        metadata: ResultResponseMetadata,
+        component_rows,
+        scheme,
+    ) -> StudentSubjectResultResponse:
+        """Build a result response without performing database operations."""
+        components = [
+            component_score_response(component, score) for component, score in component_rows
+        ]
+        return StudentSubjectResultResponse(
+            id=result.id,
+            tenant_id=result.tenant_id,
+            student_id=result.student_id,
+            student_name=metadata.student_name,
+            admission_number=metadata.admission_number,
+            class_id=result.class_id,
+            class_name=metadata.class_name,
+            class_arm=metadata.class_arm,
+            subject_id=result.subject_id,
+            subject_name=metadata.subject_name,
+            subject_code=metadata.subject_code,
+            teacher_membership_id=result.teacher_membership_id,
+            teacher_name=metadata.teacher_name,
+            curriculum_subject_id=result.curriculum_subject_id,
+            teacher_assignment_id=result.teacher_assignment_id,
+            academic_session_id=result.academic_session_id,
+            academic_session_name=metadata.academic_session_name,
+            academic_term_id=result.academic_term_id,
+            academic_term_name=metadata.academic_term_name,
             assessment_scheme_id=result.assessment_scheme_id,
             assessment_scheme_name=scheme.name if scheme else "Assessment scheme",
             components=components,
@@ -3114,16 +3131,21 @@ class StudentAcademicService:
             has_grade=has_grade,
             finalized_only=finalized_only,
         )
+        if not rows:
+            return [], total
         component_rows = await StudentAcademicRepository.list_result_component_scores_batch(
             db, tenant_id, rows
         )
         schemes = await AssessmentRepository.get_schemes_by_id(
             db, tenant_id, {row.assessment_scheme_id for row in rows}
         )
+        metadata = await StudentAcademicRepository.get_result_listing_metadata(
+            db, tenant_id, {row.id for row in rows}
+        )
         return [
-            await StudentAcademicService._build_result_response(
-                db,
+            StudentAcademicService._assemble_result_response(
                 row,
+                metadata.get(row.id, ResultResponseMetadata()),
                 component_rows.get(row.id, []),
                 schemes.get(row.assessment_scheme_id),
             )
