@@ -632,28 +632,53 @@ const handleControlResponse = (response, data) => {
   }
 };
 
+const REFRESH_REQUEST_TIMEOUT_MS = 15_000;
+
 const requestRefresh = async (operation, { trigger, isRetry }) => {
-  const response = await fetch(`${API_BASE_URL}${AUTH_REFRESH_ENDPOINT}`, {
-    method: "POST",
-    headers: {
-      [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
-      "Idempotency-Key": operation,
-      "X-Weave-Refresh-Client": "coordinator-v1",
-      "X-Weave-Refresh-Trigger": trigger,
-      "X-Weave-Refresh-Retry": isRetry ? "1" : "0",
-    },
-    credentials: "include",
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = globalThis.setTimeout(() => {
+      const error = new Error("Authentication refresh timed out. Please retry.");
+      error.name = "RefreshTimeoutError";
+      error.retryable = true;
+      reject(error);
+      controller.abort();
+    }, REFRESH_REQUEST_TIMEOUT_MS);
   });
-  const data = await response.json().catch(() => ({}));
-  const responseHeaders = Object.fromEntries(response.headers.entries());
-  if (!response.ok) {
-    handleControlResponse(response, data);
-    throw createApiError(response, data, responseHeaders);
+  const execute = async () => {
+    const response = await fetch(`${API_BASE_URL}${AUTH_REFRESH_ENDPOINT}`, {
+      method: "POST",
+      headers: {
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        "Idempotency-Key": operation,
+        "X-Weave-Refresh-Client": "coordinator-v1",
+        "X-Weave-Refresh-Trigger": trigger,
+        "X-Weave-Refresh-Retry": isRetry ? "1" : "0",
+      },
+      credentials: "include",
+      signal: controller.signal,
+    });
+    const data = await response.json().catch((error) => {
+      if (controller.signal.aborted) throw error;
+      return {};
+    });
+    if (controller.signal.aborted) throw new Error("Refresh response arrived after its deadline.");
+    const responseHeaders = Object.fromEntries(response.headers.entries());
+    if (!response.ok) {
+      handleControlResponse(response, data);
+      throw createApiError(response, data, responseHeaders);
+    }
+    if (!data?.access_token) {
+      throw new Error("Refresh response did not include an access token.");
+    }
+    return data.access_token;
+  };
+  try {
+    return await Promise.race([execute(), deadline]);
+  } finally {
+    globalThis.clearTimeout(timer);
   }
-  if (!data?.access_token) {
-    throw new Error("Refresh response did not include an access token.");
-  }
-  return data.access_token;
 };
 
 const tokenIdentity = (token) => decodeTokenPayload(token)?.sid || null;
@@ -760,7 +785,7 @@ async function request(endpoint, options = {}, hasRetried = false) {
       const canAttemptRefresh =
         response.status === 401 &&
         auth &&
-        Boolean(token) &&
+        (Boolean(token) || method === "GET") &&
         clearAuthOnUnauthorized &&
         !skipAuthRefresh &&
         !hasRetried &&
@@ -777,7 +802,7 @@ async function request(endpoint, options = {}, hasRetried = false) {
             throw new SessionChangedError();
           }
           if (token) authRefreshCoordinator.assertTokenCurrent(token, requestEpoch);
-          else if (requestEpoch !== null) authRefreshCoordinator.assertCurrent(requestEpoch);
+          else authRefreshCoordinator.assertCurrent(requestEpoch);
           if (requestSignal?.aborted) throw new DOMException("Request aborted", "AbortError");
           return request(endpoint, options, true);
         } catch (refreshError) {

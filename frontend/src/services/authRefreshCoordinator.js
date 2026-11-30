@@ -1,6 +1,19 @@
 // One logical refresh and one cookie-mutating operation per browser origin.
 export const AUTH_SYNC_KEY = "weave:auth:coordination:v1";
 const LOCK_NAME = "weave:auth:cookie-mutation:v1";
+const INVALID_EPOCH = Symbol("invalid coordination record");
+const COMPLETED_OPERATION_TTL_MS = 30_000;
+
+const optionalString = (value) => value == null || (typeof value === "string" && value.length > 0);
+const validRecord = (value) => value && typeof value === "object" && !Array.isArray(value)
+  && Object.hasOwn(value, "epoch") && Object.hasOwn(value, "sid") && Object.hasOwn(value, "pending")
+  && ["epoch", "sid", "pending", "revision"].every((field) => optionalString(value[field]))
+  && (value.loggedOut === undefined || typeof value.loggedOut === "boolean")
+  && (value.completed === undefined || value.completed === null || (
+    typeof value.completed === "object"
+    && typeof value.completed.operation === "string" && value.completed.operation.length > 0
+    && Number.isFinite(value.completed.at)
+  ));
 
 export class SessionChangedError extends Error {
   constructor() {
@@ -25,8 +38,15 @@ export function createAuthRefreshCoordinator({
   let inFlight = null;
   let knownEpoch = null;
   const read = () => {
-    const raw = storage.getItem(AUTH_SYNC_KEY);
-    return raw ? JSON.parse(raw) : { epoch: null, sid: null, pending: null };
+    try {
+      const raw = storage.getItem(AUTH_SYNC_KEY);
+      if (raw == null) return { epoch: null, sid: null, pending: null };
+      const parsed = JSON.parse(raw);
+      if (validRecord(parsed)) return parsed;
+    } catch {
+      // Storage is client-controlled. Never infer a valid session from corrupt state.
+    }
+    return { epoch: INVALID_EPOCH, sid: null, pending: null, loggedOut: true, invalid: true };
   };
   const write = (value) => {
     storage.setItem(AUTH_SYNC_KEY, JSON.stringify(value));
@@ -40,7 +60,7 @@ export function createAuthRefreshCoordinator({
     return locks.request(LOCK_NAME, { mode: "exclusive" }, operation);
   };
   const capture = () => read().epoch;
-  const isCurrent = (epoch) => capture() === epoch;
+  const isCurrent = (epoch) => epoch !== INVALID_EPOCH && capture() === epoch;
   const assertCurrent = (epoch) => {
     if (!isCurrent(epoch)) throw new SessionChangedError();
   };
@@ -61,7 +81,11 @@ export function createAuthRefreshCoordinator({
     const localIdentity = getIdentity(getToken());
     const changed = knownEpoch !== state.epoch;
     knownEpoch = state.epoch;
-    if ((changed || state.loggedOut || (state.sid && localIdentity && state.sid !== localIdentity)) && (localIdentity || getToken())) {
+    if (state.invalid) {
+      if (changed || getToken()) onSessionChanged(true);
+      return;
+    }
+    if (changed || (getToken() && (state.loggedOut || (state.sid && localIdentity !== state.sid)))) {
       if (state.loggedOut || !state.sid || localIdentity !== state.sid) {
         onSessionChanged(Boolean(state.loggedOut));
       }
@@ -90,12 +114,21 @@ export function createAuthRefreshCoordinator({
   }
 
   function refresh({ rejectedToken, force = false, trigger = "unknown" } = {}) {
-    if (inFlight) return inFlight;
-    const epoch = capture();
+    if (inFlight) {
+      const rejected = rejectedToken ?? (force ? getToken() : null);
+      return inFlight.then((token) => {
+        if (force && rejected && token === rejected) {
+          return refresh({ rejectedToken: rejected, force, trigger });
+        }
+        return token;
+      });
+    }
+    const initial = read();
+    const epoch = initial.epoch;
     const originalToken = getToken();
     inFlight = exclusive(async () => {
       const state = read();
-      if (epoch !== state.epoch && !(epoch === null && getIdentity(originalToken) === state.sid && !state.loggedOut)) {
+      if (epoch !== state.epoch && !(epoch === null && getIdentity(originalToken) && getIdentity(originalToken) === state.sid && !state.loggedOut)) {
         syncSession();
         throw new SessionChangedError();
       }
@@ -117,11 +150,21 @@ export function createAuthRefreshCoordinator({
       }
       if (!force && !rejectedToken && current && isFresh(current)) return current;
 
-      const operation = state.pending || uuid();
+      // A queued tab may acquire the lock before the refresh broadcast arrives.
+      // Reuse the committed operation (not a bearer token) for a bounded time.
+      const completedAge = Date.now() - (state.completed?.at ?? 0);
+      const canAcknowledge = !state.pending
+        && initial.revision !== state.revision
+        && Boolean(state.sid && state.completed?.operation)
+        && (!identity || identity === state.sid)
+        && completedAge >= 0 && completedAge < COMPLETED_OPERATION_TTL_MS;
+      const priorOperation = state.pending || (canAcknowledge ? state.completed.operation : null);
+      const operation = priorOperation || uuid();
+      const acknowledging = Boolean(state.completed && operation === state.completed.operation);
       const pendingState = { ...state, pending: operation };
       write(pendingState);
       try {
-        const token = await transport(operation, { trigger, isRetry: Boolean(state.pending) });
+        const token = await transport(operation, { trigger, isRetry: Boolean(priorOperation) });
         const sid = getIdentity(token);
         if (state.sid && sid && state.sid !== sid) throw new SessionChangedError();
         const completed = {
@@ -129,7 +172,8 @@ export function createAuthRefreshCoordinator({
           sid,
           pending: null,
           loggedOut: false,
-          revision: uuid(),
+          revision: acknowledging ? state.revision : uuid(),
+          completed: { operation, at: acknowledging ? state.completed.at : Date.now() },
         };
         write(completed);
         applyToken(token);
@@ -158,7 +202,7 @@ export function createAuthRefreshCoordinator({
       const previous = read();
       if (requireCurrent || (logout && !previous.loggedOut)) {
         assertTokenCurrent(originalToken, epoch);
-      } else if (logout) {
+      } else if (logout && !previous.invalid) {
         assertCurrent(epoch);
       }
       try {
