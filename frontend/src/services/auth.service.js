@@ -197,6 +197,7 @@ const restoreSession = async () => {
     epoch = authRefreshCoordinator.capture();
     let sessionResponse;
     const sessionRequestToken = authSession.getToken();
+    try {
       sessionResponse = await api.get("/auth/me/session", { clearAuthOnUnauthorized: false });
     } catch (error) {
       if (error?.response?.status !== 401) throw error;

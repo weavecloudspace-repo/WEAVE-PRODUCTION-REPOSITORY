@@ -160,6 +160,7 @@ export function createAuthRefreshCoordinator({
         && completedAge >= 0 && completedAge < COMPLETED_OPERATION_TTL_MS;
       const priorOperation = state.pending || (canAcknowledge ? state.completed.operation : null);
       const operation = priorOperation || uuid();
+      const acknowledging = Boolean(state.completed && operation === state.completed.operation);
       const pendingState = { ...state, pending: operation };
       write(pendingState);
       try {
@@ -171,8 +172,8 @@ export function createAuthRefreshCoordinator({
           sid,
           pending: null,
           loggedOut: false,
-          revision: canAcknowledge ? state.revision : uuid(),
-          completed: { operation, at: canAcknowledge ? state.completed.at : Date.now() },
+          revision: acknowledging ? state.revision : uuid(),
+          completed: { operation, at: acknowledging ? state.completed.at : Date.now() },
         };
         write(completed);
         applyToken(token);
@@ -199,13 +200,9 @@ export function createAuthRefreshCoordinator({
     const originalToken = getToken();
     return exclusive(async () => {
       const previous = read();
-      if (logout && previous.invalid) {
-        apply(null);
-        return undefined;
-      }
       if (requireCurrent || (logout && !previous.loggedOut)) {
         assertTokenCurrent(originalToken, epoch);
-      } else if (logout) {
+      } else if (logout && !previous.invalid) {
         assertCurrent(epoch);
       }
       try {

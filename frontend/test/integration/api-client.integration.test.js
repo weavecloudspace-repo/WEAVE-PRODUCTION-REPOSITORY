@@ -274,3 +274,36 @@ test("a tokenless authenticated GET restores through the cookie and replays once
   assert.equal(calls[0].authorization, undefined);
   assert.equal(calls[2].authorization, `Bearer ${token}`);
 });
+
+test("refresh deadline covers both a stalled fetch and response body and preserves the operation", async (t) => {
+  for (const stage of ["fetch", "body"]) {
+    await t.test(stage, async (subtest) => {
+      let calls = 0;
+      let signal;
+      const operations = [];
+      const replacement = createJwt({ sid: "s1", exp: Math.floor(Date.now() / 1000) + 300 });
+      const original = createJwt({ sid: "s1", exp: Math.floor(Date.now() / 1000) - 1 });
+      installBrowserHarness({ fetchImpl: async (_url, init) => {
+        calls++;
+        operations.push(init.headers["Idempotency-Key"]);
+        if (calls > 1) return jsonResponse(200, { access_token: replacement });
+        signal = init.signal;
+        if (stage === "fetch") return new Promise(() => {});
+        return { json: () => new Promise(() => {}) };
+      } });
+      const { authRefreshCoordinator, authSession } = await importFreshApi();
+      authSession.setToken(original);
+      subtest.mock.timers.enable({ apis: ["setTimeout"] });
+      const first = authRefreshCoordinator.refresh({ force: true });
+      const failure = assert.rejects(first, { name: "RefreshTimeoutError", retryable: true });
+      await new Promise((resolve) => setImmediate(resolve));
+      subtest.mock.timers.tick(15_000);
+      await failure;
+      assert.equal(signal.aborted, true);
+      assert.equal(authSession.getToken(), original);
+      assert.equal(await authRefreshCoordinator.refresh({ force: true }), replacement);
+      assert.equal(calls, 2);
+      assert.equal(operations[0], operations[1]);
+    });
+  }
+});
