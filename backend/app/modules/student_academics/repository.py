@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
@@ -613,6 +614,88 @@ class StudentAcademicRepository:
         await db.flush()
 
         return scores
+
+    @staticmethod
+    async def get_subject_card_metadata(
+        db: AsyncSession,
+        tenant_id: uuid.UUID,
+        subject_ids: set[uuid.UUID],
+        curriculum_subject_ids: set[uuid.UUID],
+        class_id: uuid.UUID | None,
+    ) -> tuple[
+        dict[uuid.UUID, tuple[str, str | None]],
+        dict[uuid.UUID, tuple[uuid.UUID, str | None]],
+    ]:
+        """Fetch only the subject and current teacher fields needed by the cards."""
+        subjects = {}
+        if subject_ids:
+            rows = await db.execute(
+                select(Subject.id, Subject.name, Subject.code).where(
+                    Subject.tenant_id == tenant_id,
+                    Subject.id.in_(subject_ids),
+                )
+            )
+            subjects = {subject_id: (name, code) for subject_id, name, code in rows.all()}
+
+        assignments = {}
+        if class_id is not None and curriculum_subject_ids:
+            rows = await db.execute(
+                select(
+                    TeacherAssignment.curriculum_subject_id,
+                    TeacherAssignment.teacher_membership_id,
+                    TeacherAccount.first_name,
+                    TeacherAccount.last_name,
+                )
+                .select_from(TeacherAssignment)
+                .outerjoin(
+                    TeacherMembership,
+                    and_(
+                        TeacherMembership.id == TeacherAssignment.teacher_membership_id,
+                        TeacherMembership.tenant_id == tenant_id,
+                    ),
+                )
+                .outerjoin(TeacherAccount, TeacherAccount.id == TeacherMembership.teacher_account_id)
+                .where(
+                    TeacherAssignment.tenant_id == tenant_id,
+                    TeacherAssignment.class_id == class_id,
+                    TeacherAssignment.curriculum_subject_id.in_(curriculum_subject_ids),
+                    TeacherAssignment.is_active.is_(True),
+                )
+            )
+            for curriculum_id, membership_id, first_name, last_name in rows.all():
+                if curriculum_id in assignments:
+                    raise MultipleResultsFound("Multiple active teacher assignments for a subject.")
+                name = " ".join(part for part in (first_name, last_name) if part) or None
+                assignments[curriculum_id] = (membership_id, name)
+        return subjects, assignments
+
+    @staticmethod
+    async def get_subject_card_results(
+        db: AsyncSession,
+        tenant_id: uuid.UUID,
+        student_id: uuid.UUID,
+        session_id: uuid.UUID,
+        term_id: uuid.UUID,
+        curriculum_subject_ids: set[uuid.UUID],
+    ) -> dict[uuid.UUID, StudentSubjectResult]:
+        """Load one student's scoped results without issuing a query per subject."""
+        if not curriculum_subject_ids:
+            return {}
+        rows = await db.execute(
+            select(StudentSubjectResult).where(
+                StudentSubjectResult.tenant_id == tenant_id,
+                StudentSubjectResult.student_id == student_id,
+                StudentSubjectResult.academic_session_id == session_id,
+                StudentSubjectResult.academic_term_id == term_id,
+                StudentSubjectResult.curriculum_subject_id.in_(curriculum_subject_ids),
+            )
+        )
+        results = {}
+        for result in rows.scalars().all():
+            if result.curriculum_subject_id in results:
+                raise MultipleResultsFound("Multiple results for a student subject card.")
+            results[result.curriculum_subject_id] = result
+        return results
 
     @staticmethod
     async def list_result_component_scores(
