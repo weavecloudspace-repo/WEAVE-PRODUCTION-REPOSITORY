@@ -44,6 +44,9 @@ from app.modules.student_academics.models import (
 from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.student_academics.repository import StudentAcademicRepository
 from app.modules.students.enrollment_schemas import (
+    ExistingResultReconciliationDecision,
+    ExistingResultReconciliationRequest,
+    ExistingResultReconciliationResponse,
     PlacementImpactPreviewRequest,
     PlacementImpactPreviewResponse,
     PlacementImpactSubject,
@@ -69,6 +72,7 @@ from app.modules.students.schemas import (
 )
 from app.modules.students.service import StudentService
 from app.modules.subjects.repository import SubjectRepository
+from app.modules.superadmin.models import SuperAdmin
 from app.modules.tenant_admins.models import TenantAdmin
 
 
@@ -551,57 +555,113 @@ class StudentPlacementService:
     async def reconcile_existing_results(
         db: AsyncSession,
         *,
-        actor: TenantAdmin,
-        student_id: UUID,
-        academic_session_id: UUID,
-        reason: str,
-        carry_finalized_results: bool = False,
-    ) -> StudentDetailResponse:
+        actor: SuperAdmin,
+        payload: ExistingResultReconciliationRequest,
+    ) -> ExistingResultReconciliationResponse:
         """Repair prior same-level class moves without creating another enrollment."""
-        await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
-        student = await StudentRepository.get_by_id(db, actor.tenant_id, student_id, lock=True)
+        tenant_id = payload.tenant_id
+        await ensure_academic_write_window(db, tenant_id=tenant_id)
+        student = await StudentRepository.get_by_admission_number(
+            db, tenant_id, payload.admission_number, lock=True
+        )
         if student is None:
             raise NotFoundException("Student not found.")
-        await StudentPlacementService._require_open_session(
-            db, tenant_id=actor.tenant_id, academic_session_id=academic_session_id
-        )
         current = await StudentEnrollmentRepository.get_current(
-            db, actor.tenant_id, student.id, lock=True
+            db, tenant_id, student.id, lock=True
         )
+        if current is None or current.class_id is None:
+            raise ConflictException("No current placement exists for this student.")
+        academic_session_id = current.academic_session_id
         if (
-            current is None
-            or current.academic_session_id != academic_session_id
-            or current.class_id is None
+            payload.academic_session_id is not None
+            and payload.academic_session_id != academic_session_id
         ):
             raise ConflictException("No current placement exists for this academic session.")
-        decisions = await AcademicResultContinuityService.apply(
-            db,
-            actor_id=actor.id,
-            tenant_id=actor.tenant_id,
+        await StudentPlacementService._require_open_session(
+            db, tenant_id=tenant_id, academic_session_id=academic_session_id
+        )
+        effective_date = date.today()
+        if payload.dry_run:
+            decisions = await AcademicResultContinuityService.inspect(
+                db,
+                tenant_id=tenant_id,
+                student_id=student.id,
+                academic_session_id=academic_session_id,
+                source_level_id=current.academic_level_id,
+                target_class_id=current.class_id,
+                effective_date=effective_date,
+                destination_enrollment_id=current.id,
+            )
+        else:
+            decisions = await AcademicResultContinuityService.apply(
+                db,
+                actor_id=None,
+                superadmin_id=actor.id,
+                tenant_id=tenant_id,
+                student_id=student.id,
+                academic_session_id=academic_session_id,
+                source_level_id=current.academic_level_id,
+                destination_enrollment=current,
+                effective_date=effective_date,
+                reason=payload.reason,
+                carry_finalized_results=payload.carry_finalized_results,
+            )
+        report = ExistingResultReconciliationResponse(
+            tenant_id=tenant_id,
             student_id=student.id,
             academic_session_id=academic_session_id,
-            source_level_id=current.academic_level_id,
-            destination_enrollment=current,
-            effective_date=date.today(),
-            reason=reason,
-            carry_finalized_results=carry_finalized_results,
+            dry_run=payload.dry_run,
+            applied_count=sum(decision.applied for decision in decisions),
+            decisions=[
+                ExistingResultReconciliationDecision(
+                    result_id=decision.result.id,
+                    action=decision.action,
+                    reason=decision.reason,
+                    would_apply=decision.action == "automatic"
+                    or (
+                        decision.action == "requires_confirmation"
+                        and payload.carry_finalized_results
+                    ),
+                    applied=decision.applied,
+                )
+                for decision in decisions
+            ],
         )
-        if any(decision.applied for decision in decisions):
+        if payload.dry_run:
+            return report
+        await StudentAcademicRepository.add_academic_lifecycle_audit(
+            db,
+            AcademicLifecycleAudit(
+                tenant_id=tenant_id,
+                entity_type="student",
+                entity_id=student.id,
+                action="superadmin_result_reconciliation",
+                acting_admin_id=None,
+                reason=payload.reason,
+                metadata_json={
+                    "superadmin_id": str(actor.id),
+                    "academic_session_id": str(academic_session_id),
+                    "applied_count": report.applied_count,
+                    "carry_finalized_results": payload.carry_finalized_results,
+                },
+            ),
+        )
+        if report.applied_count:
             await StudentPlacementService._invalidate_derived_context(
                 db,
-                tenant_id=actor.tenant_id,
+                tenant_id=tenant_id,
                 student_id=student.id,
                 academic_session_id=academic_session_id,
             )
             await StudentPlacementService._commit_with_readiness_invalidation(
                 db,
-                tenant_id=actor.tenant_id,
+                tenant_id=tenant_id,
                 student_id=student.id,
                 academic_session_id=academic_session_id,
             )
         else:
             await db.commit()
-        return await StudentService.get_student_profile(db, actor, student.id)
+        return report
 
     @staticmethod
     async def reassign_academic_level(

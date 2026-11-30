@@ -97,14 +97,21 @@ async def test_scheduled_move_keeps_results_with_current_class_until_activation(
 
 
 @pytest.mark.asyncio
-async def test_reconciliation_no_op_preserves_existing_report_cards(monkeypatch):
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_reconciliation_no_op_preserves_existing_report_cards(monkeypatch, dry_run):
     from app.modules.students import placement_service as mod
+    from app.modules.students.enrollment_schemas import ExistingResultReconciliationRequest
 
     ctx = _context()
     db = SimpleNamespace(commit=AsyncMock())
     invalidate = AsyncMock()
+    audit = AsyncMock()
+    apply = AsyncMock(return_value=[])
+    inspect = AsyncMock(return_value=[])
+    lookup = AsyncMock(return_value=ctx.student)
+    actor = SimpleNamespace(id=uuid4())
     monkeypatch.setattr(mod, "ensure_academic_write_window", AsyncMock())
-    monkeypatch.setattr(StudentRepository, "get_by_id", AsyncMock(return_value=ctx.student))
+    monkeypatch.setattr(StudentRepository, "get_by_admission_number", lookup)
     monkeypatch.setattr(
         StudentPlacementService,
         "_require_open_session",
@@ -113,22 +120,37 @@ async def test_reconciliation_no_op_preserves_existing_report_cards(monkeypatch)
     monkeypatch.setattr(
         StudentEnrollmentRepository, "get_current", AsyncMock(return_value=ctx.current)
     )
-    monkeypatch.setattr(mod.AcademicResultContinuityService, "apply", AsyncMock(return_value=[]))
+    monkeypatch.setattr(mod.AcademicResultContinuityService, "apply", apply)
+    monkeypatch.setattr(mod.AcademicResultContinuityService, "inspect", inspect)
     monkeypatch.setattr(StudentPlacementService, "_invalidate_derived_context", invalidate)
-    monkeypatch.setattr(
-        StudentService,
-        "get_student_profile",
-        AsyncMock(return_value=SimpleNamespace(id=ctx.student.id)),
-    )
-    await StudentPlacementService.reconcile_existing_results(
+    monkeypatch.setattr(mod.StudentAcademicRepository, "add_academic_lifecycle_audit", audit)
+    report = await StudentPlacementService.reconcile_existing_results(
         db,
-        actor=ctx.actor,
-        student_id=ctx.student.id,
-        academic_session_id=ctx.session_id,
-        reason="Idempotency check",
+        actor=actor,
+        payload=ExistingResultReconciliationRequest(
+            tenant_id=ctx.actor.tenant_id,
+            admission_number="ADM-001",
+            academic_session_id=ctx.session_id,
+            reason="Idempotency check",
+            dry_run=dry_run,
+        ),
     )
-    db.commit.assert_awaited_once()
+    lookup.assert_awaited_once_with(db, ctx.actor.tenant_id, "ADM-001", lock=True)
+    assert report.applied_count == 0
+    assert report.dry_run is dry_run
     invalidate.assert_not_awaited()
+    if dry_run:
+        inspect.assert_awaited_once()
+        apply.assert_not_awaited()
+        audit.assert_not_awaited()
+        db.commit.assert_not_awaited()
+    else:
+        apply.assert_awaited_once()
+        assert apply.await_args.kwargs["actor_id"] is None
+        assert apply.await_args.kwargs["superadmin_id"] == actor.id
+        assert audit.await_args.args[1].metadata_json["superadmin_id"] == str(actor.id)
+        inspect.assert_not_awaited()
+        db.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
