@@ -23,8 +23,6 @@ from app.modules.student_academics.schemas import (
 )
 from app.modules.student_academics.service import StudentAcademicService
 from app.modules.students.models import Student
-from app.modules.subjects.repository import SubjectRepository
-from app.modules.teachers.repository import TeacherMembershipRepository
 
 
 class StudentSubjectCardService:
@@ -76,43 +74,22 @@ class StudentSubjectCardService:
             Decimal("0"),
         )
 
+        subjects, assignments = await StudentAcademicRepository.get_subject_card_metadata(
+            db,
+            actor.tenant_id,
+            {item.subject_id for item in selected_electives},
+            {item.curriculum_subject_id for item in selected_electives},
+            class_id,
+        )
         extras: list[StudentSubjectCardResponse] = []
         for curriculum_subject in selected_electives:
-            subject = await SubjectRepository.get_subject_by_id(
-                db,
-                actor.tenant_id,
-                curriculum_subject.subject_id,
-            )
+            subject = subjects.get(curriculum_subject.subject_id)
             if subject is None:
                 continue
-            assignment = await StudentAcademicRepository.get_active_teacher_assignment_for_curriculum_subject(
-                db,
-                actor.tenant_id,
-                curriculum_subject.curriculum_subject_id,
-                class_id,
+            subject_name, subject_code = subject
+            teacher_id, teacher_name = assignments.get(
+                curriculum_subject.curriculum_subject_id, (None, None)
             )
-            teacher = (
-                await TeacherMembershipRepository.get_by_id(
-                    db,
-                    assignment.teacher_membership_id,
-                    tenant_id=actor.tenant_id,
-                    load_account=True,
-                )
-                if assignment is not None
-                else None
-            )
-            teacher_name = (
-                " ".join(
-                    part
-                    for part in [
-                        teacher.teacher_account.first_name,
-                        teacher.teacher_account.last_name,
-                    ]
-                    if part
-                )
-                if teacher is not None
-                else None
-            ) or None
             extras.append(
                 StudentSubjectCardResponse(
                     id=curriculum_subject.curriculum_subject_id,
@@ -122,11 +99,9 @@ class StudentSubjectCardService:
                     class_name=base.context.class_name,
                     class_arm=base.context.class_arm,
                     subject_id=curriculum_subject.subject_id,
-                    subject_name=subject.name,
-                    subject_code=subject.code,
-                    teacher_membership_id=(
-                        assignment.teacher_membership_id if assignment is not None else None
-                    ),
+                    subject_name=subject_name,
+                    subject_code=subject_code,
+                    teacher_membership_id=teacher_id,
                     teacher_name=teacher_name,
                     academic_session_id=base.context.academic_session_id,
                     academic_session_name=base.context.academic_session_name,

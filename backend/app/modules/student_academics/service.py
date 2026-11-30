@@ -3178,63 +3178,35 @@ class StudentAcademicService:
             if active_scheme is not None
             else []
         )
+        curriculum_ids = {item.curriculum_subject_id for item in curriculum}
+        subjects, assignments = await StudentAcademicRepository.get_subject_card_metadata(
+            db,
+            actor.tenant_id,
+            {item.subject_id for item in curriculum},
+            curriculum_ids,
+            classroom.id if classroom is not None else None,
+        )
+        results = (
+            await StudentAcademicRepository.get_subject_card_results(
+                db, actor.tenant_id, student.id, session.id, term.id, curriculum_ids
+            )
+            if session is not None and term is not None
+            else {}
+        )
+        component_scores = await StudentAcademicRepository.list_result_component_scores_batch(
+            db, actor.tenant_id, list(results.values())
+        )
         cards: list[StudentSubjectCardResponse] = []
         for curriculum_subject in curriculum:
-            subject = await SubjectRepository.get_subject_by_id(
-                db, actor.tenant_id, curriculum_subject.subject_id
+            subject_name, subject_code = subjects.get(curriculum_subject.subject_id, (None, None))
+            teacher_id, teacher_name = assignments.get(
+                curriculum_subject.curriculum_subject_id, (None, None)
             )
-            assignment = (
-                await StudentAcademicRepository.get_active_teacher_assignment_for_curriculum_subject(
-                    db,
-                    actor.tenant_id,
-                    curriculum_subject.curriculum_subject_id,
-                    classroom.id,
-                )
-                if classroom is not None
-                else None
-            )
-            result = None
-            if session is not None and term is not None:
-                result = (
-                    await db.execute(
-                        select(StudentSubjectResult).where(
-                            StudentSubjectResult.tenant_id == actor.tenant_id,
-                            StudentSubjectResult.student_id == student.id,
-                            StudentSubjectResult.curriculum_subject_id
-                            == curriculum_subject.curriculum_subject_id,
-                            StudentSubjectResult.academic_session_id == session.id,
-                            StudentSubjectResult.academic_term_id == term.id,
-                        )
-                    )
-                ).scalar_one_or_none()
-            teacher = (
-                await TeacherMembershipRepository.get_by_id(
-                    db,
-                    assignment.teacher_membership_id,
-                    tenant_id=actor.tenant_id,
-                    load_account=True,
-                )
-                if assignment is not None
-                else None
-            )
-            teacher_name = (
-                " ".join(
-                    part
-                    for part in [
-                        teacher.teacher_account.first_name,
-                        teacher.teacher_account.last_name,
-                    ]
-                    if part
-                )
-                if teacher is not None
-                else None
-            ) or None
+            result = results.get(curriculum_subject.curriculum_subject_id)
             # Draft components are student-visible; official totals remain locked.
             locked = bool(result is not None and result.status == AcademicResultStatus.LOCKED)
             component_rows = (
-                await StudentAcademicRepository.list_result_component_scores(
-                    db, actor.tenant_id, result
-                )
+                component_scores.get(result.id, [])
                 if result is not None
                 else [(component, None) for component in active_components]
             )
@@ -3248,11 +3220,9 @@ class StudentAcademicService:
                     class_name=classroom.academic_level_name if classroom else None,
                     class_arm=classroom.arm if classroom else None,
                     subject_id=curriculum_subject.subject_id,
-                    subject_name=subject.name if subject else None,
-                    subject_code=subject.code if subject else None,
-                    teacher_membership_id=(
-                        assignment.teacher_membership_id if assignment else None
-                    ),
+                    subject_name=subject_name,
+                    subject_code=subject_code,
+                    teacher_membership_id=teacher_id,
                     teacher_name=teacher_name,
                     academic_session_id=session.id if session else None,
                     academic_session_name=session.name if session else None,
