@@ -20,7 +20,7 @@ function Dropdown({
   const menuRef = useRef(null);
   const isFixed = strategy === "fixed";
   const triggerRef = useRef(null);
-  const { host, placement } = useFloatingMenu({ anchorRef: triggerRef, panelRef: menuRef, open, enabled: isFixed, align });
+  const { host, isModalHost, placement } = useFloatingMenu({ anchorRef: triggerRef, panelRef: menuRef, open, enabled: isFixed, align });
 
   const setOpen = useCallback(
     (nextOrUpdater) => {
@@ -86,7 +86,7 @@ function Dropdown({
         "min-w-56 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-2 shadow-premium animate-fadein [overflow-wrap:anywhere]",
         isFixed
           ? cn(
-              host && host !== document.body ? "absolute z-[120]" : "fixed z-[80]",
+              isModalHost ? "absolute z-[120]" : "fixed z-[80]",
               !className.split(/\s+/).some((token) => /^w-/.test(token)) && "w-max",
             )
           : cn("absolute z-40 mt-2", align === "right" ? "right-0" : "left-0"),

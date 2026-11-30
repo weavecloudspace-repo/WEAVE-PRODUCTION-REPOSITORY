@@ -2,13 +2,23 @@ import { useLayoutEffect, useState } from "react";
 import { positionFloatingMenu } from "./floatingMenuPosition";
 
 export function useFloatingMenu({ anchorRef, panelRef, open, enabled = true, align = "left", matchAnchor = false, maxHeight = Infinity }) {
-  const [host, setHost] = useState(null);
+  const [portal, setPortal] = useState(null);
   const [placement, setPlacement] = useState(null);
+  const host = portal?.host ?? null;
+  const isModalHost = portal?.isModalHost ?? false;
 
-  // Resolve the nearest modal overlay, not the clipped modal panel itself.
+  // Escape clipped content while retaining the tenant's live CSS theme.
+  // Only modal overlays establish a local positioning coordinate system.
   useLayoutEffect(() => {
-    if (!enabled || !anchorRef.current) return;
-    setHost(anchorRef.current.closest('[data-modal-overlay="true"]') || document.body);
+    if (!enabled || !open || !anchorRef.current) return;
+    const modal = anchorRef.current.closest('[data-modal-overlay="true"]');
+    const scope = anchorRef.current.closest('[data-tenant-branding-scope="true"]');
+    const nextHost = modal || scope || document.body;
+    setPortal((previous) =>
+      previous?.host === nextHost && previous.isModalHost === Boolean(modal)
+        ? previous
+        : { host: nextHost, isModalHost: Boolean(modal) },
+    );
   }, [anchorRef, enabled, open]);
 
   useLayoutEffect(() => {
@@ -34,7 +44,7 @@ export function useFloatingMenu({ anchorRef, panelRef, open, enabled = true, ali
         width: matchAnchor ? rect.width : panel.offsetWidth,
         height: Math.min(maxHeight, naturalHeight),
       }, viewport, { align });
-      const hostRect = host === document.body ? { left: 0, top: 0 } : host.getBoundingClientRect();
+      const hostRect = isModalHost ? host.getBoundingClientRect() : { left: 0, top: 0 };
       const style = {
         left: next.left - hostRect.left,
         top: next.top - hostRect.top,
@@ -64,7 +74,7 @@ export function useFloatingMenu({ anchorRef, panelRef, open, enabled = true, ali
       window.visualViewport?.removeEventListener("resize", schedule);
       window.visualViewport?.removeEventListener("scroll", schedule);
     };
-  }, [align, anchorRef, enabled, host, matchAnchor, maxHeight, open, panelRef]);
+  }, [align, anchorRef, enabled, host, isModalHost, matchAnchor, maxHeight, open, panelRef]);
 
-  return { host, placement };
+  return { host, isModalHost, placement };
 }

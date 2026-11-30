@@ -48,3 +48,14 @@ test("shared dropdowns portal outside clipped content and recognize clicks on th
   assert.match(hook, /closest\('\[data-modal-overlay="true"\]'\)/);
   assert.match(hook, /window\.addEventListener\("scroll", schedule, true\)/);
 });
+
+test("floating menus inherit tenant branding without changing viewport coordinates", async () => {
+  const hook = await readFile(new URL("../../src/components/ui/useFloatingMenu.js", import.meta.url), "utf8");
+  const select = await readFile(new URL("../../src/components/ui/SearchableSelect.jsx", import.meta.url), "utf8");
+  const dropdown = await readFile(new URL("../../src/components/ui/Dropdown.jsx", import.meta.url), "utf8");
+  assert.match(hook, /closest\('\[data-tenant-branding-scope="true"\]'\)/);
+  assert.match(hook, /const nextHost = modal \|\| scope \|\| document\.body/);
+  assert.match(hook, /isModalHost \? host\.getBoundingClientRect\(\) : \{ left: 0, top: 0 \}/);
+  assert.match(select, /isModalHost \? "absolute" : "fixed"/);
+  assert.match(dropdown, /isModalHost \? "absolute z-\[120\]" : "fixed z-\[80\]"/);
+});

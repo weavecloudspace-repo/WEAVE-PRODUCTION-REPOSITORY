@@ -72,7 +72,7 @@ function SearchableSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const mobile = useMobileViewport();
-  const { host, placement } = useFloatingMenu({
+  const { host, isModalHost, placement } = useFloatingMenu({
     anchorRef: triggerRef, panelRef, open, matchAnchor: true, maxHeight: 320,
   });
 
@@ -138,7 +138,7 @@ function SearchableSelect({
       style={mobile ? undefined : { ...placement, visibility: placement ? "visible" : "hidden" }}
       className={cn(
         "flex min-h-0 flex-col overflow-hidden border border-border bg-surface shadow-xl",
-        host && host !== document.body ? "absolute" : "fixed",
+        isModalHost ? "absolute" : "fixed",
         mobile
           ? "inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[120] max-h-[min(72dvh,calc(100%_-_1.5rem))] rounded-[1.4rem]"
           : "z-[120] max-h-80 rounded-2xl",
@@ -281,7 +281,7 @@ function SearchableSelect({
                 <button
                   type="button"
                   aria-label="Close options"
-                  className={cn("inset-0 z-[110] bg-slate-950/45 backdrop-blur-[1px]", host === document.body ? "fixed" : "absolute")}
+                  className={cn("inset-0 z-[110] bg-slate-950/45 backdrop-blur-[1px]", isModalHost ? "absolute" : "fixed")}
                   onClick={(event) => {
                     event.stopPropagation();
                     setOpen(false);
