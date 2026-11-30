@@ -185,3 +185,17 @@ test("teacher comment editor is read-only until academic results are ready", () 
   assert.match(source, /!editor\.row\.academic_ready/);
   assert.match(source, /finalized and locked/);
 });
+
+test("reassignment requires configuration, preview and reason in order", () => {
+  const directory = readSource("pages", "admin", "StudentDirectoryPage.jsx");
+  const modal = readSource("components", "ui", "Modal.jsx");
+  assert.match(directory, /step: "configure"/);
+  assert.match(directory, /preview, step: "preview", previewLoading: false/);
+  assert.match(directory, /moveReassignmentStep\("preview", "reason"\)/);
+  assert.match(directory, /reassignmentStep === "reason" \? "preview" : "configure"/);
+  assert.match(directory, /placementState\?\.step !== "reason" \|\| !placementState\.preview/);
+  assert.match(directory, /form="reassignment-reason"/);
+  assert.match(directory, /onChange=\{\(event\) => updateReassignmentReason\(event\.target\.value\)\}/);
+  assert.match(directory, /carry_finalized_results: Boolean\(placementState\.carryFinalizedResults\)/);
+  assert.match(modal, /backdrop-blur-sm/);
+});
