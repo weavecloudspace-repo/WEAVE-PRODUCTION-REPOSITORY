@@ -89,7 +89,7 @@ export function createAuthRefreshCoordinator({
     };
   }
 
-  function refresh({ rejectedToken, force = false } = {}) {
+  function refresh({ rejectedToken, force = false, trigger = "unknown" } = {}) {
     if (inFlight) return inFlight;
     const epoch = capture();
     const originalToken = getToken();
@@ -121,7 +121,7 @@ export function createAuthRefreshCoordinator({
       const pendingState = { ...state, pending: operation };
       write(pendingState);
       try {
-        const token = await transport(operation);
+        const token = await transport(operation, { trigger, isRetry: Boolean(state.pending) });
         const sid = getIdentity(token);
         if (state.sid && sid && state.sid !== sid) throw new SessionChangedError();
         const completed = {

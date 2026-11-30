@@ -373,6 +373,8 @@ class AuthSessionService:
         ip_address: str | None = None,
         idempotency_key: uuid.UUID | None = None,
         diagnostic_id: str | None = None,
+        refresh_trigger: str = "unknown",
+        refresh_is_retry: bool | None = None,
     ) -> AuthSessionTokenPair:
         token_hash = hash_refresh_token(refresh_token)
         session, stored_token = await AuthSessionService._lock_refresh_session(db, token_hash)
@@ -381,6 +383,8 @@ class AuthSessionService:
                 "auth.refresh.unknown_token",
                 extra={
                     "refresh_diagnostic_id": diagnostic_id,
+                    "refresh_trigger": refresh_trigger,
+                    "refresh_is_retry": refresh_is_retry,
                     "key_present": idempotency_key is not None,
                 },
             )
@@ -391,10 +395,14 @@ class AuthSessionService:
         # identifiers, not bearer credentials or token hashes.
         diagnostic = {
             "refresh_diagnostic_id": diagnostic_id,
+            "refresh_trigger": refresh_trigger,
+            "refresh_is_retry": refresh_is_retry,
             "refresh_session_ref": str(session.id),
             "refresh_token_ref": str(stored_token.id),
             "replacement_token_ref": (
-                str(stored_token.replaced_by_token_id) if stored_token.replaced_by_token_id else None
+                str(stored_token.replaced_by_token_id)
+                if stored_token.replaced_by_token_id
+                else None
             ),
             "key_present": idempotency_key is not None,
             "stored_key_present": stored_token.refresh_operation_id is not None,

@@ -56,6 +56,9 @@ router = APIRouter()
 logger = get_logger(__name__)
 REFRESH_TOKEN_COOKIE_NAME = "weave_refresh_token"
 REFRESH_COOKIE_PATH = f"{settings.API_V1_PREFIX}/auth"
+_REFRESH_TRIGGERS = frozenset(
+    {"scheduled", "bootstrap", "unauthorized", "visibility", "network_resume", "pageshow", "retry"}
+)
 
 CurrentActorDependency = Annotated[
     SuperAdmin | TenantAdmin | Teacher | Parent | Student | TeacherAccount | ParentAccount,
@@ -421,6 +424,9 @@ async def refresh_access_token(
     idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> Token:
     diagnostic_id = uuid4().hex
+    raw_trigger = request.headers.get("x-weave-refresh-trigger")
+    refresh_trigger = raw_trigger if raw_trigger in _REFRESH_TRIGGERS else "unknown"
+    refresh_is_retry = {"1": True, "0": False}.get(request.headers.get("x-weave-refresh-retry"))
     cookie_count = sum(
         part.split("=", 1)[0].strip() == REFRESH_TOKEN_COOKIE_NAME
         for header in request.headers.getlist("cookie")
@@ -430,6 +436,8 @@ async def refresh_access_token(
         "auth.refresh.received",
         extra={
             "refresh_diagnostic_id": diagnostic_id,
+            "refresh_trigger": refresh_trigger,
+            "refresh_is_retry": refresh_is_retry,
             "key_present": idempotency_key is not None,
             "refresh_cookie_count": cookie_count,
             "coordinator_marker": request.headers.get("x-weave-refresh-client") == "coordinator-v1",
@@ -443,6 +451,8 @@ async def refresh_access_token(
         refresh_token=refresh_token,
         idempotency_key=idempotency_key,
         diagnostic_id=diagnostic_id,
+        refresh_trigger=refresh_trigger,
+        refresh_is_retry=refresh_is_retry,
         user_agent=request.headers.get("user-agent"),
         ip_address=_client_ip(request),
     )

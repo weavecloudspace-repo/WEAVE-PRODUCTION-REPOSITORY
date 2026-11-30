@@ -34,31 +34,38 @@ function environment() {
 
 test("single-flight coordinates bootstrap and API refresh", async () => {
   const { tab } = environment();
-  let calls = 0;
-  const a = tab(async () => { calls++; return "session:new"; });
+  const calls = [];
+  const a = tab(async (_operation, metadata) => { calls.push(metadata); return "session:new"; });
   const [first, second] = await Promise.all([
-    a.coordinator.refresh(),
-    a.coordinator.refresh({ force: true, rejectedToken: "session:old" }),
+    a.coordinator.refresh({ trigger: "bootstrap" }),
+    a.coordinator.refresh({ force: true, rejectedToken: "session:old", trigger: "unauthorized" }),
   ]);
   assert.equal(first, second);
-  assert.equal(calls, 1);
+  assert.deepEqual(calls, [{ trigger: "bootstrap", isRetry: false }]);
 });
 
 test("a restart retains the pending idempotency key after a lost response", async () => {
   const { tab } = environment();
   const operations = [];
-  const first = tab(async (operation) => {
+  const metadata = [];
+  const first = tab(async (operation, context) => {
     operations.push(operation);
+    metadata.push(context);
     throw new Error("network unavailable");
   });
-  await assert.rejects(first.coordinator.refresh(), /network unavailable/);
+  await assert.rejects(first.coordinator.refresh({ trigger: "scheduled" }), /network unavailable/);
   assert.equal(first.getRejected(), 0);
-  const restarted = tab(async (operation) => {
+  const restarted = tab(async (operation, context) => {
     operations.push(operation);
+    metadata.push(context);
     return "session:new";
   }, null);
-  await restarted.coordinator.refresh();
+  await restarted.coordinator.refresh({ trigger: "bootstrap" });
   assert.equal(operations[0], operations[1]);
+  assert.deepEqual(metadata, [
+    { trigger: "scheduled", isRetry: false },
+    { trigger: "bootstrap", isRetry: true },
+  ]);
   assert.equal(restarted.getToken(), "session:new");
 });
 

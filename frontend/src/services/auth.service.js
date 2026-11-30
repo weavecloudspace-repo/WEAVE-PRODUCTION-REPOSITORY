@@ -192,7 +192,7 @@ const restoreSession = async () => {
     if (existingToken && getValidTokenPayload()) {
       authRefreshCoordinator.assertTokenCurrent(existingToken);
     } else {
-      await authRefreshCoordinator.refresh();
+      await authRefreshCoordinator.refresh({ trigger: "bootstrap" });
     }
 
     epoch = authRefreshCoordinator.capture();
@@ -202,7 +202,7 @@ const restoreSession = async () => {
     } catch (error) {
       if (error?.response?.status !== 401) throw error;
       authRefreshCoordinator.assertCurrent(epoch);
-      await authRefreshCoordinator.refresh({ force: true, rejectedToken: existingToken });
+      await authRefreshCoordinator.refresh({ force: true, rejectedToken: existingToken, trigger: "unauthorized" });
       sessionResponse = await api.get("/auth/me/session", { clearAuthOnUnauthorized: false });
     }
     if (epoch !== null) authRefreshCoordinator.assertCurrent(epoch);

@@ -182,7 +182,7 @@ const handleRefreshFailure = (error) => {
   const retryDelay = refreshRetryDelay;
   refreshRetryDelay = Math.min(refreshRetryDelay * 2, 30_000);
   refreshTimerId = window.setTimeout(() => {
-    refreshAccessToken({ force: true }).catch(handleRefreshFailure);
+    refreshAccessToken({ force: true, trigger: "retry" }).catch(handleRefreshFailure);
   }, retryDelay);
 };
 
@@ -200,7 +200,7 @@ const scheduleAccessTokenRefresh = (token) => {
   );
 
   refreshTimerId = window.setTimeout(() => {
-    refreshAccessToken({ force: true, rejectedToken: token }).catch(handleRefreshFailure);
+    refreshAccessToken({ force: true, rejectedToken: token, trigger: "scheduled" }).catch(handleRefreshFailure);
   }, refreshInMs);
 };
 
@@ -632,13 +632,15 @@ const handleControlResponse = (response, data) => {
   }
 };
 
-const requestRefresh = async (operation) => {
+const requestRefresh = async (operation, { trigger, isRetry }) => {
   const response = await fetch(`${API_BASE_URL}${AUTH_REFRESH_ENDPOINT}`, {
     method: "POST",
     headers: {
       [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
       "Idempotency-Key": operation,
       "X-Weave-Refresh-Client": "coordinator-v1",
+      "X-Weave-Refresh-Trigger": trigger,
+      "X-Weave-Refresh-Retry": isRetry ? "1" : "0",
     },
     credentials: "include",
   });
@@ -768,7 +770,7 @@ async function request(endpoint, options = {}, hasRetried = false) {
         try {
           if (token) authRefreshCoordinator.assertTokenCurrent(token, requestEpoch);
           else authRefreshCoordinator.assertCurrent(requestEpoch);
-          await refreshAccessToken({ rejectedToken: token, force: true });
+          await refreshAccessToken({ rejectedToken: token, force: true, trigger: "unauthorized" });
           // Never replay a request under a different account or tenant.
           const currentToken = authSession.getToken();
           if (tokenIdentity(token) && tokenIdentity(currentToken) !== tokenIdentity(token)) {
@@ -857,16 +859,16 @@ const initialToken = authSession.getToken();
 if (initialToken && typeof window !== "undefined") {
   scheduleAccessTokenRefresh(initialToken);
 }
-const resumeAuthentication = () => {
+const resumeAuthentication = (trigger) => {
   authRefreshCoordinator.syncSession();
   if (authSession.getToken() || authSession.getUser()) {
-    refreshAccessToken().catch(handleRefreshFailure);
+    refreshAccessToken({ trigger }).catch(handleRefreshFailure);
   }
 };
-globalThis.window?.addEventListener("online", resumeAuthentication);
-globalThis.window?.addEventListener("pageshow", resumeAuthentication);
+globalThis.window?.addEventListener("online", () => resumeAuthentication("network_resume"));
+globalThis.window?.addEventListener("pageshow", () => resumeAuthentication("pageshow"));
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) resumeAuthentication();
+    if (!document.hidden) resumeAuthentication("visibility");
   });
 }

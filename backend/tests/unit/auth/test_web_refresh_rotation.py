@@ -112,6 +112,8 @@ async def test_mismatched_operation_preserves_family_reuse_detection(
             background_tasks=BackgroundTasks(),
             refresh_token="old-token",
             idempotency_key=None if missing_key else uuid4(),
+            refresh_trigger="unauthorized",
+            refresh_is_retry=False,
         )
 
     AuthRefreshTokenRepository.mark_reuse_detected.assert_awaited_once()
@@ -119,6 +121,8 @@ async def test_mismatched_operation_preserves_family_reuse_detection(
     AuthRefreshTokenRepository.revoke_tokens_for_session.assert_awaited_once()
     db.commit.assert_awaited_once()
     fields = warning.call_args.kwargs["extra"]
+    assert fields["refresh_trigger"] == "unauthorized"
+    assert fields["refresh_is_retry"] is False
     assert fields["key_present"] is not missing_key
     assert fields["stored_key_present"] is True
     assert fields["key_matches"] is False
