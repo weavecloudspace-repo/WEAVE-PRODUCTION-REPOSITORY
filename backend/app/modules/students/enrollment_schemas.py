@@ -73,11 +73,31 @@ class StudentAcademicLevelReassignmentRequest(EnrollmentInput):
 
 
 class ExistingResultReconciliationRequest(EnrollmentInput):
-    """Correct existing academic results after a previous class reassignment."""
+    """Superadmin maintenance request for a student's current placement."""
 
-    academic_session_id: uuid.UUID
+    tenant_id: uuid.UUID
+    admission_number: str = Field(min_length=1, max_length=50)
+    academic_session_id: uuid.UUID | None = None
     reason: str = Field(min_length=3, max_length=500)
     carry_finalized_results: bool = False
+    dry_run: bool = True
+
+
+class ExistingResultReconciliationDecision(BaseModel):
+    result_id: uuid.UUID
+    action: str
+    reason: str
+    would_apply: bool
+    applied: bool
+
+
+class ExistingResultReconciliationResponse(BaseModel):
+    tenant_id: uuid.UUID
+    student_id: uuid.UUID
+    academic_session_id: uuid.UUID
+    dry_run: bool
+    applied_count: int
+    decisions: list[ExistingResultReconciliationDecision]
 
 
 class PlacementImpactPreviewRequest(EnrollmentInput):

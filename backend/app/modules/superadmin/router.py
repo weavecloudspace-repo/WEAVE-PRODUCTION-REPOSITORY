@@ -8,6 +8,11 @@ from app.core.cache.events import invalidate_cache_key_now
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_superadmin
 from app.core.utils.frontend_urls import resolve_frontend_app_url
+from app.modules.students.enrollment_schemas import (
+    ExistingResultReconciliationRequest,
+    ExistingResultReconciliationResponse,
+)
+from app.modules.students.placement_service import StudentPlacementService
 from app.modules.superadmin.models import PlatformControl, SecurityIPBlock, SuperAdmin
 from app.modules.superadmin.platform_control_service import PlatformControlService
 from app.modules.superadmin.schemas import (
@@ -36,6 +41,17 @@ from app.tenant_management.schemas import (
 
 router = APIRouter(prefix="/superadmin", tags=["Superadmin"])
 SuperadminActor: TypeAlias = Annotated[SuperAdmin, Depends(get_current_superadmin)]
+
+
+@router.post("/maintenance/results/reconcile", response_model=ExistingResultReconciliationResponse)
+async def reconcile_existing_results(
+    payload: ExistingResultReconciliationRequest,
+    db: DbSession,
+    current_superadmin: SuperadminActor,
+) -> ExistingResultReconciliationResponse:
+    return await StudentPlacementService.reconcile_existing_results(
+        db, actor=current_superadmin, payload=payload
+    )
 
 
 async def _invalidate_tenant_authorization_cache(tenant_id: uuid.UUID) -> None:

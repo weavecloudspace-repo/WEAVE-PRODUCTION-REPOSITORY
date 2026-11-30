@@ -230,6 +230,7 @@ class AcademicResultContinuityService:
         effective_date: date,
         reason: str,
         carry_finalized_results: bool,
+        superadmin_id: UUID | None = None,
     ) -> list[ResultContinuityDecision]:
         decisions = await AcademicResultContinuityService.inspect(
             db,
@@ -280,6 +281,11 @@ class AcademicResultContinuityService:
                         "from_teacher_assignment_id": str(previous_teacher_assignment_id),
                         "to_teacher_assignment_id": str(teacher.id),
                         "marks_changed": False,
+                        **(
+                            {"superadmin_id": str(superadmin_id)}
+                            if superadmin_id is not None
+                            else {}
+                        ),
                         "finalized_authorized": bool(
                             decision.action == "requires_confirmation" and carry_finalized_results
                         ),
