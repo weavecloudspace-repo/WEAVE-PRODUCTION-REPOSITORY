@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -32,6 +33,25 @@ from app.modules.subjects.models import Subject
 from app.modules.teachers.models import TeacherAccount, TeacherMembership
 
 FINALIZED_RESULT_STATUSES = (AcademicResultStatus.LOCKED,)
+
+
+@dataclass(frozen=True, slots=True)
+class ResultResponseMetadata:
+    """Scalar display fields for one result, independent of ORM relationships."""
+
+    student_name: str | None = None
+    admission_number: str | None = None
+    class_name: str | None = None
+    class_arm: str | None = None
+    subject_name: str | None = None
+    subject_code: str | None = None
+    teacher_name: str | None = None
+    academic_session_name: str | None = None
+    academic_term_name: str | None = None
+
+
+def result_display_name(first_name: str | None, last_name: str | None) -> str | None:
+    return " ".join(part for part in (first_name, last_name) if part) or None
 
 
 def escape_like(value: str) -> str:
@@ -909,6 +929,124 @@ class StudentAcademicRepository:
         rows = list((await db.execute(query)).scalars().all())
 
         return {result.student_id: result for result in rows}
+
+    @staticmethod
+    async def get_result_listing_metadata(
+        db: AsyncSession,
+        tenant_id: uuid.UUID,
+        result_ids: set[uuid.UUID],
+    ) -> dict[uuid.UUID, ResultResponseMetadata]:
+        """Load scalar metadata for an authorized result page in one query.
+
+        All joined school entities are tenant-scoped. Left joins retain historical
+        results when display metadata is unavailable, and no collections are loaded.
+        """
+        if not result_ids:
+            return {}
+        rows = await db.execute(
+            select(
+                StudentSubjectResult.id,
+                Student.first_name,
+                Student.last_name,
+                Student.admission_number,
+                AcademicLevel.name,
+                ArmLabel.label,
+                Subject.name,
+                Subject.code,
+                TeacherAccount.first_name,
+                TeacherAccount.last_name,
+                AcademicSession.name,
+                AcademicTerm.name,
+            )
+            .select_from(StudentSubjectResult)
+            .outerjoin(
+                Student,
+                and_(
+                    Student.id == StudentSubjectResult.student_id,
+                    Student.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                ClassRoom,
+                and_(
+                    ClassRoom.id == StudentSubjectResult.class_id,
+                    ClassRoom.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                AcademicLevel,
+                and_(
+                    AcademicLevel.id == ClassRoom.academic_level_id,
+                    AcademicLevel.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                ArmLabel,
+                and_(ArmLabel.id == ClassRoom.arm_label_id, ArmLabel.tenant_id == tenant_id),
+            )
+            .outerjoin(
+                Subject,
+                and_(
+                    Subject.id == StudentSubjectResult.subject_id,
+                    Subject.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                TeacherMembership,
+                and_(
+                    TeacherMembership.id == StudentSubjectResult.teacher_membership_id,
+                    TeacherMembership.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                TeacherAccount, TeacherAccount.id == TeacherMembership.teacher_account_id
+            )
+            .outerjoin(
+                AcademicSession,
+                and_(
+                    AcademicSession.id == StudentSubjectResult.academic_session_id,
+                    AcademicSession.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                AcademicTerm,
+                and_(
+                    AcademicTerm.id == StudentSubjectResult.academic_term_id,
+                    AcademicTerm.tenant_id == tenant_id,
+                ),
+            )
+            .where(
+                StudentSubjectResult.tenant_id == tenant_id,
+                StudentSubjectResult.id.in_(result_ids),
+            )
+        )
+        metadata = {}
+        for (
+            result_id,
+            student_first,
+            student_last,
+            admission_number,
+            class_name,
+            class_arm,
+            subject_name,
+            subject_code,
+            teacher_first,
+            teacher_last,
+            session_name,
+            term_name,
+        ) in rows.all():
+            metadata[result_id] = ResultResponseMetadata(
+                student_name=result_display_name(student_first, student_last),
+                admission_number=admission_number,
+                class_name=class_name,
+                class_arm=class_arm,
+                subject_name=subject_name,
+                subject_code=subject_code,
+                teacher_name=result_display_name(teacher_first, teacher_last),
+                academic_session_name=session_name,
+                academic_term_name=term_name.value if term_name is not None else None,
+            )
+        return metadata
 
     @staticmethod
     async def list_results(
