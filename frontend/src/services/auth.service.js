@@ -1,5 +1,5 @@
 import { getValidTokenPayload } from "../utils/auth";
-import { api, authSession } from "./api";
+import { api, authSession, authRefreshCoordinator } from "./api";
 import { clearDashboardSessionCache } from "./dashboardSessionCache";
 import { onboardingService } from "./onboardingService";
 import { tenantService } from "./tenant.service";
@@ -183,29 +183,29 @@ const persistAuthenticatedUser = (normalizedResponse, remember) => {
 };
 
 const restoreSession = async () => {
+  let epoch = authRefreshCoordinator.capture();
   try {
     const remember = authSession.getRememberPreference?.() ?? true;
     const existingToken = authSession.getToken();
 
+    authRefreshCoordinator.syncSession();
     if (existingToken && getValidTokenPayload()) {
-      authSession.setToken(existingToken, { remember });
+      authRefreshCoordinator.assertTokenCurrent(existingToken);
     } else {
-      authSession.clearToken();
-
-      const tokenResponse = await api.post("/auth/refresh", undefined, {
-        auth: false,
-        clearAuthOnUnauthorized: false,
-        skipAuthRefresh: true,
-      });
-
-      if (tokenResponse.access_token) {
-        authSession.setToken(tokenResponse.access_token, { remember });
-      }
+      await authRefreshCoordinator.refresh();
     }
 
-    const sessionResponse = await api.get("/auth/me/session", {
-      clearAuthOnUnauthorized: false,
-    });
+    epoch = authRefreshCoordinator.capture();
+    let sessionResponse;
+    try {
+      sessionResponse = await api.get("/auth/me/session", { clearAuthOnUnauthorized: false });
+    } catch (error) {
+      if (error?.response?.status !== 401) throw error;
+      authRefreshCoordinator.assertCurrent(epoch);
+      await authRefreshCoordinator.refresh({ force: true, rejectedToken: existingToken });
+      sessionResponse = await api.get("/auth/me/session", { clearAuthOnUnauthorized: false });
+    }
+    if (epoch !== null) authRefreshCoordinator.assertCurrent(epoch);
 
     const normalizedResponse = normalizeAuthResponse(sessionResponse);
     persistAuthenticatedUser(normalizedResponse, remember);
@@ -215,7 +215,7 @@ const restoreSession = async () => {
     const status = error?.response?.status;
 
     if (status === 401) {
-      authSession.clear();
+      if (authRefreshCoordinator.isCurrent(epoch)) authSession.clear();
       return null;
     }
 
@@ -235,19 +235,22 @@ const bootstrapSession = () => {
 
 export const authService = {
   login: async (identifier, password, { remember = true } = {}) => {
-    const response = await api.post(
-      "/auth/login",
-      { identifier, password, remember_me: remember },
-      { auth: false, skipAuthRefresh: true },
+    const response = await authRefreshCoordinator.transition(
+      () => api.post(
+        "/auth/login",
+        { identifier, password, remember_me: remember },
+        { auth: false, clearAuthOnUnauthorized: false, skipAuthRefresh: true },
+      ),
+      (result) => {
+        clearDashboardSessionCache();
+        authSession.setToken(result.access_token, { remember });
+        persistAuthenticatedUser(normalizeAuthResponse(result), remember);
+      },
     );
-
-    clearDashboardSessionCache();
-
-    if (response.access_token) {
-      authSession.setToken(response.access_token, { remember });
-    }
-
+    const epoch = authRefreshCoordinator.capture();
+    authRefreshCoordinator.assertTokenCurrent(response.access_token, epoch);
     const normalizedResponse = await hydrateAuthenticatedUser(response);
+    authRefreshCoordinator.assertTokenCurrent(response.access_token, epoch);
     persistAuthenticatedUser(normalizedResponse, remember);
 
     return normalizedResponse;
@@ -257,22 +260,23 @@ export const authService = {
     membershipId,
     { remember = authSession.getRememberPreference?.() ?? true } = {},
   ) => {
-    const response = await api.post(
-      "/auth/select-membership",
-      {
-        membership_id: membershipId,
-        remember_me: remember,
+    const response = await authRefreshCoordinator.transition(
+      () => api.post(
+        "/auth/select-membership",
+        { membership_id: membershipId, remember_me: remember },
+        { skipAuthRefresh: true, clearAuthOnUnauthorized: false },
+      ),
+      (result) => {
+        clearDashboardSessionCache();
+        authSession.setToken(result.access_token, { remember });
+        persistAuthenticatedUser(normalizeAuthResponse(result), remember);
       },
-      { skipAuthRefresh: true },
+      { requireCurrent: true },
     );
-
-    clearDashboardSessionCache();
-
-    if (response.access_token) {
-      authSession.setToken(response.access_token, { remember });
-    }
-
+    const epoch = authRefreshCoordinator.capture();
+    authRefreshCoordinator.assertTokenCurrent(response.access_token, epoch);
     const normalizedResponse = await hydrateAuthenticatedUser(response);
+    authRefreshCoordinator.assertTokenCurrent(response.access_token, epoch);
     persistAuthenticatedUser(normalizedResponse, remember);
 
     return normalizedResponse;
@@ -313,18 +317,18 @@ export const authService = {
   bootstrapSession,
 
   logout: async () => {
-    clearDashboardSessionCache();
-    authSession.clear();
-
-    try {
-      await api.post("/auth/logout", undefined, {
+    await authRefreshCoordinator.transition(
+      () => api.post("/auth/logout", undefined, {
         auth: false,
         clearAuthOnUnauthorized: false,
         skipAuthRefresh: true,
-      });
-    } finally {
-      authSession.clear();
-    }
+      }),
+      () => {
+        clearDashboardSessionCache();
+        authSession.clear();
+      },
+      { logout: true },
+    );
   },
 
   setPendingVerificationEmail: (email) => {

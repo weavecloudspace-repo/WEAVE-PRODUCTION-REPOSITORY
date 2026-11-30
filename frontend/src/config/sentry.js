@@ -11,6 +11,8 @@ const SENSITIVE_KEYS = new Set([
   "cookies",
   "email",
   "ip_address",
+  "idempotency_key",
+  "refresh_operation_id",
   "otp",
   "parent_email",
   "password",

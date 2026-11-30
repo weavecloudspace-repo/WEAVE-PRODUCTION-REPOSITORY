@@ -199,6 +199,26 @@ class AuthRefreshTokenRepository:
         return result.scalar_one_or_none()
 
     @staticmethod
+    async def get_session_id_by_hash(db: AsyncSession, token_hash: str) -> uuid.UUID | None:
+        result = await db.execute(
+            select(AuthRefreshToken.session_id).where(AuthRefreshToken.token_hash == token_hash)
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_predecessor(
+        db: AsyncSession, *, session_id: uuid.UUID, token_id: uuid.UUID, operation_id: uuid.UUID
+    ) -> AuthRefreshToken | None:
+        result = await db.execute(
+            select(AuthRefreshToken).where(
+                AuthRefreshToken.session_id == session_id,
+                AuthRefreshToken.replaced_by_token_id == token_id,
+                AuthRefreshToken.refresh_operation_id == operation_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
     async def get_by_jti(
         db: AsyncSession,
         token_jti: str,

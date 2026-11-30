@@ -4,6 +4,16 @@ import {
   resetAuthenticationLifecycle,
 } from "./realtimeClientState";
 
+const sessionIdentity = (token) => {
+  try {
+    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(payload));
+    return JSON.stringify([claims.sid, claims.sub, claims.actor_type, claims.tenant_id]);
+  } catch {
+    return null;
+  }
+};
+
 const READY_STATE_CONNECTING = 0;
 const READY_STATE_OPEN = 1;
 const NORMAL_CLOSE_CODE = 1000;
@@ -80,6 +90,14 @@ export class RealtimeClient {
   handleToken(token) {
     if (!token) {
       this.disconnectForLogout();
+      return;
+    }
+
+    const previousIdentity = sessionIdentity(this.lastAuthenticatedToken || "");
+    const nextIdentity = sessionIdentity(token);
+    if (this.socket && previousIdentity && nextIdentity && previousIdentity !== nextIdentity) {
+      this.disconnectForLogout();
+      this.connect();
       return;
     }
 

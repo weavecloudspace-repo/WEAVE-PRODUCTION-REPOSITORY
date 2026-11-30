@@ -37,6 +37,12 @@ class TestWindow extends EventTarget {
       pathname: "/dashboard",
     };
     this.fetch = fetchImpl;
+    let lockQueue = Promise.resolve();
+    this.navigator = { locks: { request: (_name, _options, callback) => {
+      const operation = lockQueue.then(callback);
+      lockQueue = operation.catch(() => {});
+      return operation;
+    } } };
     this.__timers = new Map();
     this.__nextTimerId = 1;
   }
@@ -102,7 +108,7 @@ export async function importFreshApi() {
   const browserCompatibleSource = originalSource.replaceAll(
     "import.meta.env",
     "globalThis.__VITE_ENV__",
-  );
+  ).replace("./authRefreshCoordinator.js", new URL("../../src/services/authRefreshCoordinator.js", import.meta.url).href);
   const encodedSource = Buffer.from(
     `${browserCompatibleSource}\n//# sourceURL=weave-api-under-test-${Date.now()}-${Math.random()}.js`,
   ).toString("base64");

@@ -23,6 +23,11 @@ from app.modules.auth.repository import (
     AuthRefreshTokenRepository,
     AuthSessionRepository,
 )
+from app.modules.auth.refresh_recovery import (
+    RECOVERY_TTL_SECONDS,
+    recover_refresh_token,
+    store_refresh_token,
+)
 from app.modules.auth.schemas import LoginSessionUser
 from app.modules.parents.models import (
     ParentAccountStatus,
@@ -345,6 +350,20 @@ class AuthSessionService:
         raise UnauthorizedException("Invalid session actor type.")
 
     @staticmethod
+    async def _lock_refresh_session(
+        db: AsyncSession, token_hash: str
+    ) -> tuple[AuthSession | None, AuthRefreshToken | None]:
+        """Acquire the family lock before any token row lock."""
+        session_id = await AuthRefreshTokenRepository.get_session_id_by_hash(db, token_hash)
+        if session_id is None:
+            return None, None
+        session = await AuthSessionRepository.get_session_by_id(db, session_id, lock=True)
+        if session is None:
+            return None, None
+        token = await AuthRefreshTokenRepository.get_by_hash(db, token_hash, lock=True)
+        return session, token
+
+    @staticmethod
     async def rotate_refresh_token(
         db: AsyncSession,
         *,
@@ -352,43 +371,33 @@ class AuthSessionService:
         refresh_token: str,
         user_agent: str | None = None,
         ip_address: str | None = None,
+        idempotency_key: uuid.UUID | None = None,
     ) -> AuthSessionTokenPair:
+        token_hash = hash_refresh_token(refresh_token)
+        session, stored_token = await AuthSessionService._lock_refresh_session(db, token_hash)
+        if session is None or stored_token is None:
+            raise UnauthorizedException("Invalid session.")
         now = _utc_now()
-        stored_token = await AuthRefreshTokenRepository.get_by_hash(
-            db,
-            hash_refresh_token(refresh_token),
-            lock=True,
-        )
-        if stored_token is None:
-            raise UnauthorizedException("Invalid session.")
-        session = await AuthSessionRepository.get_session_by_id(
-            db,
-            stored_token.session_id,
-            lock=True,
-        )
-        if session is None:
-            raise UnauthorizedException("Invalid session.")
 
-        if stored_token.used_at is not None or stored_token.revoked_at is not None:
-            await AuthRefreshTokenRepository.mark_reuse_detected(
-                db,
-                stored_token,
-                detected_at=now,
-            )
+        # Preserve reuse detection for mismatched operations, including legacy clients.
+        matching_retry = (
+            stored_token.used_at is not None
+            and idempotency_key is not None
+            and stored_token.refresh_operation_id == idempotency_key
+        )
+        if (
+            stored_token.used_at is not None or stored_token.revoked_at is not None
+        ) and not matching_retry:
+            await AuthRefreshTokenRepository.mark_reuse_detected(db, stored_token, detected_at=now)
             await AuthSessionRepository.mark_session_compromised(
-                db,
-                session,
-                background_tasks=background_tasks,
-                compromised_at=now,
+                db, session, background_tasks=background_tasks, compromised_at=now
             )
             await AuthRefreshTokenRepository.revoke_tokens_for_session(
-                db,
-                session_id=session.id,
-                revoked_at=now,
-                reason="refresh_reuse_detected",
+                db, session_id=session.id, revoked_at=now, reason="refresh_reuse_detected"
             )
             await db.commit()
             await AuthSessionService._announce_revocation(session)
+            logger.warning("auth.refresh.reuse_detected")
             SecurityAlertService.notify_refresh_token_reuse(
                 background_tasks=background_tasks,
                 actor_type=session.actor_type.value,
@@ -403,41 +412,94 @@ class AuthSessionService:
         if (
             _aware(stored_token.expires_at) <= now
             or _aware(session.expires_at) <= now
+            or stored_token.revoked_at is not None
             or session.revoked_at is not None
             or session.compromised_at is not None
         ):
+            logger.info("auth.refresh.session_inactive")
             raise UnauthorizedException("Session expired.")
 
         await SecurityResponseService.enforce_actor_ip_allowed(
-            db=db,
-            ip_address=ip_address,
-            actor_type=session.actor_type,
+            db=db, ip_address=ip_address, actor_type=session.actor_type
         )
-        await PlatformControlService.enforce_actor_allowed(
-            db=db,
-            actor_type=session.actor_type,
-        )
+        await PlatformControlService.enforce_actor_allowed(db=db, actor_type=session.actor_type)
         claims = await AuthSessionService._claims_from_session(db, session)
 
-        raw_replacement = generate_refresh_token()
-        replacement = AuthRefreshToken(
-            session_id=session.id,
-            token_hash=hash_refresh_token(raw_replacement),
-            token_jti=generate_token_jti(),
-            issued_ip_address=ip_address,
-            issued_user_agent=user_agent,
-            expires_at=session.expires_at,
-        )
-        replacement = await AuthRefreshTokenRepository.create_refresh_token(
-            db,
-            replacement,
-        )
-        await AuthRefreshTokenRepository.mark_used(
-            db,
-            stored_token,
-            used_at=now,
-            replaced_by_token_id=replacement.id,
-        )
+        if matching_retry and idempotency_key is not None:
+            assert stored_token.used_at is not None
+            if now - _aware(stored_token.used_at) >= timedelta(seconds=RECOVERY_TTL_SECONDS):
+                raise UnauthorizedException("Refresh recovery expired. Please log in again.")
+            raw_replacement = await recover_refresh_token(
+                session_id=session.id,
+                token_hash=token_hash,
+                operation_id=idempotency_key,
+            )
+            if raw_replacement is None:
+                raise UnauthorizedException("Refresh recovery expired. Please log in again.")
+            replacement = await AuthRefreshTokenRepository.get_by_hash(
+                db, hash_refresh_token(raw_replacement), lock=True
+            )
+            if (
+                replacement is None
+                or replacement.id != stored_token.replaced_by_token_id
+                or replacement.session_id != session.id
+                or replacement.used_at is not None
+                or replacement.revoked_at is not None
+                or _aware(replacement.expires_at) <= now
+            ):
+                raise UnauthorizedException("Refresh operation is no longer current.")
+            logger.info("auth.refresh.recovered")
+        else:
+            # A browser may apply Set-Cookie before persisting completion of the
+            # operation. The replacement cookie itself proves possession of the
+            # current token; acknowledge the same operation without rotating again.
+            predecessor = (
+                await AuthRefreshTokenRepository.get_predecessor(
+                    db,
+                    session_id=session.id,
+                    token_id=stored_token.id,
+                    operation_id=idempotency_key,
+                )
+                if idempotency_key is not None
+                else None
+            )
+            if (
+                predecessor is not None
+                and predecessor.used_at is not None
+                and now - _aware(predecessor.used_at) < timedelta(seconds=RECOVERY_TTL_SECONDS)
+            ):
+                raw_replacement = refresh_token
+                logger.info("auth.refresh.acknowledged")
+            else:
+                raw_replacement = generate_refresh_token()
+                replacement = AuthRefreshToken(
+                    session_id=session.id,
+                    token_hash=hash_refresh_token(raw_replacement),
+                    token_jti=generate_token_jti(),
+                    issued_ip_address=ip_address,
+                    issued_user_agent=user_agent,
+                    expires_at=session.expires_at,
+                )
+                replacement = await AuthRefreshTokenRepository.create_refresh_token(db, replacement)
+                if idempotency_key is not None:
+                    # Persist before commit. A failed/rolled-back transaction cannot
+                    # authorize recovery because the committed DB link is checked.
+                    await store_refresh_token(
+                        session_id=session.id,
+                        token_hash=token_hash,
+                        operation_id=idempotency_key,
+                        replacement=raw_replacement,
+                        ttl_seconds=min(
+                            RECOVERY_TTL_SECONDS,
+                            max(1, int((_aware(session.expires_at) - now).total_seconds())),
+                        ),
+                    )
+                stored_token.refresh_operation_id = idempotency_key
+                await AuthRefreshTokenRepository.mark_used(
+                    db, stored_token, used_at=now, replaced_by_token_id=replacement.id
+                )
+                logger.info("auth.refresh.rotated")
+
         await AuthSessionRepository.touch_session(db, session, last_used_at=now)
         access_token = create_access_token(claims, session_jti=session.session_jti)
         await db.commit()
@@ -455,19 +517,10 @@ class AuthSessionService:
         *,
         refresh_token: str,
     ) -> None:
-        stored_token = await AuthRefreshTokenRepository.get_by_hash(
-            db,
-            hash_refresh_token(refresh_token),
-            lock=True,
+        session, stored_token = await AuthSessionService._lock_refresh_session(
+            db, hash_refresh_token(refresh_token)
         )
-        if stored_token is None:
-            return
-        session = await AuthSessionRepository.get_session_by_id(
-            db,
-            stored_token.session_id,
-            lock=True,
-        )
-        if session is None:
+        if session is None or stored_token is None:
             return
         now = _utc_now()
         await AuthSessionRepository.revoke_session(

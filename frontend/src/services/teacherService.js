@@ -1,4 +1,4 @@
-import { API_BASE_URL, api, authSession } from "./api";
+import { api } from "./api";
 import { clearDashboardMetricsCache } from "./dashboard.service";
 import {
   buildChangedPatch,
@@ -31,39 +31,6 @@ const buildInvitationQuery = ({ skip = 0, limit = 50, status, search } = {}) => 
   if (status) params.set("status", status);
   if (search?.trim()) params.set("search", search.trim());
   return params.toString();
-};
-
-const createResponseError = async (response) => {
-  const data = await response.json().catch(() => ({}));
-  const error = new Error(data?.detail || data?.message || "Request failed.");
-  error.response = {
-    status: response.status,
-    data,
-    headers: Object.fromEntries(response.headers.entries()),
-  };
-  return error;
-};
-
-const putJson = async (endpoint, payload, hasRetried = false) => {
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    method: "PUT",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(authSession.getToken()
-        ? { Authorization: `Bearer ${authSession.getToken()}` }
-        : {}),
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (response.status === 401 && !hasRetried) {
-    await api.get("/auth/me/session");
-    return putJson(endpoint, payload, true);
-  }
-
-  if (!response.ok) throw await createResponseError(response);
-  return response.json().catch(() => ({}));
 };
 
 const subjectsFromAssignments = (assignments = []) => [
@@ -206,7 +173,7 @@ export const teacherService = {
     api.get(`/teachers/memberships/${membershipId}/subject-capabilities`),
 
   replaceSubjectCapabilities: (membershipId, subjectIds) =>
-    putJson(`/teachers/memberships/${membershipId}/subject-capabilities`, {
+    api.put(`/teachers/memberships/${membershipId}/subject-capabilities`, {
       subject_ids: subjectIds,
     }),
 

@@ -11,6 +11,7 @@ from fastapi import (
     BackgroundTasks,
     Cookie,
     Depends,
+    Header,
     Request,
     Response,
     status,
@@ -415,6 +416,7 @@ async def refresh_access_token(
         default=None,
         alias=REFRESH_TOKEN_COOKIE_NAME,
     ),
+    idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> Token:
     if refresh_token is None:
         raise UnauthorizedException("Invalid session.")
@@ -422,6 +424,7 @@ async def refresh_access_token(
         db,
         background_tasks=background_tasks,
         refresh_token=refresh_token,
+        idempotency_key=idempotency_key,
         user_agent=request.headers.get("user-agent"),
         ip_address=_client_ip(request),
     )
