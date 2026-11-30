@@ -287,8 +287,8 @@ class SuperadminSecurityService:
                 func.count(AuthSession.id).label("value"),
             )
             .where(AuthSession.created_at >= last_7d)
-            .group_by(func.date_trunc("day", AuthSession.created_at))
-            .order_by(func.date_trunc("day", AuthSession.created_at)),
+            .group_by("period")
+            .order_by("period"),
             label="session_velocity_7d",
             warnings=warnings,
         )
@@ -303,8 +303,8 @@ class SuperadminSecurityService:
                 AuthSession.created_at >= last_7d,
                 AuthSession.actor_type == AuthSessionActorType.SUPERADMIN,
             )
-            .group_by(func.date_trunc("day", AuthSession.created_at))
-            .order_by(func.date_trunc("day", AuthSession.created_at)),
+            .group_by("period")
+            .order_by("period"),
             label="superadmin_session_velocity_7d",
             warnings=warnings,
         )
@@ -319,8 +319,8 @@ class SuperadminSecurityService:
                 AuthRefreshToken.reuse_detected_at.is_not(None),
                 AuthRefreshToken.reuse_detected_at >= last_7d,
             )
-            .group_by(func.date_trunc("day", AuthRefreshToken.reuse_detected_at))
-            .order_by(func.date_trunc("day", AuthRefreshToken.reuse_detected_at)),
+            .group_by("period")
+            .order_by("period"),
             label="token_reuse_trend_7d",
             warnings=warnings,
         )
@@ -335,8 +335,8 @@ class SuperadminSecurityService:
                 AuthSession.revoked_at.is_not(None),
                 AuthSession.revoked_at >= last_7d,
             )
-            .group_by(func.date_trunc("day", AuthSession.revoked_at))
-            .order_by(func.date_trunc("day", AuthSession.revoked_at)),
+            .group_by("period")
+            .order_by("period"),
             label="revoked_session_trend_7d",
             warnings=warnings,
         )
