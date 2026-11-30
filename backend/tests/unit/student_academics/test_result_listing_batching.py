@@ -190,7 +190,9 @@ async def test_listing_uses_fixed_batches_and_preserves_pagination(monkeypatch, 
 @pytest.mark.asyncio
 async def test_empty_page_preserves_total_without_metadata_queries(monkeypatch):
     actor = TenantAdmin(id=uuid4(), tenant_id=uuid4())
-    monkeypatch.setattr(StudentAcademicRepository, "list_results", AsyncMock(return_value=([], 225)))
+    monkeypatch.setattr(
+        StudentAcademicRepository, "list_results", AsyncMock(return_value=([], 225))
+    )
     metadata = AsyncMock()
     scores = AsyncMock()
     schemes = AsyncMock()
