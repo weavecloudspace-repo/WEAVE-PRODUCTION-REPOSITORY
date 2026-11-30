@@ -94,7 +94,10 @@ function SearchableSelect({
     }
 
     if (!host) return undefined;
-    const frame = window.requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
+    const frame = window.requestAnimationFrame(() => {
+      const target = searchRef.current || panelRef.current?.querySelector('[role="option"]:not(:disabled)');
+      target?.focus({ preventScroll: true });
+    });
     const closeOnEscape = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -117,7 +120,7 @@ function SearchableSelect({
       document.removeEventListener("keydown", closeOnEscape);
       document.removeEventListener("pointerdown", closeOnOutsideClick);
     };
-  }, [host, mobile, open]);
+  }, [host, mobile, open, searchable]);
 
   const selectOption = (option) => {
     if (option.disabled) return;

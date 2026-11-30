@@ -186,9 +186,8 @@ const restoreSession = async () => {
   let epoch = authRefreshCoordinator.capture();
   try {
     const remember = authSession.getRememberPreference?.() ?? true;
-    const existingToken = authSession.getToken();
-
     authRefreshCoordinator.syncSession();
+    const existingToken = authSession.getToken();
     if (existingToken && getValidTokenPayload()) {
       authRefreshCoordinator.assertTokenCurrent(existingToken);
     } else {
@@ -197,22 +196,22 @@ const restoreSession = async () => {
 
     epoch = authRefreshCoordinator.capture();
     let sessionResponse;
-    try {
+    const sessionRequestToken = authSession.getToken();
       sessionResponse = await api.get("/auth/me/session", { clearAuthOnUnauthorized: false });
     } catch (error) {
       if (error?.response?.status !== 401) throw error;
       authRefreshCoordinator.assertCurrent(epoch);
-      await authRefreshCoordinator.refresh({ force: true, rejectedToken: existingToken, trigger: "unauthorized" });
+      await authRefreshCoordinator.refresh({ force: true, rejectedToken: sessionRequestToken, trigger: "unauthorized" });
       sessionResponse = await api.get("/auth/me/session", { clearAuthOnUnauthorized: false });
     }
-    if (epoch !== null) authRefreshCoordinator.assertCurrent(epoch);
+    authRefreshCoordinator.assertCurrent(epoch);
 
     const normalizedResponse = normalizeAuthResponse(sessionResponse);
     persistAuthenticatedUser(normalizedResponse, remember);
 
     return normalizedResponse;
   } catch (error) {
-    const status = error?.response?.status;
+    const status = error?.response?.status ?? error?.status;
 
     if (status === 401) {
       if (authRefreshCoordinator.isCurrent(epoch)) authSession.clear();
