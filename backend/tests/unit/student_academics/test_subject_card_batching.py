@@ -47,9 +47,7 @@ async def test_metadata_batches_subjects_and_assignments_with_tenant_scope():
     assert set(assignments) == curriculum_ids
     assert all(value == ("Mathematics", "MTH") for value in subjects.values())
     assert all(value == (membership_id, "Ada Okafor") for value in assignments.values())
-    subject_query, assignment_query = [
-        call.args[0] for call in db.execute.await_args_list
-    ]
+    subject_query, assignment_query = [call.args[0] for call in db.execute.await_args_list]
     assert tenant_id in subject_query.compile().params.values()
     assert tenant_id in assignment_query.compile().params.values()
     assert class_id in assignment_query.compile().params.values()
@@ -65,9 +63,12 @@ async def test_empty_subject_card_batches_do_not_query_database():
     assert await StudentAcademicRepository.get_subject_card_metadata(
         db, tenant_id, set(), set(), None
     ) == ({}, {})
-    assert await StudentAcademicRepository.get_subject_card_results(
-        db, tenant_id, student_id, session_id, term_id, set()
-    ) == {}
+    assert (
+        await StudentAcademicRepository.get_subject_card_results(
+            db, tenant_id, student_id, session_id, term_id, set()
+        )
+        == {}
+    )
     db.execute.assert_not_awaited()
 
 
@@ -88,9 +89,7 @@ async def test_subject_card_results_query_is_scoped_and_batched():
     db.execute.assert_awaited_once()
     params = db.execute.await_args.args[0].compile().params.values()
     assert all(key in params for key in (tenant_id, student_id, session_id, term_id))
-    assert any(
-        isinstance(value, list) and set(value) == curriculum_ids for value in params
-    )
+    assert any(isinstance(value, list) and set(value) == curriculum_ids for value in params)
 
 
 @pytest.mark.asyncio
@@ -165,9 +164,7 @@ async def test_base_cards_preserve_draft_zero_and_locked_total_visibility(monkey
     monkeypatch.setattr(
         StudentAcademicRepository, "get_current_academic_session", AsyncMock(return_value=session)
     )
-    monkeypatch.setattr(
-        StudentAcademicRepository, "get_current_term", AsyncMock(return_value=term)
-    )
+    monkeypatch.setattr(StudentAcademicRepository, "get_current_term", AsyncMock(return_value=term))
     monkeypatch.setattr(
         StudentEnrollmentRepository,
         "get_authoritative_for_session",
@@ -179,9 +176,7 @@ async def test_base_cards_preserve_draft_zero_and_locked_total_visibility(monkey
         "resolve_student_curriculum",
         AsyncMock(return_value=curriculum),
     )
-    monkeypatch.setattr(
-        AssessmentRepository, "get_active_scheme", AsyncMock(return_value=scheme)
-    )
+    monkeypatch.setattr(AssessmentRepository, "get_active_scheme", AsyncMock(return_value=scheme))
     monkeypatch.setattr(
         AssessmentRepository, "list_components", AsyncMock(return_value=[component])
     )
