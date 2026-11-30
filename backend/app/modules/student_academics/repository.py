@@ -654,7 +654,9 @@ class StudentAcademicRepository:
                         TeacherMembership.tenant_id == tenant_id,
                     ),
                 )
-                .outerjoin(TeacherAccount, TeacherAccount.id == TeacherMembership.teacher_account_id)
+                .outerjoin(
+                    TeacherAccount, TeacherAccount.id == TeacherMembership.teacher_account_id
+                )
                 .where(
                     TeacherAssignment.tenant_id == tenant_id,
                     TeacherAssignment.class_id == class_id,
