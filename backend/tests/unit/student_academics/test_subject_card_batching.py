@@ -11,7 +11,7 @@ from sqlalchemy.exc import MultipleResultsFound
 from app.modules.classes.repository import ClassRoomRepository
 from app.modules.student_academics.assessment_repository import AssessmentRepository
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
-from app.modules.student_academics.models import AcademicResultStatus
+from app.modules.student_academics.models import AcademicResultStatus, TeacherAssignment
 from app.modules.student_academics.repository import StudentAcademicRepository
 from app.modules.student_academics.schemas import (
     StudentSubjectCardContextResponse,
@@ -51,7 +51,7 @@ async def test_metadata_batches_subjects_and_assignments_with_tenant_scope():
     assert tenant_id in subject_query.compile().params.values()
     assert tenant_id in assignment_query.compile().params.values()
     assert class_id in assignment_query.compile().params.values()
-    assert "is_active IS true" in str(assignment_query)
+    assert str(TeacherAssignment.is_active.is_(True)) in str(assignment_query)
     assert "LEFT OUTER JOIN" in str(assignment_query)
 
 
