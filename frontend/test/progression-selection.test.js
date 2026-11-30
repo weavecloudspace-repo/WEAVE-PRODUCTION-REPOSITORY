@@ -55,8 +55,10 @@ test("frontend services use level enrollment, canonical class placement, and sta
   assert.match(curriculumService, /getResolvedClassSubjects/);
   assert.match(curriculumService, /classes\/\$\{classId\}\/terms\/\$\{termId\}\/department/);
   assert.match(curriculum, /academic_level_department_ids: selectedDepartmentIds/);
-  assert.match(directory, /current_department/);
-  assert.match(directory, /destination_department/);
+  const impactPreview = await read("src/components/students/PlacementImpactPreview.jsx");
+  assert.match(directory, /<PlacementImpactPreview/);
+  assert.match(impactPreview, /current_department/);
+  assert.match(impactPreview, /destination_department/);
   assert.doesNotMatch(directory, /student\??\.department_name/);
   assert.match(directory, /effective_date/);
   assert.match(directory, /academic_session_id/);

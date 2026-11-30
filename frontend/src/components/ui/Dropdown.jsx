@@ -54,26 +54,47 @@ function Dropdown({
       if (!ref.current?.contains(event.target) && !menuRef.current?.contains(event.target)) setOpen(false);
     };
 
+    const handleEscape = (event) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(false);
+      triggerRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    };
     window.addEventListener("pointerdown", handlePointerDown);
-    return () => window.removeEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, [open, setOpen]);
 
   const menu = open && (
-        <div
-          ref={menuRef}
-          data-modal-popover={isFixed ? "true" : undefined}
-          style={isFixed ? { ...placement, visibility: placement ? "visible" : "hidden", ...(placement?.maxWidth < 224 ? { minWidth: 0 } : {}) } : undefined}
-          onClick={(event) => { if (isFixed) event.stopPropagation(); }}
-          className={cn(
-            "min-w-56 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border border-border bg-surface p-2 shadow-premium animate-fadein [overflow-wrap:anywhere]",
-            isFixed
-              ? cn(host && host !== document.body ? "absolute z-[120]" : "fixed z-[80]", !className.split(/\s+/).some((token) => /^w-/.test(token)) && "w-max")
-              : cn("absolute z-40 mt-2", align === "right" ? "right-0" : "left-0"),
-            className
-          )}
-        >
-          {children}
-        </div>
+    <div
+      ref={menuRef}
+      data-modal-popover={isFixed ? "true" : undefined}
+      style={isFixed ? {
+        ...placement,
+        visibility: placement ? "visible" : "hidden",
+        ...(placement?.maxWidth < 224 ? { minWidth: 0 } : {}),
+      } : undefined}
+      onClick={(event) => {
+        if (isFixed) event.stopPropagation();
+      }}
+      className={cn(
+        "min-w-56 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-2 shadow-premium animate-fadein [overflow-wrap:anywhere]",
+        isFixed
+          ? cn(
+              host && host !== document.body ? "absolute z-[120]" : "fixed z-[80]",
+              !className.split(/\s+/).some((token) => /^w-/.test(token)) && "w-max",
+            )
+          : cn("absolute z-40 mt-2", align === "right" ? "right-0" : "left-0"),
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 
   return (

@@ -140,7 +140,7 @@ function SearchableSelect({
         "flex min-h-0 flex-col overflow-hidden border border-border bg-surface shadow-xl",
         host && host !== document.body ? "absolute" : "fixed",
         mobile
-          ? "inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[120] max-h-[72dvh] rounded-[1.4rem]"
+          ? "inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[120] max-h-[min(72dvh,calc(100%_-_1.5rem))] rounded-[1.4rem]"
           : "z-[120] max-h-80 rounded-2xl",
       )}
     >
@@ -151,7 +151,10 @@ function SearchableSelect({
         </div>
         <button
           type="button"
-          onClick={() => setOpen(false)}
+          onClick={() => {
+            setOpen(false);
+            triggerRef.current?.focus({ preventScroll: true });
+          }}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-text-muted transition hover:bg-surface-muted hover:text-text"
           aria-label="Close options"
         >
@@ -279,7 +282,11 @@ function SearchableSelect({
                   type="button"
                   aria-label="Close options"
                   className={cn("inset-0 z-[110] bg-slate-950/45 backdrop-blur-[1px]", host === document.body ? "fixed" : "absolute")}
-                  onClick={(event) => { event.stopPropagation(); setOpen(false); }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setOpen(false);
+                    triggerRef.current?.focus({ preventScroll: true });
+                  }}
                 />
               )}
               {panel}
