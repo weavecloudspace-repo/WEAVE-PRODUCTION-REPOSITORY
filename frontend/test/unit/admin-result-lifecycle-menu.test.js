@@ -34,8 +34,8 @@ test("lifecycle uses existing overflow menu with viewport-aware flip and keyboar
   assert.match(menuSource, /role="menu"/);
   assert.match(menuSource, /ArrowDown/);
   assert.match(menuSource, /Escape/);
-  assert.match(dropdownSource, /shouldOpenUp/);
-  assert.match(dropdownSource, /window.addEventListener\("scroll", updateFixedPosition, true\)/);
+  assert.match(dropdownSource, /useFloatingMenu/);
+  assert.match(dropdownSource, /createPortal\(menu, host\)/);
   assert.match(workspaceSource, /<ResultLifecycleMenu/);
   assert.doesNotMatch(workspaceSource, /function ResultActions\(/);
 });
