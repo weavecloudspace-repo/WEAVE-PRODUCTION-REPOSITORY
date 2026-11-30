@@ -96,11 +96,15 @@ async def test_matching_operation_recovers_without_another_rotation(rotation):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("missing_key", [True, False])
-async def test_mismatched_operation_preserves_family_reuse_detection(rotation, missing_key):
+async def test_mismatched_operation_preserves_family_reuse_detection(
+    rotation, missing_key, monkeypatch
+):
     db, _, old, replacement = rotation
     old.used_at = datetime.now(timezone.utc)
     old.refresh_operation_id = uuid4()
     old.replaced_by_token_id = replacement.id
+    warning = Mock()
+    monkeypatch.setattr(session_service.logger, "warning", warning)
 
     with pytest.raises(UnauthorizedException):
         await AuthSessionService.rotate_refresh_token(
@@ -114,6 +118,15 @@ async def test_mismatched_operation_preserves_family_reuse_detection(rotation, m
     AuthSessionRepository.mark_session_compromised.assert_awaited_once()
     AuthRefreshTokenRepository.revoke_tokens_for_session.assert_awaited_once()
     db.commit.assert_awaited_once()
+    fields = warning.call_args.kwargs["extra"]
+    assert fields["key_present"] is not missing_key
+    assert fields["stored_key_present"] is True
+    assert fields["key_matches"] is False
+    assert fields["token_already_used"] is True
+    assert fields["refresh_token_ref"] == str(old.id)
+    assert fields["replacement_token_ref"] == str(replacement.id)
+    assert str(old.refresh_operation_id) not in str(fields)
+    assert "old-token" not in str(fields)
 
 
 @pytest.mark.asyncio

@@ -638,6 +638,7 @@ const requestRefresh = async (operation) => {
     headers: {
       [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
       "Idempotency-Key": operation,
+      "X-Weave-Refresh-Client": "coordinator-v1",
     },
     credentials: "include",
   });

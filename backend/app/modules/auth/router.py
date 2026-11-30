@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
@@ -17,6 +17,7 @@ from fastapi import (
     status,
 )
 
+from app.config.logging import get_logger
 from app.config.settings import settings
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_actor
@@ -52,6 +53,7 @@ from app.modules.tenant_admins.models import TenantAdmin
 from app.tenant_management.repository import TenantRepository
 
 router = APIRouter()
+logger = get_logger(__name__)
 REFRESH_TOKEN_COOKIE_NAME = "weave_refresh_token"
 REFRESH_COOKIE_PATH = f"{settings.API_V1_PREFIX}/auth"
 
@@ -418,6 +420,21 @@ async def refresh_access_token(
     ),
     idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> Token:
+    diagnostic_id = uuid4().hex
+    cookie_count = sum(
+        part.split("=", 1)[0].strip() == REFRESH_TOKEN_COOKIE_NAME
+        for header in request.headers.getlist("cookie")
+        for part in header.split(";")
+    )
+    logger.info(
+        "auth.refresh.received",
+        extra={
+            "refresh_diagnostic_id": diagnostic_id,
+            "key_present": idempotency_key is not None,
+            "refresh_cookie_count": cookie_count,
+            "coordinator_marker": request.headers.get("x-weave-refresh-client") == "coordinator-v1",
+        },
+    )
     if refresh_token is None:
         raise UnauthorizedException("Invalid session.")
     token_pair = await AuthSessionService.rotate_refresh_token(
@@ -425,6 +442,7 @@ async def refresh_access_token(
         background_tasks=background_tasks,
         refresh_token=refresh_token,
         idempotency_key=idempotency_key,
+        diagnostic_id=diagnostic_id,
         user_agent=request.headers.get("user-agent"),
         ip_address=_client_ip(request),
     )
@@ -433,6 +451,7 @@ async def refresh_access_token(
         refresh_token=token_pair.refresh_token,
         expires_at=token_pair.refresh_token_expires_at,
     )
+    logger.info("auth.refresh.cookie_prepared", extra={"refresh_diagnostic_id": diagnostic_id})
     return Token(access_token=token_pair.access_token)
 
 

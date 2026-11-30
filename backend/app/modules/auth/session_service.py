@@ -372,12 +372,45 @@ class AuthSessionService:
         user_agent: str | None = None,
         ip_address: str | None = None,
         idempotency_key: uuid.UUID | None = None,
+        diagnostic_id: str | None = None,
     ) -> AuthSessionTokenPair:
         token_hash = hash_refresh_token(refresh_token)
         session, stored_token = await AuthSessionService._lock_refresh_session(db, token_hash)
         if session is None or stored_token is None:
+            logger.info(
+                "auth.refresh.unknown_token",
+                extra={
+                    "refresh_diagnostic_id": diagnostic_id,
+                    "key_present": idempotency_key is not None,
+                },
+            )
             raise UnauthorizedException("Invalid session.")
         now = _utc_now()
+
+        # Snapshot the state before mutation. Database row IDs are correlation
+        # identifiers, not bearer credentials or token hashes.
+        diagnostic = {
+            "refresh_diagnostic_id": diagnostic_id,
+            "refresh_session_ref": str(session.id),
+            "refresh_token_ref": str(stored_token.id),
+            "replacement_token_ref": (
+                str(stored_token.replaced_by_token_id) if stored_token.replaced_by_token_id else None
+            ),
+            "key_present": idempotency_key is not None,
+            "stored_key_present": stored_token.refresh_operation_id is not None,
+            "key_matches": (
+                idempotency_key is not None and stored_token.refresh_operation_id == idempotency_key
+            ),
+            "token_already_used": stored_token.used_at is not None,
+            "token_already_revoked": stored_token.revoked_at is not None,
+            "session_already_revoked": session.revoked_at is not None,
+            "session_already_compromised": session.compromised_at is not None,
+            "seconds_since_rotation": (
+                round((now - _aware(stored_token.used_at)).total_seconds(), 3)
+                if stored_token.used_at is not None
+                else None
+            ),
+        }
 
         # Preserve reuse detection for mismatched operations, including legacy clients.
         matching_retry = (
@@ -397,7 +430,7 @@ class AuthSessionService:
             )
             await db.commit()
             await AuthSessionService._announce_revocation(session)
-            logger.warning("auth.refresh.reuse_detected")
+            logger.warning("auth.refresh.reuse_detected", extra=diagnostic)
             SecurityAlertService.notify_refresh_token_reuse(
                 background_tasks=background_tasks,
                 actor_type=session.actor_type.value,
@@ -416,7 +449,7 @@ class AuthSessionService:
             or session.revoked_at is not None
             or session.compromised_at is not None
         ):
-            logger.info("auth.refresh.session_inactive")
+            logger.info("auth.refresh.session_inactive", extra=diagnostic)
             raise UnauthorizedException("Session expired.")
 
         await SecurityResponseService.enforce_actor_ip_allowed(
@@ -428,6 +461,7 @@ class AuthSessionService:
         if matching_retry and idempotency_key is not None:
             assert stored_token.used_at is not None
             if now - _aware(stored_token.used_at) >= timedelta(seconds=RECOVERY_TTL_SECONDS):
+                logger.info("auth.refresh.recovery_expired", extra=diagnostic)
                 raise UnauthorizedException("Refresh recovery expired. Please log in again.")
             raw_replacement = await recover_refresh_token(
                 session_id=session.id,
@@ -435,6 +469,7 @@ class AuthSessionService:
                 operation_id=idempotency_key,
             )
             if raw_replacement is None:
+                logger.info("auth.refresh.receipt_missing", extra=diagnostic)
                 raise UnauthorizedException("Refresh recovery expired. Please log in again.")
             replacement = await AuthRefreshTokenRepository.get_by_hash(
                 db, hash_refresh_token(raw_replacement), lock=True
@@ -447,8 +482,9 @@ class AuthSessionService:
                 or replacement.revoked_at is not None
                 or _aware(replacement.expires_at) <= now
             ):
+                logger.info("auth.refresh.replacement_inactive", extra=diagnostic)
                 raise UnauthorizedException("Refresh operation is no longer current.")
-            logger.info("auth.refresh.recovered")
+            outcome = "auth.refresh.recovered"
         else:
             # A browser may apply Set-Cookie before persisting completion of the
             # operation. The replacement cookie itself proves possession of the
@@ -469,7 +505,8 @@ class AuthSessionService:
                 and now - _aware(predecessor.used_at) < timedelta(seconds=RECOVERY_TTL_SECONDS)
             ):
                 raw_replacement = refresh_token
-                logger.info("auth.refresh.acknowledged")
+                diagnostic["replacement_token_ref"] = str(stored_token.id)
+                outcome = "auth.refresh.acknowledged"
             else:
                 raw_replacement = generate_refresh_token()
                 replacement = AuthRefreshToken(
@@ -498,11 +535,13 @@ class AuthSessionService:
                 await AuthRefreshTokenRepository.mark_used(
                     db, stored_token, used_at=now, replaced_by_token_id=replacement.id
                 )
-                logger.info("auth.refresh.rotated")
+                diagnostic["replacement_token_ref"] = str(replacement.id)
+                outcome = "auth.refresh.rotated"
 
         await AuthSessionRepository.touch_session(db, session, last_used_at=now)
         access_token = create_access_token(claims, session_jti=session.session_jti)
         await db.commit()
+        logger.info(outcome, extra=diagnostic)
         return AuthSessionTokenPair(
             access_token=access_token,
             refresh_token=raw_replacement,
