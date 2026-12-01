@@ -136,8 +136,7 @@ async def _expected_curricula(
         student_id: [
             item
             for item in curricula[class_id]
-            if not item.is_elective
-            or (student_id, item.curriculum_subject_id) in participation
+            if not item.is_elective or (student_id, item.curriculum_subject_id) in participation
         ]
         for student_id, class_id in class_by_student.items()
     }
@@ -186,9 +185,7 @@ async def _cold_snapshots(
     missing: dict[uuid.UUID, list[uuid.UUID]] = {}
     complete_results: list[StudentSubjectResult] = []
     for student_id, subjects in expected.items():
-        by_curriculum = {
-            row.curriculum_subject_id: row for row in by_student.get(student_id, [])
-        }
+        by_curriculum = {row.curriculum_subject_id: row for row in by_student.get(student_id, [])}
         locked[student_id] = []
         missing[student_id] = []
         for item in subjects:
@@ -234,8 +231,7 @@ async def _cold_snapshots(
             expected_count=len(subjects),
             locked_count=len(locked[student_id]),
             missing_subject_names=tuple(
-                subject_names.get(subject_id, str(subject_id))
-                for subject_id in missing[student_id]
+                subject_names.get(subject_id, str(subject_id)) for subject_id in missing[student_id]
             ),
             performance_percentage=percentage,
             grading_scale_id=scale.id if scale is not None else None,
@@ -244,7 +240,9 @@ async def _cold_snapshots(
     return snapshots
 
 
-def _principal_available(snapshot: StudentResultReadiness, templates: list[CommentTemplate]) -> bool:
+def _principal_available(
+    snapshot: StudentResultReadiness, templates: list[CommentTemplate]
+) -> bool:
     score = snapshot.performance_percentage
     if score is None:
         return False
@@ -257,7 +255,9 @@ def _principal_available(snapshot: StudentResultReadiness, templates: list[Comme
             "Overlapping active performance comment ranges exist. Resolve the range configuration."
         )
     if sum(row.is_default for row in matches) != 1:
-        raise ConflictException("Every active performance range must have exactly one default comment.")
+        raise ConflictException(
+            "Every active performance range must have exactly one default comment."
+        )
     return True
 
 
@@ -402,8 +402,9 @@ class ReportOverviewBatch:
                 continue
         enrollments = await _enrollments(db, tenant_id, student_ids, academic_session_id)
         scales = list(
-            (await db.execute(select(GradingScale).where(GradingScale.tenant_id == tenant_id)))
-            .scalars()
+            (
+                await db.execute(select(GradingScale).where(GradingScale.tenant_id == tenant_id))
+            ).scalars()
         )
         cold = await _cold_snapshots(
             db,
