@@ -28,7 +28,7 @@ from app.modules.report_cards.models import (
 )
 from app.modules.report_cards.performance_service import calculate_report_performance
 from app.modules.report_cards.principal_comment_policy import require_admin_template_for_performance
-from app.modules.report_cards.readiness_service import ReportReadinessService
+from app.modules.report_cards.overview_batch import ReportOverviewBatch
 from app.modules.report_cards.repository import (
     ReportCardMetadata,
     ReportCardRepository,
@@ -866,39 +866,20 @@ class ReportCardService:
             if current is None or card.status == ReportCardStatus.DRAFT:
                 cards_by_student[card.student_id] = card
 
+        overview = await ReportOverviewBatch.resolve(
+            db,
+            actor,
+            student_ids=student_ids,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
         rows: list[ReportCardClassOverviewRow] = []
         expected_counts: list[int] = []
         for student in students:
-            readiness = await ReportReadinessService.resolve_result_readiness(
-                db,
-                tenant_id=actor.tenant_id,
-                student_id=student.id,
-                academic_session_id=academic_session_id,
-                academic_term_id=academic_term_id,
-            )
+            entry = overview[student.id]
+            readiness = entry.result
             expected_counts.append(readiness.expected_count)
-
-            teacher_status = "missing"
-            try:
-                await ReportCommentService.effective_teacher_comment(
-                    db,
-                    tenant_id=actor.tenant_id,
-                    student_id=student.id,
-                    academic_session_id=academic_session_id,
-                    academic_term_id=academic_term_id,
-                )
-                teacher_status = "submitted_or_overridden"
-            except BadRequestException as exc:
-                if "needs review" in str(exc).lower():
-                    teacher_status = "needs_review"
-
-            principal_default = None
-            if readiness.performance_percentage is not None:
-                principal_default = await ReportCommentService.principal_default_for_performance(
-                    db,
-                    admin=actor,
-                    performance_percentage=readiness.performance_percentage,
-                )
+            teacher_status = entry.teacher_status
 
             card = cards_by_student.get(student.id)
             results_status = "complete" if readiness.complete else "incomplete"
@@ -920,7 +901,7 @@ class ReportCardService:
                     performance_percentage=readiness.performance_percentage,
                     overall_grade=readiness.overall_grade,
                     principal_comment_status=(
-                        "available" if principal_default is not None else "manual"
+                        "available" if entry.principal_available else "manual"
                     ),
                     report_readiness=(
                         "ready"
