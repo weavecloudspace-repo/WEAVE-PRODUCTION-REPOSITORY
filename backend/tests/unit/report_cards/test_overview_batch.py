@@ -58,7 +58,9 @@ def _snapshot(scale_id, percentage="70.00", complete=True):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("student_count", [1, 50])
-async def test_cold_curriculum_and_missing_subject_queries_are_page_wide(monkeypatch, student_count):
+async def test_cold_curriculum_and_missing_subject_queries_are_page_wide(
+    monkeypatch, student_count
+):
     tenant_id, session_id, term_id, class_id = (uuid4() for _ in range(4))
     students = {uuid4() for _ in range(student_count)}
     compulsory = _subject()
@@ -91,8 +93,7 @@ async def test_cold_curriculum_and_missing_subject_queries_are_page_wide(monkeyp
     assert snapshots[participant].missing_subject_names == ("English", "Music")
     assert snapshots[participant].expected_count == 2
     assert all(
-        snapshots[key].expected_count == 1
-        and snapshots[key].missing_subject_names == ("English",)
+        snapshots[key].expected_count == 1 and snapshots[key].missing_subject_names == ("English",)
         for key in students - {participant}
     )
     assert all(not item.complete for item in snapshots.values())
@@ -159,12 +160,8 @@ async def test_cold_weighted_performance_and_zero_scores(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_comment_override_precedence_and_stale_comment_batch_update():
-    tenant_id, session_id, term_id, class_id, teacher_id, scale_id = (
-        uuid4() for _ in range(6)
-    )
-    valid, stale, incomplete, overridden, missing, wrong_teacher = (
-        uuid4() for _ in range(6)
-    )
+    tenant_id, session_id, term_id, class_id, teacher_id, scale_id = (uuid4() for _ in range(6))
+    valid, stale, incomplete, overridden, missing, wrong_teacher = (uuid4() for _ in range(6))
     students = [valid, stale, incomplete, overridden, missing, wrong_teacher]
     enrollments = {key: _enrollment(key, class_id) for key in students}
     classroom = SimpleNamespace(id=class_id, teacher_membership_id=teacher_id)
@@ -252,9 +249,7 @@ def test_principal_default_range_validation_and_zero_percent():
 
 @pytest.mark.asyncio
 async def test_mixed_cache_hits_compute_only_misses(monkeypatch):
-    tenant_id, session_id, term_id, hit, miss, malformed, scale_id = (
-        uuid4() for _ in range(7)
-    )
+    tenant_id, session_id, term_id, hit, miss, malformed, scale_id = (uuid4() for _ in range(7))
     cached_snapshot = _snapshot(scale_id, percentage="0")
     miss_snapshot = _snapshot(None, complete=False)
     get_many = AsyncMock(
@@ -314,9 +309,7 @@ async def test_cache_batch_keeps_keys_ttl_and_fail_open(monkeypatch):
     cached = await ReportReadinessCache.get_many(student_ids={first, second}, **scope)
     assert cached == {min(first, second): {"expected_count": 2}}
     await ReportReadinessCache.set_many({first: {"expected_count": 2}}, **scope)
-    assert pipeline.set.call_args.args[0] == cache_module._context_key(
-        student_id=first, **scope
-    )
+    assert pipeline.set.call_args.args[0] == cache_module._context_key(student_id=first, **scope)
     assert pipeline.set.call_args.kwargs["ex"] == cache_module.READINESS_CACHE_TTL_SECONDS
     pipeline.execute.assert_awaited_once()
     redis.mget.side_effect = RuntimeError("Redis unavailable")
