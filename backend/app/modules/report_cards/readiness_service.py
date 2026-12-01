@@ -52,20 +52,7 @@ class ReportReadinessService:
             academic_term_id=academic_term_id,
         )
         if cached is not None:
-            percentage_raw = cached.get("performance_percentage")
-            scale_raw = cached.get("grading_scale_id")
-            return StudentResultReadiness(
-                expected_count=int(cached.get("expected_count") or 0),
-                locked_count=int(cached.get("locked_count") or 0),
-                missing_subject_names=tuple(cached.get("missing_subject_names") or []),
-                performance_percentage=(
-                    Decimal(str(percentage_raw)) if percentage_raw is not None else None
-                ),
-                grading_scale_id=(uuid.UUID(str(scale_raw)) if scale_raw else None),
-                overall_grade=(
-                    str(cached.get("overall_grade")) if cached.get("overall_grade") else None
-                ),
-            )
+            return ReportReadinessService.snapshot_from_cache(cached)
 
         expected = await CurriculumResolutionService.resolve_student_curriculum(
             db,
@@ -145,6 +132,40 @@ class ReportReadinessService:
         return snapshot
 
     @staticmethod
+    def snapshot_from_cache(cached: dict) -> StudentResultReadiness:
+        percentage_raw = cached.get("performance_percentage")
+        scale_raw = cached.get("grading_scale_id")
+        return StudentResultReadiness(
+            expected_count=int(cached.get("expected_count") or 0),
+            locked_count=int(cached.get("locked_count") or 0),
+            missing_subject_names=tuple(cached.get("missing_subject_names") or []),
+            performance_percentage=(
+                Decimal(str(percentage_raw)) if percentage_raw is not None else None
+            ),
+            grading_scale_id=(uuid.UUID(str(scale_raw)) if scale_raw else None),
+            overall_grade=(
+                str(cached.get("overall_grade")) if cached.get("overall_grade") else None
+            ),
+        )
+
+    @staticmethod
+    def snapshot_payload(snapshot: StudentResultReadiness) -> dict:
+        return {
+            "expected_count": snapshot.expected_count,
+            "locked_count": snapshot.locked_count,
+            "missing_subject_names": list(snapshot.missing_subject_names),
+            "performance_percentage": (
+                str(snapshot.performance_percentage)
+                if snapshot.performance_percentage is not None
+                else None
+            ),
+            "grading_scale_id": (
+                str(snapshot.grading_scale_id) if snapshot.grading_scale_id is not None else None
+            ),
+            "overall_grade": snapshot.overall_grade,
+        }
+
+    @staticmethod
     async def grading_scale_for_snapshot(
         db: AsyncSession,
         *,
@@ -169,22 +190,7 @@ class ReportReadinessService:
         academic_term_id: uuid.UUID,
     ) -> None:
         await ReportReadinessCache.set(
-            {
-                "expected_count": snapshot.expected_count,
-                "locked_count": snapshot.locked_count,
-                "missing_subject_names": list(snapshot.missing_subject_names),
-                "performance_percentage": (
-                    str(snapshot.performance_percentage)
-                    if snapshot.performance_percentage is not None
-                    else None
-                ),
-                "grading_scale_id": (
-                    str(snapshot.grading_scale_id)
-                    if snapshot.grading_scale_id is not None
-                    else None
-                ),
-                "overall_grade": snapshot.overall_grade,
-            },
+            ReportReadinessService.snapshot_payload(snapshot),
             tenant_id=tenant_id,
             student_id=student_id,
             academic_session_id=academic_session_id,
