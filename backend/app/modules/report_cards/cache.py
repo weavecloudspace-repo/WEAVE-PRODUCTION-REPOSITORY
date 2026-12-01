@@ -102,6 +102,73 @@ class ReportReadinessCache:
             logger.exception("Failed to write report readiness cache.")
 
     @staticmethod
+    async def get_many(
+        *,
+        tenant_id: UUID,
+        student_ids: set[UUID],
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+    ) -> dict[UUID, dict[str, Any]]:
+        redis = get_redis()
+        if redis is None or not student_ids:
+            return {}
+        ids = sorted(student_ids)
+        keys = [
+            _context_key(
+                tenant_id=tenant_id,
+                student_id=student_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+            )
+            for student_id in ids
+        ]
+        try:
+            values = await redis.mget(keys)
+        except Exception:
+            logger.exception("Failed to batch-read report readiness cache.")
+            return {}
+        output: dict[UUID, dict[str, Any]] = {}
+        for student_id, raw in zip(ids, values, strict=True):
+            if not raw:
+                continue
+            try:
+                value = json.loads(raw)
+                if isinstance(value, dict):
+                    output[student_id] = value
+            except (ValueError, TypeError):
+                logger.warning("Ignoring malformed report readiness cache entry.")
+        return output
+
+    @staticmethod
+    async def set_many(
+        payloads: dict[UUID, dict[str, Any]],
+        *,
+        tenant_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+    ) -> None:
+        redis = get_redis()
+        if redis is None or not payloads:
+            return
+        try:
+            async with redis.pipeline(transaction=False) as pipeline:
+                for student_id, payload in payloads.items():
+                    key = _context_key(
+                        tenant_id=tenant_id,
+                        student_id=student_id,
+                        academic_session_id=academic_session_id,
+                        academic_term_id=academic_term_id,
+                    )
+                    pipeline.set(
+                        key,
+                        json.dumps(payload, separators=(",", ":"), sort_keys=True),
+                        ex=READINESS_CACHE_TTL_SECONDS,
+                    )
+                await pipeline.execute()
+        except Exception:
+            logger.exception("Failed to batch-write report readiness cache.")
+
+    @staticmethod
     async def invalidate_context(
         *,
         tenant_id: UUID,
