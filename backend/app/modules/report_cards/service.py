@@ -29,7 +29,11 @@ from app.modules.report_cards.models import (
 from app.modules.report_cards.performance_service import calculate_report_performance
 from app.modules.report_cards.principal_comment_policy import require_admin_template_for_performance
 from app.modules.report_cards.readiness_service import ReportReadinessService
-from app.modules.report_cards.repository import ReportCardRepository
+from app.modules.report_cards.repository import (
+    ReportCardMetadata,
+    ReportCardRepository,
+    report_student_name,
+)
 from app.modules.report_cards.schemas import (
     ReportCardBulkGenerateResponse,
     ReportCardClassOverviewResponse,
@@ -1078,6 +1082,25 @@ class ReportCardService:
             card.tenant_id,
             [line.id for line in lines],
         )
+        metadata = ReportCardMetadata(
+            student_name=(
+                report_student_name(student.first_name, student.last_name) if student else None
+            ),
+            admission_number=student.admission_number if student else None,
+            student_passport_photo_url=student.passport_photo_url if student else None,
+            academic_session_name=session.name if session else None,
+            academic_term_name=term.name.value if term else None,
+        )
+        return ReportCardService._assemble_response(card, metadata, lines, components)
+
+    @staticmethod
+    def _assemble_response(
+        card: ReportCard,
+        metadata: ReportCardMetadata,
+        lines: list[ReportCardSubjectLine],
+        components: dict[uuid.UUID, list[ReportCardSubjectComponent]],
+    ) -> ReportCardResponse:
+        """Serialize stored issuance snapshots without issuing database queries."""
         response_lines = [
             ReportCardSubjectLineResponse(
                 id=line.id,
@@ -1099,13 +1122,9 @@ class ReportCardService:
             id=card.id,
             tenant_id=card.tenant_id,
             student_id=card.student_id,
-            student_name=(
-                " ".join(part for part in [student.first_name, student.last_name] if part).strip()
-                if student
-                else None
-            ),
-            admission_number=student.admission_number if student else None,
-            student_passport_photo_url=student.passport_photo_url if student else None,
+            student_name=metadata.student_name,
+            admission_number=metadata.admission_number,
+            student_passport_photo_url=metadata.student_passport_photo_url,
             class_id=card.class_id,
             academic_level_id=card.academic_level_id,
             academic_level_department_id=card.academic_level_department_id,
@@ -1114,9 +1133,9 @@ class ReportCardService:
             department_name=card.department_name_snapshot,
             class_teacher_name=card.teacher_name_snapshot,
             academic_session_id=card.academic_session_id,
-            academic_session_name=session.name if session else None,
+            academic_session_name=metadata.academic_session_name,
             academic_term_id=card.academic_term_id,
-            academic_term_name=term.name.value if term else None,
+            academic_term_name=metadata.academic_term_name,
             total_score=card.total_score,
             average_score=card.average_score,
             position=card.position,
@@ -1195,4 +1214,21 @@ class ReportCardService:
             published_only=published_only,
             search=search,
         )
-        return [await ReportCardService._response(db, card) for card in cards], total
+        if not cards:
+            return [], total
+        tenant_id = actor.tenant_id
+        card_ids = {card.id for card in cards}
+        metadata = await ReportCardRepository.get_listing_metadata(db, tenant_id, card_ids)
+        lines = await ReportCardRepository.list_lines_batch(db, tenant_id, card_ids)
+        components = await ReportCardRepository.list_line_components_batch(
+            db, tenant_id, [line.id for card_lines in lines.values() for line in card_lines]
+        )
+        return [
+            ReportCardService._assemble_response(
+                card,
+                metadata.get(card.id, ReportCardMetadata()),
+                lines.get(card.id, []),
+                components,
+            )
+            for card in cards
+        ], total
