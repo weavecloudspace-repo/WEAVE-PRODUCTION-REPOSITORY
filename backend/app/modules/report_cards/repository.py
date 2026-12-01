@@ -1,6 +1,7 @@
 import uuid
+from dataclasses import dataclass
 
-from sqlalchemy import exists, func, inspect, or_, select
+from sqlalchemy import and_, exists, func, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.students.models import Student
@@ -10,6 +11,21 @@ from app.modules.report_cards.models import (
     ReportCardSubjectComponent,
     ReportCardSubjectLine,
 )
+
+from app.modules.student_academics.models import AcademicSession, AcademicTerm
+
+
+@dataclass(frozen=True, slots=True)
+class ReportCardMetadata:
+    student_name: str | None = None
+    admission_number: str | None = None
+    student_passport_photo_url: str | None = None
+    academic_session_name: str | None = None
+    academic_term_name: str | None = None
+
+
+def report_student_name(first_name: str | None, last_name: str | None) -> str:
+    return " ".join(part for part in (first_name, last_name) if part).strip()
 
 
 class ReportCardRepository:
@@ -187,6 +203,93 @@ class ReportCardRepository:
             ).scalars()
         )
         return rows, int(total)
+
+    @staticmethod
+    async def get_listing_metadata(
+        db: AsyncSession, tenant_id: uuid.UUID, card_ids: set[uuid.UUID]
+    ) -> dict[uuid.UUID, ReportCardMetadata]:
+        """Project live display fields for the authorized page, preserving archived-student policy."""
+        if not card_ids:
+            return {}
+        rows = await db.execute(
+            select(
+                ReportCard.id,
+                Student.id,
+                Student.first_name,
+                Student.last_name,
+                Student.admission_number,
+                Student.passport_photo_url,
+                AcademicSession.name,
+                AcademicTerm.name,
+            )
+            .select_from(ReportCard)
+            .outerjoin(
+                Student,
+                and_(
+                    Student.id == ReportCard.student_id,
+                    Student.tenant_id == tenant_id,
+                    Student.is_archived.is_(False),
+                ),
+            )
+            .outerjoin(
+                AcademicSession,
+                and_(
+                    AcademicSession.id == ReportCard.academic_session_id,
+                    AcademicSession.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                AcademicTerm,
+                and_(
+                    AcademicTerm.id == ReportCard.academic_term_id,
+                    AcademicTerm.tenant_id == tenant_id,
+                ),
+            )
+            .where(ReportCard.tenant_id == tenant_id, ReportCard.id.in_(card_ids))
+        )
+        return {
+            card_id: ReportCardMetadata(
+                student_name=(
+                    report_student_name(first_name, last_name) if student_id is not None else None
+                ),
+                admission_number=admission_number,
+                student_passport_photo_url=photo_url,
+                academic_session_name=session_name,
+                academic_term_name=term_name.value if term_name is not None else None,
+            )
+            for (
+                card_id,
+                student_id,
+                first_name,
+                last_name,
+                admission_number,
+                photo_url,
+                session_name,
+                term_name,
+            ) in rows.all()
+        }
+
+    @staticmethod
+    async def list_lines_batch(
+        db: AsyncSession, tenant_id: uuid.UUID, card_ids: set[uuid.UUID]
+    ) -> dict[uuid.UUID, list[ReportCardSubjectLine]]:
+        if not card_ids:
+            return {}
+        rows = await db.execute(
+            select(ReportCardSubjectLine)
+            .where(
+                ReportCardSubjectLine.tenant_id == tenant_id,
+                ReportCardSubjectLine.report_card_id.in_(card_ids),
+            )
+            .order_by(
+                ReportCardSubjectLine.report_card_id.asc(),
+                ReportCardSubjectLine.subject_name.asc(),
+            )
+        )
+        output: dict[uuid.UUID, list[ReportCardSubjectLine]] = {}
+        for row in rows.scalars():
+            output.setdefault(row.report_card_id, []).append(row)
+        return output
 
     @staticmethod
     async def list_lines(
