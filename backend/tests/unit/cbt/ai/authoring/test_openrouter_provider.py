@@ -363,8 +363,12 @@ async def test_regeneration_uses_single_question_schema(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("research_provider", ["ddgs", "openrouter"])
 async def test_web_research_disabled_omits_tools(monkeypatch, research_provider):
+    from unittest.mock import Mock
+
     from app.modules.cbt.ai.authoring.providers import openrouter
 
+    log = Mock()
+    monkeypatch.setattr(openrouter, "get_question_generation_logger", lambda _name: log)
     monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_ENABLED", False)
     monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_PROVIDER", research_provider)
 
@@ -377,11 +381,27 @@ async def test_web_research_disabled_omits_tools(monkeypatch, research_provider)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     await OpenRouterQuestionGenerationProvider(api_key="test").generate_questions(request={})
+    [event] = log.info.call_args_list
+    assert event.args == ("cbt.ai.web_search.tool_availability",)
+    assert event.kwargs["extra"]["web_search_tool_offered"] is False
+    assert event.kwargs["extra"]["web_search_status"] == "not_offered"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("search_count", [None, 0, True, "2", 2])
-async def test_openrouter_managed_search_preserves_schema_and_usage(monkeypatch, search_count):
+@pytest.mark.parametrize(
+    ("search_count", "expected_status", "expected_count"),
+    [
+        (None, "count_missing", None),
+        (0, "zero_reported", 0),
+        (True, "count_invalid", None),
+        ("2", "count_invalid", None),
+        (-1, "count_invalid", None),
+        (2, "executed", 2),
+    ],
+)
+async def test_openrouter_managed_search_preserves_schema_and_usage(
+    monkeypatch, search_count, expected_status, expected_count
+):
     from unittest.mock import Mock
 
     from app.modules.cbt.ai.authoring.providers import openrouter
@@ -435,17 +455,24 @@ async def test_openrouter_managed_search_preserves_schema_and_usage(monkeypatch,
     assert len(calls) == 1
     assert result.questions == [{"stem": "Which?"}]
     assert result.usage.provider_cost == pytest.approx(0.011)
-    if search_count == 2:
-        log.info.assert_called_once_with(
-            "cbt.ai.web_search.executed",
-            extra={
-                "web_search_provider": "openrouter",
-                "web_search_count": 2,
-                "ai_model": calls[0]["model"],
-            },
-        )
-    else:
-        log.info.assert_not_called()
+    offered, outcome = log.info.call_args_list
+    assert offered.args == ("cbt.ai.web_search.tool_availability",)
+    assert offered.kwargs["extra"]["web_search_tool_offered"] is True
+    assert offered.kwargs["extra"]["web_search_status"] == "offered"
+
+    event = (
+        "cbt.ai.web_search.executed"
+        if expected_status == "executed"
+        else "cbt.ai.web_search.outcome"
+    )
+    assert outcome.args == (event,)
+    assert outcome.kwargs["extra"] == {
+        "web_search_provider": "openrouter",
+        "web_search_status": expected_status,
+        "web_search_count": expected_count,
+        "web_search_attempt_id": offered.kwargs["extra"]["web_search_attempt_id"],
+        "ai_model": calls[0]["model"],
+    }
 
 
 @pytest.mark.asyncio

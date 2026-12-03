@@ -15,6 +15,7 @@ from email.utils import parsedate_to_datetime
 import json
 import logging
 from typing import Any, Mapping, Sequence
+from uuid import uuid4
 
 import httpx
 from pydantic import SecretStr
@@ -403,6 +404,25 @@ class _OpenRouterHTTP:
         return parts
 
 
+def _openrouter_search_outcome(response: Mapping[str, Any]) -> tuple[str, int | None]:
+    usage = response.get("usage")
+    if usage is None:
+        return "count_missing", None
+    if not isinstance(usage, dict):
+        return "count_invalid", None
+    server_tools = usage.get("server_tool_use")
+    if server_tools is None:
+        return "count_missing", None
+    if not isinstance(server_tools, dict):
+        return "count_invalid", None
+    count = server_tools.get("web_search_requests")
+    if count is None:
+        return "count_missing", None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        return "count_invalid", None
+    return ("executed" if count else "zero_reported"), count
+
+
 class OpenRouterQuestionGenerationProvider(_OpenRouterHTTP, BaseQuestionGenerationProvider):
     def __init__(
         self,
@@ -469,6 +489,12 @@ class OpenRouterQuestionGenerationProvider(_OpenRouterHTTP, BaseQuestionGenerati
             settings.WEB_RESEARCH_PROVIDER if settings.WEB_RESEARCH_ENABLED else None
         )
         agent = DDGSWebResearch() if research_provider == "ddgs" else None
+        research_log = get_question_generation_logger("web_research")
+        research_context = {
+            "web_search_attempt_id": uuid4().hex,
+            "web_search_provider": settings.WEB_RESEARCH_PROVIDER,
+            "ai_model": self.model,
+        }
         if research_provider:
             messages.insert(
                 1,
@@ -526,22 +552,40 @@ class OpenRouterQuestionGenerationProvider(_OpenRouterHTTP, BaseQuestionGenerati
                         "step_count": settings.WEB_RESEARCH_MAX_SEARCHES,
                     }
                 ]
-            response = await self._post("chat/completions", payload, self.timeout)
-            if research_provider == "openrouter":
-                usage = response.get("usage")
-                server_tools = usage.get("server_tool_use") if isinstance(usage, dict) else None
-                if not isinstance(server_tools, dict):
-                    server_tools = {}
-                count = server_tools.get("web_search_requests")
-                if isinstance(count, int) and not isinstance(count, bool) and count > 0:
-                    get_question_generation_logger("web_research").info(
-                        "cbt.ai.web_search.executed",
-                        extra={
-                            "web_search_provider": "openrouter",
-                            "web_search_count": count,
-                            "ai_model": self.model,
-                        },
+            if round_number == 0:
+                offered = "tools" in payload
+                research_log.info(
+                    "cbt.ai.web_search.tool_availability",
+                    extra={
+                        **research_context,
+                        "web_search_tool_offered": offered,
+                        "web_search_status": "offered" if offered else "not_offered",
+                    },
+                )
+            try:
+                response = await self._post("chat/completions", payload, self.timeout)
+            except OpenRouterProviderError:
+                if research_provider == "openrouter":
+                    research_log.info(
+                        "cbt.ai.web_search.outcome",
+                        extra={**research_context, "web_search_status": "provider_error"},
                     )
+                raise
+            if research_provider == "openrouter":
+                search_status, search_count = _openrouter_search_outcome(response)
+                event = (
+                    "cbt.ai.web_search.executed"
+                    if search_status == "executed"
+                    else "cbt.ai.web_search.outcome"
+                )
+                research_log.info(
+                    event,
+                    extra={
+                        **research_context,
+                        "web_search_status": search_status,
+                        "web_search_count": search_count,
+                    },
+                )
             choices = response.get("choices")
             choice = choices[0] if isinstance(choices, list) and choices else {}
             trace_event(
