@@ -125,9 +125,10 @@ WEB_TOOLS = [
         "function": {
             "name": "search_web",
             "description": (
-                "Search public web sources when authentic exam-year documents, "
-                "recent or time-sensitive facts, or source citations are needed. "
-                "Do not use for routine syllabus-based questions."
+                "Search public web sources when academic facts are uncertain, a topic "
+                "is unfamiliar, curriculum or exam documents need verification, or "
+                "current information or citations are needed. Prefer authoritative "
+                "sources. Do not search unnecessarily for established concepts."
             ),
             "parameters": {
                 "type": "object",

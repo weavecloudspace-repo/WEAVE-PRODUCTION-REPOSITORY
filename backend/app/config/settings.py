@@ -437,6 +437,7 @@ class Settings(BaseSettings):
     AI_QUOTA_READ_CACHE_ENABLED: bool = True
     AI_QUOTA_READ_CACHE_TTL_SECONDS: int = Field(default=15, ge=1, le=60)
     WEB_RESEARCH_ENABLED: bool = False
+    WEB_RESEARCH_PROVIDER: Literal["ddgs", "openrouter"] = "ddgs"
     WEB_RESEARCH_MAX_SEARCHES: int = Field(default=2, ge=1, le=4)
     WEB_RESEARCH_MAX_READS: int = Field(default=3, ge=1, le=6)
 

@@ -358,3 +358,118 @@ async def test_regeneration_uses_single_question_schema(monkeypatch):
         request={"subject": "Math", "visual_mode": "text_only"}
     )
     assert result.question == {"prompt": "test"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("research_provider", ["ddgs", "openrouter"])
+async def test_web_research_disabled_omits_tools(monkeypatch, research_provider):
+    from app.modules.cbt.ai.authoring.providers import openrouter
+
+    monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_ENABLED", False)
+    monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_PROVIDER", research_provider)
+
+    async def post(self, url, *, headers, json):
+        assert "tools" not in json
+        assert "tool_choice" not in json
+        assert "stop_server_tools_when" not in json
+        assert len(json["messages"]) == 2
+        return fake_response({"choices": [{"message": {"content": '{"questions":[]}'}}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    await OpenRouterQuestionGenerationProvider(api_key="test").generate_questions(request={})
+
+
+@pytest.mark.asyncio
+async def test_openrouter_managed_web_research_preserves_schema_and_usage(monkeypatch):
+    from app.modules.cbt.ai.authoring.providers import openrouter
+
+    monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_ENABLED", True)
+    monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_PROVIDER", "openrouter")
+    monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_MAX_SEARCHES", 2)
+
+    def unexpected_ddgs():
+        pytest.fail("Managed search must not instantiate DDGS")
+
+    monkeypatch.setattr(openrouter, "DDGSWebResearch", unexpected_ddgs)
+    calls = []
+
+    async def post(self, url, *, headers, json):
+        calls.append(json)
+        assert url.endswith("/chat/completions")
+        assert json["tools"] == [
+            {
+                "type": "openrouter:web_search",
+                "parameters": {"engine": "native", "max_results": 5, "max_uses": 2},
+            }
+        ]
+        assert json["tool_choice"] == "auto"
+        assert json["stop_server_tools_when"] == [{"type": "step_count_is", "step_count": 2}]
+        assert json["response_format"]["type"] == "json_schema"
+        assert "Decide autonomously" in json["messages"][1]["content"]
+        return fake_response(
+            {
+                "choices": [{"message": {"content": '{"questions":[{"stem":"Which?"}]}'}}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10, "cost": 0.011},
+            }
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    result = await OpenRouterQuestionGenerationProvider(api_key="test").generate_questions(
+        request={}
+    )
+    assert len(calls) == 1
+    assert result.questions == [{"stem": "Which?"}]
+    assert result.usage.provider_cost == pytest.approx(0.011)
+
+
+@pytest.mark.asyncio
+async def test_ddgs_web_research_executes_local_tool_loop(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.modules.cbt.ai.authoring.providers import openrouter
+
+    monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_ENABLED", True)
+    monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_PROVIDER", "ddgs")
+    execute = AsyncMock(return_value='{"results":[]}')
+    monkeypatch.setattr(openrouter, "execute_web_tool", execute)
+    calls = []
+
+    async def post(self, url, *, headers, json):
+        calls.append(json)
+        assert json["tools"] == openrouter.WEB_TOOLS
+        assert json["tool_choice"] == "auto"
+        assert "stop_server_tools_when" not in json
+        assert "Decide autonomously" in json["messages"][1]["content"]
+        if len(calls) == 1:
+            return fake_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "tool_calls": [
+                                    {
+                                        "id": "search-1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "search_web",
+                                            "arguments": '{"query":"WAEC syllabus"}',
+                                        },
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            )
+        assert json["messages"][-1] == {
+            "role": "tool",
+            "tool_call_id": "search-1",
+            "content": '{"results":[]}',
+        }
+        return fake_response({"choices": [{"message": {"content": '{"questions":[]}'}}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    await OpenRouterQuestionGenerationProvider(api_key="test").generate_questions(request={})
+    assert len(calls) == 2
+    execute.assert_awaited_once()
+    assert execute.await_args.args[1:] == ("search_web", '{"query":"WAEC syllabus"}')
