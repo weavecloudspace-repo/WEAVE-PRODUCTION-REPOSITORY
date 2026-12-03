@@ -75,7 +75,9 @@ function OTPValidationPage() {
   const [isResending, setIsResending] = useState(false);
   const [error, setError] = useState(null);
   const [resendMessage, setResendMessage] = useState(null);
-  const [resendCooldownSeconds, setResendCooldownSeconds] = useState(0);
+  const [resendCooldownSeconds, setResendCooldownSeconds] = useState(
+    () => isPasswordResetFlow ? Math.max(0, Number(location.state?.retryAfterSeconds) || 0) : 0,
+  );
   const inputRefs = useRef([]);
   const automaticRequestKeyRef = useRef(null);
   const resendCooldownLabel = useMemo(
@@ -90,7 +92,7 @@ function OTPValidationPage() {
   useEffect(() => {
     if (!email) {
       if (isPasswordResetFlow) {
-        navigate("/forgot-password", { replace: true });
+        navigate("/recover-account", { replace: true });
       } else if (returnTo.startsWith("/parent-invitations/")) {
         navigate(`/parent/register?returnTo=${encodeURIComponent(returnTo)}`, {
           replace: true,
@@ -195,7 +197,7 @@ function OTPValidationPage() {
     try {
       const result = await authService.verifyOtp(email, otpString, purpose);
       if (purpose === "password_reset") {
-        navigate("/forgot-password", { replace: true, state: { email, reset_token: result.reset_token } });
+        navigate("/forgot-password", { replace: true, state: { email, reset_token: result.reset_token, returnTo } });
       } else {
         authService.clearPendingVerificationEmail();
         const query = new URLSearchParams({ verified: "true" });
@@ -218,7 +220,7 @@ function OTPValidationPage() {
     setIsResending(true);
     try {
       await authService.requestOtp(email, purpose);
-      setResendMessage(isPasswordResetFlow ? "A new reset code has been sent to your email." : "A new verification code has been sent to your email.");
+      setResendMessage(isPasswordResetFlow ? "If your account can be recovered, a new code will arrive by email." : "A new verification code has been sent to your email.");
       setOtp(["", "", "", "", "", ""]);
       inputRefs.current[0]?.focus();
     } catch (err) {
@@ -237,7 +239,7 @@ function OTPValidationPage() {
   return (
     <AuthLayout
       title="Check your email"
-      description={`${isPasswordResetFlow ? "We sent a password reset code to" : "We sent a verification code to"} ${email}.`}
+      description={isPasswordResetFlow ? `Enter the reset code sent to ${email}, if you received one.` : `We sent a verification code to ${email}.`}
       stepLabel={isPasswordResetFlow ? "Password reset" : "Email verification"}
     >
       {error && <Message type="error">{error}</Message>}

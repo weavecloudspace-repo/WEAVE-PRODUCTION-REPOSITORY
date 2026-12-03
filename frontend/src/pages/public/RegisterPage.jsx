@@ -49,9 +49,13 @@ function RegisterPage() {
     redirectTo = "/verify-otp",
   ) => {
     if (!email) return;
+    if (redirectTo === "/recover-account") {
+      navigate("/recover-account", { replace: true, state: { emailPrefill: email, notice } });
+      return;
+    }
     authService.setPendingVerificationEmail(email);
     navigate(
-      `${redirectTo}?email=${encodeURIComponent(email)}&purpose=${encodeURIComponent(purpose)}`,
+      `/verify-otp?email=${encodeURIComponent(email)}&purpose=${encodeURIComponent(purpose)}`,
       {
         replace: true,
         state: { notice },

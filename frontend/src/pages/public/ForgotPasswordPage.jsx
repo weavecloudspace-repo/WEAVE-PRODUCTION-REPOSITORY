@@ -13,7 +13,7 @@ const RESET_PASSWORD_FIELD_MAP = {
 
 function Alert({ children }) {
   return (
-    <div className="mb-4 flex gap-3 rounded-2xl border border-error/20 bg-error-soft px-4 py-3 text-sm font-medium text-error">
+    <div role="alert" className="mb-4 flex gap-3 rounded-2xl border border-error/20 bg-error-soft px-4 py-3 text-sm font-medium text-error">
       <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
       {children}
     </div>
@@ -27,7 +27,14 @@ function ForgotPasswordPage() {
   const resetEmail = state?.email;
   const step = resetToken ? "reset" : "request";
 
-  const [inputEmail, setInputEmail] = useState("");
+  // The OTP and login pages independently validate invitation return paths.
+  const returnTo = typeof state?.returnTo === "string" ? state.returnTo : "";
+  const [inputEmail, setInputEmail] = useState(state?.emailPrefill || "");
+  const otpPath = () => {
+    const query = new URLSearchParams({ email: inputEmail.trim(), purpose: "password_reset" });
+    if (returnTo) query.set("returnTo", returnTo);
+    return `/verify-otp?${query.toString()}`;
+  };
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState(0);
@@ -53,17 +60,16 @@ function ForgotPasswordPage() {
 
     try {
       await authService.requestOtp(inputEmail, "password_reset");
-      navigate(`/verify-otp?email=${encodeURIComponent(inputEmail)}&purpose=password_reset`, {
-        state: { notice: "We sent a password reset code to your email." },
+      navigate(otpPath(), {
+        state: { notice: "If your account can be recovered, a code will arrive by email." },
       });
     } catch (err) {
       const apiError = parseApiError(err, "Something went wrong. Please try again.");
       if (apiError.status === 429) {
-        navigate(`/verify-otp?email=${encodeURIComponent(inputEmail)}&purpose=password_reset`, {
+        navigate(otpPath(), {
           state: {
-            notice: apiError.retryAfter
-              ? `A reset code was sent recently. Please wait ${apiError.retryAfter} seconds before requesting another one.`
-              : "A reset code was sent recently. Please use that code or wait a moment before requesting another one.",
+            notice: "If you received a code, enter it below.",
+            retryAfterSeconds: apiError.data?.retry_after_seconds || apiError.retryAfter,
           },
         });
         return;
@@ -92,7 +98,10 @@ function ForgotPasswordPage() {
 
     try {
       await authService.resetPassword(resetEmail, password, resetToken);
-      navigate("/login?reset=true", { replace: true });
+      authService.clearPendingVerificationEmail();
+      const query = new URLSearchParams({ reset: "true" });
+      if (returnTo) query.set("returnTo", returnTo);
+      navigate(`/login?${query.toString()}`, { replace: true });
     } catch (err) {
       const apiError = parseApiError(err, "Failed to reset password. Please try again.");
       const mappedFieldErrors = remapFieldErrors(apiError.fieldErrors, RESET_PASSWORD_FIELD_MAP);
@@ -106,8 +115,8 @@ function ForgotPasswordPage() {
   if (step === "request") {
     return (
       <AuthLayout
-        title="Reset your password"
-        description="Enter your work email and we will send a secure reset code."
+        title="Recover your account"
+        description="Enter the email you registered with. If your account can be recovered, Weave will send a code so you can set a new password."
         footer={
           <p className="mt-7 text-center text-sm text-text-soft">
             Remembered it?{" "}
@@ -117,10 +126,12 @@ function ForgotPasswordPage() {
           </p>
         }
       >
+        {state?.notice && <p role="status" className="mb-4 text-sm text-text-soft">{state.notice}</p>}
         {error && <Alert>{error}</Alert>}
         <form onSubmit={handleRequestOtp} className="space-y-5">
           <Input
-            label="Work email"
+            label="Email address"
+            autoComplete="email"
             type="email"
             name="email"
             value={inputEmail}

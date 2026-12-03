@@ -1,4 +1,4 @@
-"""Tenant registration workflow with replaceable pending passwords."""
+"""Tenant registration workflow without changing existing credentials."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.logging import get_logger
-from app.config.security import hash_password
 from app.core.exceptions import ConflictException, TooManyRequestsException
 from app.modules.auth.account_email_guard import AccountEmailGuard
 from app.modules.auth.models import AuthPurpose
@@ -19,7 +18,7 @@ from app.modules.tenant_admins.models import TenantAdmin, TenantAdminStatus
 from app.modules.tenant_admins.repository import TenantAdminRepository
 from app.modules.tenant_admins.schemas import TenantAdminCreate
 from app.modules.tenant_admins.service import TenantAdminService
-from app.tenant_management.models import SubscriptionPlan, Tenant, TenantVerificationStatus
+from app.tenant_management.models import Tenant, TenantVerificationStatus
 from app.tenant_management.repository import TenantRepository
 from app.tenant_management.schemas import TenantRegisterRequest
 from app.tenant_management.service import (
@@ -33,10 +32,10 @@ logger = get_logger(__name__)
 
 
 class TenantRegistrationService:
-    """Register tenants and allow pending registrations to replace passwords."""
+    """Register tenants and direct pending accounts to recovery."""
 
     @staticmethod
-    def _require_replaceable_pending_admin(
+    def _require_pending_admin(
         *,
         admin: TenantAdmin | None,
     ) -> TenantAdmin:
@@ -52,43 +51,11 @@ class TenantRegistrationService:
         return admin
 
     @staticmethod
-    async def _replace_pending_password(
-        db: AsyncSession,
-        *,
-        admin: TenantAdmin,
-        password: str,
-        selected_plan_code: str | None = None,
-        billing_interval: str = "term",
-    ) -> None:
-        admin.password_hash = hash_password(password)
-        admin.account_status = TenantAdminStatus.PENDING
-        admin.is_verified = False
-        admin.is_active = True
-        tenant = await TenantRepository.get_by_id(db, admin.tenant_id, lock=True)
-        if tenant is not None:
-            tenant.initial_plan_intent = (
-                SubscriptionPlan(selected_plan_code) if selected_plan_code else None
-            )
-            flags = dict(tenant.feature_flags or {})
-            if selected_plan_code:
-                flags["initial_plan_intent"] = selected_plan_code
-                flags["initial_plan_billing_interval"] = billing_interval
-            else:
-                flags.pop("initial_plan_intent", None)
-                flags.pop("initial_plan_billing_interval", None)
-            tenant.feature_flags = flags
-            await TenantRepository.save(db, tenant)
-        await TenantAdminRepository.save(db, admin)
-
-    @staticmethod
     async def _recover_concurrent_registration(
         db: AsyncSession,
         *,
         normalized_email: str,
         school_name: str,
-        password: str,
-        selected_plan_code: str | None,
-        billing_interval: str,
     ) -> tuple[Tenant, TenantAdmin]:
         """Recover the registration that won a concurrent insert race."""
 
@@ -96,7 +63,6 @@ class TenantRegistrationService:
             tenant = await TenantRepository.get_by_email_including_deleted(
                 db,
                 normalized_email,
-                lock=True,
             )
             admin = await TenantAdminRepository.get_by_email(
                 db,
@@ -120,18 +86,7 @@ class TenantRegistrationService:
                     "under a different school name."
                 )
 
-            admin = TenantRegistrationService._require_replaceable_pending_admin(admin=admin)
-            await TenantRegistrationService._replace_pending_password(
-                db,
-                admin=admin,
-                password=password,
-                selected_plan_code=selected_plan_code,
-                billing_interval=billing_interval,
-            )
-            await TenantService._ensure_tenant_admin_identity(
-                db=db,
-                admin=admin,
-            )
+            TenantRegistrationService._require_pending_admin(admin=admin)
             await db.commit()
             return tenant, admin
         except Exception:
@@ -144,7 +99,7 @@ class TenantRegistrationService:
         payload: TenantRegisterRequest,
         background_tasks: BackgroundTasks | None = None,
     ) -> dict[str, object]:
-        """Register a tenant or update the password on a pending registration."""
+        """Register a tenant without changing a pending registration."""
 
         school_name = _normalize_school_name(payload.school_name)
         normalized_email = _normalize_email(str(payload.email))
@@ -167,7 +122,6 @@ class TenantRegistrationService:
             existing_tenant_by_name = await TenantRepository.get_by_school_name(
                 db,
                 school_name,
-                lock=True,
             )
             existing_admin = await TenantAdminRepository.get_by_email(
                 db,
@@ -214,20 +168,7 @@ class TenantRegistrationService:
                         "under a different school name."
                     )
 
-                existing_admin = TenantRegistrationService._require_replaceable_pending_admin(
-                    admin=existing_admin,
-                )
-                await TenantRegistrationService._replace_pending_password(
-                    db,
-                    admin=existing_admin,
-                    password=payload.password,
-                    selected_plan_code=selected_plan_code,
-                    billing_interval=billing_interval,
-                )
-                await TenantService._ensure_tenant_admin_identity(
-                    db=db,
-                    admin=existing_admin,
-                )
+                TenantRegistrationService._require_pending_admin(admin=existing_admin)
                 tenant = existing_tenant_by_email
                 reused_pending_account = True
             else:
@@ -267,9 +208,6 @@ class TenantRegistrationService:
                 db,
                 normalized_email=normalized_email,
                 school_name=school_name,
-                password=payload.password,
-                selected_plan_code=selected_plan_code,
-                billing_interval=billing_interval,
             )
             reused_pending_account = True
             logger.info(
@@ -288,12 +226,11 @@ class TenantRegistrationService:
         if tenant is None:
             raise ConflictException("Tenant registration could not be completed.")
 
+        if reused_pending_account:
+            return OTPService.pending_registration_recovery(normalized_email)
+
         resend_otp_available = True
-        message = (
-            "Registration successful. Please check your email for the verification code."
-            if not reused_pending_account
-            else ("Your pending registration was updated. We sent you a new verification code.")
-        )
+        message = "Registration successful. Please check your email for the verification code."
 
         try:
             await OTPService.generate_otp(
@@ -313,18 +250,6 @@ class TenantRegistrationService:
             )
 
         await db.refresh(tenant)
-
-        if reused_pending_account:
-            return {
-                "created": False,
-                "email": tenant.email,
-                "detail": message,
-                "message": message,
-                "verification_required": True,
-                "purpose": AuthPurpose.VERIFICATION.value,
-                "redirect_to": "/verify-otp",
-                "resend_otp_available": resend_otp_available,
-            }
 
         return {
             "created": True,

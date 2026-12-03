@@ -73,6 +73,43 @@ def _tenant_allows_login(tenant: Tenant | None) -> bool:
     )
 
 
+def is_pending_email_account(actor: TenantAdmin | ParentAccount | TeacherAccount) -> bool:
+    """An eligible pending account must not be disabled or already verified."""
+    if isinstance(actor, TenantAdmin):
+        pending = TenantAdminStatus.PENDING
+    elif isinstance(actor, ParentAccount):
+        pending = ParentAccountStatus.PENDING
+    else:
+        pending = TeacherAccountStatus.PENDING
+    return actor.is_active and not actor.is_verified and actor.account_status == pending
+
+
+def _tenant_allows_pending_verification(tenant: Tenant | None) -> bool:
+    return bool(
+        tenant
+        and not tenant.is_deleted
+        and tenant.verification_status == TenantVerificationStatus.PENDING_VERIFICATION
+        and tenant.status in {TenantStatus.INACTIVE, TenantStatus.ACTIVE, TenantStatus.TRIAL}
+    )
+
+
+def complete_pending_email_verification(
+    actor: TenantAdmin | ParentAccount | TeacherAccount, tenant: Tenant | None
+) -> None:
+    """Activate an eligible pending account in the caller's transaction."""
+    actor.is_verified = True
+    if isinstance(actor, TenantAdmin):
+        actor.account_status = TenantAdminStatus.ACTIVE
+        if tenant is not None:
+            tenant.verification_status = TenantVerificationStatus.ACTIVE
+            if tenant.status == TenantStatus.INACTIVE:
+                tenant.status = TenantStatus.ACTIVE
+    elif isinstance(actor, ParentAccount):
+        actor.account_status = ParentAccountStatus.ACTIVE
+    else:
+        actor.account_status = TeacherAccountStatus.ACTIVE
+
+
 def _verification_required_exception(
     *,
     detail: str,
@@ -307,14 +344,15 @@ class AuthService:
                 raise UnauthorizedException("Invalid email or password.")
             if not verify_password(payload.password, admin.password_hash):
                 raise UnauthorizedException("Invalid email or password.")
-            if not admin.is_verified or admin.account_status == TenantAdminStatus.PENDING:
+            tenant = await TenantRepository.get_by_id(db, admin.tenant_id)
+            if is_pending_email_account(admin) and _tenant_allows_pending_verification(tenant):
                 raise _verification_required_exception(
                     detail="Account verification is required before login.",
                     email=admin.email,
                 )
-            tenant = await TenantRepository.get_by_id(db, admin.tenant_id)
             if (
                 not admin.is_active
+                or not admin.is_verified
                 or admin.account_status != TenantAdminStatus.ACTIVE
                 or not _tenant_allows_login(tenant)
             ):
@@ -346,12 +384,16 @@ class AuthService:
             account = await ParentAccountRepository.get_by_id(db, resolution.actor_id)
             if account is None or not verify_password(payload.password, account.password_hash):
                 raise UnauthorizedException("Invalid email or password.")
-            if not account.is_verified or account.account_status == ParentAccountStatus.PENDING:
+            if is_pending_email_account(account):
                 raise _verification_required_exception(
                     detail="Verify the parent account before login.",
                     email=account.email,
                 )
-            if not account.is_active or account.account_status != ParentAccountStatus.ACTIVE:
+            if (
+                not account.is_active
+                or not account.is_verified
+                or account.account_status != ParentAccountStatus.ACTIVE
+            ):
                 raise UnauthorizedException("Parent account is not active.")
             account.last_login_at = _utc_now()
             db.add(account)
@@ -362,12 +404,16 @@ class AuthService:
             account = await TeacherAccountRepository.get_by_id(db, resolution.actor_id)
             if account is None or not verify_password(payload.password, account.password_hash):
                 raise UnauthorizedException("Invalid email or password.")
-            if not account.is_verified or account.account_status == TeacherAccountStatus.PENDING:
+            if is_pending_email_account(account):
                 raise _verification_required_exception(
                     detail="Verify the teacher account before login.",
                     email=account.email,
                 )
-            if not account.is_active or account.account_status != TeacherAccountStatus.ACTIVE:
+            if (
+                not account.is_active
+                or not account.is_verified
+                or account.account_status != TeacherAccountStatus.ACTIVE
+            ):
                 raise UnauthorizedException("Teacher account is not active.")
             account.last_login_at = _utc_now()
             db.add(account)
@@ -422,13 +468,46 @@ class AuthService:
             actor = await TeacherAccountRepository.get_by_id(db, resolution.actor_id, lock=lock)
         else:
             actor = None
-        if actor is None:
+        if actor is None or _normalize_email(actor.email) != _normalize_email(email):
             raise NotFoundException("Account not found.")
         return actor, resolution
 
     @staticmethod
+    async def pending_verification_tenant(
+        db: AsyncSession,
+        actor: TenantAdmin | ParentAccount | TeacherAccount,
+        *,
+        lock: bool = False,
+    ) -> tuple[bool, Tenant | None]:
+        if not is_pending_email_account(actor):
+            return False, None
+        if not isinstance(actor, TenantAdmin):
+            return True, None
+        tenant = await TenantRepository.get_by_id(db, actor.tenant_id, lock=lock)
+        return _tenant_allows_pending_verification(tenant), tenant
+
+    @staticmethod
+    def is_verified_reset_eligible(actor: TenantAdmin | ParentAccount | TeacherAccount) -> bool:
+        if isinstance(actor, TenantAdmin):
+            active = TenantAdminStatus.ACTIVE
+        elif isinstance(actor, ParentAccount):
+            active = ParentAccountStatus.ACTIVE
+        else:
+            active = TeacherAccountStatus.ACTIVE
+        return actor.is_active and actor.is_verified and actor.account_status == active
+
+    @staticmethod
     async def reset_password(db: AsyncSession, payload: UpdatePassword) -> None:
         email = _normalize_email(str(payload.email))
+        invalid_token = "Password reset token is invalid or expired."
+        try:
+            actor, resolution = await AuthService.resolve_email_owner(db, email=email, lock=True)
+        except NotFoundException as exc:
+            raise BadRequestException(invalid_token) from exc
+        pending, tenant = await AuthService.pending_verification_tenant(db, actor, lock=True)
+        if not pending and not AuthService.is_verified_reset_eligible(actor):
+            raise BadRequestException(invalid_token)
+
         now = _utc_now()
         records = (
             (
@@ -437,6 +516,8 @@ class AuthService:
                     .where(
                         AuthRecord.email == email,
                         AuthRecord.purpose == AuthPurpose.PASSWORD_RESET,
+                        AuthRecord.tenant_id == resolution.tenant_id,
+                        AuthRecord.hashed_value.startswith("auth_sha256$"),
                         AuthRecord.is_used.is_(False),
                         AuthRecord.expires_at > now,
                     )
@@ -456,12 +537,20 @@ class AuthService:
             None,
         )
         if record is None:
-            raise BadRequestException("Password reset token is invalid or expired.")
-        actor, _ = await AuthService.resolve_email_owner(db, email=email, lock=True)
+            raise BadRequestException(invalid_token)
         actor.password_hash = hash_password(payload.new_password)
-        record.is_used = True
-        db.add(actor)
-        db.add(record)
+        if pending:
+            complete_pending_email_verification(actor, tenant)
+        await db.execute(
+            update(AuthRecord)
+            .where(
+                AuthRecord.email == email,
+                AuthRecord.tenant_id == resolution.tenant_id,
+                AuthRecord.purpose == AuthPurpose.PASSWORD_RESET,
+                AuthRecord.is_used.is_(False),
+            )
+            .values(is_used=True)
+        )
 
         session_filters = []
         if isinstance(actor, TenantAdmin):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import random
+import secrets
 import string
 from datetime import datetime, timedelta, timezone
 
@@ -28,12 +28,10 @@ from app.core.exceptions import (
 from app.core.utils.email import send_email
 from app.core.utils.email_templates import get_otp_email_html
 from app.core.utils.otp_rate_limiter import OTPRateLimiter
-from app.modules.auth.login_service import AuthService
+from app.modules.auth.login_service import AuthService, complete_pending_email_verification
 from app.modules.auth.models import AuthPurpose, AuthRecord
 from app.modules.auth.schemas import TenantActivationRequest, VerifyOTP
-from app.modules.parents.models import ParentAccount, ParentAccountStatus
-from app.modules.teachers.models import TeacherAccount, TeacherAccountStatus
-from app.modules.tenant_admins.models import TenantAdmin, TenantAdminStatus
+from app.modules.tenant_admins.models import TenantAdminStatus
 from app.modules.tenant_admins.repository import TenantAdminRepository
 from app.tenant_management.models import TenantStatus, TenantVerificationStatus
 from app.tenant_management.repository import TenantRepository
@@ -51,6 +49,20 @@ class OTPService:
     """Create and consume email OTP records."""
 
     @staticmethod
+    def pending_registration_recovery(email: str) -> dict[str, object]:
+        message = "Log in with your original password or recover your account by email."
+        return {
+            "created": False,
+            "email": email,
+            "verification_required": True,
+            "purpose": AuthPurpose.PASSWORD_RESET.value,
+            "redirect_to": "/recover-account",
+            "resend_otp_available": False,
+            "detail": message,
+            "message": message,
+        }
+
+    @staticmethod
     async def generate_otp(
         db: AsyncSession,
         payload,
@@ -59,29 +71,38 @@ class OTPService:
     ) -> dict[str, str]:
         email = _normalize_email(str(payload.email))
         purpose = AuthPurpose(payload.purpose)
-        actor, resolution = await AuthService.resolve_email_owner(db, email=email)
-
-        if purpose == AuthPurpose.VERIFICATION:
-            if getattr(actor, "is_verified", False):
-                raise ConflictException("Account is already verified.")
-        elif purpose == AuthPurpose.PASSWORD_RESET:
-            if not getattr(actor, "is_active", False) or not getattr(actor, "is_verified", False):
-                raise BadRequestException("Account is not eligible for password reset.")
-        else:
-            raise BadRequestException("Unsupported OTP purpose.")
-
         allowed, retry_after = OTPRateLimiter().is_allowed(email, purpose.value)
         if not allowed:
             raise TooManyRequestsException(
-                detail=f"A code was sent recently. Try again in {retry_after} seconds."
+                detail=f"Please wait {retry_after} seconds before requesting another code.",
+                retry_after=retry_after,
             )
 
-        code = "".join(random.choice(string.digits) for _ in range(6))
+        reset_requested = purpose == AuthPurpose.PASSWORD_RESET
+        neutral = {"detail": "If the account can be recovered, a code will be sent."}
+        try:
+            actor, resolution = await AuthService.resolve_email_owner(db, email=email, lock=True)
+        except NotFoundException:
+            if reset_requested:
+                return neutral
+            raise
+
+        pending, _ = await AuthService.pending_verification_tenant(db, actor, lock=True)
+        if reset_requested:
+            if not pending and not AuthService.is_verified_reset_eligible(actor):
+                return neutral
+        elif purpose != AuthPurpose.VERIFICATION:
+            raise BadRequestException("Unsupported OTP purpose.")
+        elif not pending:
+            raise ConflictException("Account is not eligible for verification.")
+
+        code = "".join(secrets.choice(string.digits) for _ in range(6))
         expires_at = _utc_now() + timedelta(minutes=settings.OTP_EXPIRATION_MINUTES)
         await db.execute(
             delete(AuthRecord).where(
                 AuthRecord.email == email,
                 AuthRecord.purpose == purpose,
+                ~AuthRecord.hashed_value.startswith("auth_sha256$"),
                 AuthRecord.is_used.is_(False),
             )
         )
@@ -119,12 +140,25 @@ class OTPService:
                 category=EmailCategory.SECURITY,
                 tags=email_tags,
             )
-        return {"detail": "OTP sent successfully."}
+        return neutral if reset_requested else {"detail": "OTP sent successfully."}
 
     @staticmethod
     async def verify_otp(db: AsyncSession, payload: VerifyOTP) -> dict[str, str]:
         email = _normalize_email(str(payload.email))
         purpose = AuthPurpose(payload.purpose)
+        try:
+            actor, resolution = await AuthService.resolve_email_owner(db, email=email, lock=True)
+        except NotFoundException as exc:
+            raise BadRequestException("Invalid OTP") from exc
+        pending, tenant = await AuthService.pending_verification_tenant(db, actor, lock=True)
+        if purpose == AuthPurpose.VERIFICATION:
+            if not pending:
+                raise BadRequestException("Invalid OTP")
+        elif purpose != AuthPurpose.PASSWORD_RESET or (
+            not pending and not AuthService.is_verified_reset_eligible(actor)
+        ):
+            raise BadRequestException("Invalid OTP")
+
         now = _utc_now()
         record = (
             await db.execute(
@@ -132,6 +166,8 @@ class OTPService:
                 .where(
                     AuthRecord.email == email,
                     AuthRecord.purpose == purpose,
+                    AuthRecord.tenant_id == resolution.tenant_id,
+                    ~AuthRecord.hashed_value.startswith("auth_sha256$"),
                     AuthRecord.is_used.is_(False),
                     AuthRecord.expires_at > now,
                 )
@@ -143,34 +179,13 @@ class OTPService:
         if record is None or not verify_otp_hash(payload.code, record.hashed_value):
             raise BadRequestException("Invalid OTP")
 
-        actor, resolution = await AuthService.resolve_email_owner(
-            db,
-            email=email,
-            lock=True,
-        )
         record.is_used = True
         db.add(record)
 
         if purpose == AuthPurpose.VERIFICATION:
-            actor.is_verified = True
-            actor.is_active = True
-            if isinstance(actor, TenantAdmin):
-                actor.account_status = TenantAdminStatus.ACTIVE
-                tenant = await TenantRepository.get_by_id(db, actor.tenant_id, lock=True)
-                if tenant is not None:
-                    tenant.verification_status = TenantVerificationStatus.ACTIVE
-                    if tenant.status == TenantStatus.INACTIVE:
-                        tenant.status = TenantStatus.ACTIVE
-                    db.add(tenant)
-            elif isinstance(actor, ParentAccount):
-                actor.account_status = ParentAccountStatus.ACTIVE
-            elif isinstance(actor, TeacherAccount):
-                actor.account_status = TeacherAccountStatus.ACTIVE
-            db.add(actor)
+            complete_pending_email_verification(actor, tenant)
             await db.commit()
             return {"detail": "Account verified successfully."}
-
-        import secrets
 
         raw_reset_token = secrets.token_urlsafe(48)
         db.add(
