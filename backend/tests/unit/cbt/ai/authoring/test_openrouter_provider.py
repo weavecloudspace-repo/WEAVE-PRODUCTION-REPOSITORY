@@ -380,8 +380,14 @@ async def test_web_research_disabled_omits_tools(monkeypatch, research_provider)
 
 
 @pytest.mark.asyncio
-async def test_openrouter_managed_web_research_preserves_schema_and_usage(monkeypatch):
+@pytest.mark.parametrize("search_count", [None, 0, True, "2", 2])
+async def test_openrouter_managed_search_preserves_schema_and_usage(monkeypatch, search_count):
+    from unittest.mock import Mock
+
     from app.modules.cbt.ai.authoring.providers import openrouter
+
+    log = Mock()
+    monkeypatch.setattr(openrouter, "get_question_generation_logger", lambda _name: log)
 
     monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_ENABLED", True)
     monkeypatch.setattr(openrouter.settings, "WEB_RESEARCH_PROVIDER", "openrouter")
@@ -409,7 +415,16 @@ async def test_openrouter_managed_web_research_preserves_schema_and_usage(monkey
         return fake_response(
             {
                 "choices": [{"message": {"content": '{"questions":[{"stem":"Which?"}]}'}}],
-                "usage": {"prompt_tokens": 50, "completion_tokens": 10, "cost": 0.011},
+                "usage": {
+                    "prompt_tokens": 50,
+                    "completion_tokens": 10,
+                    "cost": 0.011,
+                    **(
+                        {"server_tool_use": {"web_search_requests": search_count}}
+                        if search_count is not None
+                        else {}
+                    ),
+                },
             }
         )
 
@@ -420,6 +435,17 @@ async def test_openrouter_managed_web_research_preserves_schema_and_usage(monkey
     assert len(calls) == 1
     assert result.questions == [{"stem": "Which?"}]
     assert result.usage.provider_cost == pytest.approx(0.011)
+    if search_count == 2:
+        log.info.assert_called_once_with(
+            "cbt.ai.web_search.executed",
+            extra={
+                "web_search_provider": "openrouter",
+                "web_search_count": 2,
+                "ai_model": calls[0]["model"],
+            },
+        )
+    else:
+        log.info.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -473,3 +499,33 @@ async def test_ddgs_web_research_executes_local_tool_loop(monkeypatch):
     assert len(calls) == 2
     execute.assert_awaited_once()
     assert execute.await_args.args[1:] == ("search_web", '{"query":"WAEC syllabus"}')
+
+
+@pytest.mark.asyncio
+async def test_ddgs_logs_actual_search_without_exposing_query(monkeypatch):
+    from unittest.mock import Mock
+
+    from app.modules.cbt.ai.authoring import web_research
+
+    log = Mock()
+    lookup = Mock(return_value=[])
+    monkeypatch.setattr(web_research, "get_question_generation_logger", lambda _name: log)
+    monkeypatch.setattr(web_research, "DDGS", lambda **_kwargs: Mock(text=lookup))
+    agent = web_research.DDGSWebResearch()
+
+    with pytest.raises(web_research.WebResearchError, match="Search query"):
+        await agent.search_web(" ")
+    lookup.assert_not_called()
+    log.info.assert_not_called()
+
+    result = await agent.search_web("do not log this query")
+    assert result["results"] == []
+    lookup.assert_called_once()
+    log.info.assert_called_once_with(
+        "cbt.ai.web_search.executed",
+        extra={
+            "web_search_provider": "ddgs",
+            "web_search_count": 1,
+            "web_search_result_count": 0,
+        },
+    )

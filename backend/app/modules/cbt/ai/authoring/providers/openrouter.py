@@ -27,6 +27,7 @@ from app.modules.cbt.ai.authoring.contracts import (
     build_question_repair_prompt,
     openrouter_question_response_format,
 )
+from app.modules.cbt.ai.authoring.flow_logging import get_question_generation_logger
 from app.modules.cbt.ai.authoring.trace_logging import trace_event
 from app.modules.cbt.ai.authoring.image_contact_sheet import contact_sheet_candidate_count
 from app.modules.cbt.ai.authoring.providers.request_pacing import (
@@ -526,6 +527,21 @@ class OpenRouterQuestionGenerationProvider(_OpenRouterHTTP, BaseQuestionGenerati
                     }
                 ]
             response = await self._post("chat/completions", payload, self.timeout)
+            if research_provider == "openrouter":
+                usage = response.get("usage")
+                server_tools = usage.get("server_tool_use") if isinstance(usage, dict) else None
+                if not isinstance(server_tools, dict):
+                    server_tools = {}
+                count = server_tools.get("web_search_requests")
+                if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+                    get_question_generation_logger("web_research").info(
+                        "cbt.ai.web_search.executed",
+                        extra={
+                            "web_search_provider": "openrouter",
+                            "web_search_count": count,
+                            "ai_model": self.model,
+                        },
+                    )
             choices = response.get("choices")
             choice = choices[0] if isinstance(choices, list) and choices else {}
             trace_event(

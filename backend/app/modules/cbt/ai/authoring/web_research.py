@@ -17,6 +17,7 @@ from typing import Any
 from ddgs import DDGS
 
 from app.config.settings import settings
+from app.modules.cbt.ai.authoring.flow_logging import get_question_generation_logger
 
 
 class WebResearchError(ValueError):
@@ -69,9 +70,17 @@ class DDGSWebResearch:
                 )
             )
 
-        rows = await asyncio.wait_for(
-            asyncio.to_thread(run), timeout=settings.DDGS_REQUEST_TIMEOUT_SECONDS + 3
-        )
+        event_logger = get_question_generation_logger("web_research")
+        try:
+            rows = await asyncio.wait_for(
+                asyncio.to_thread(run), timeout=settings.DDGS_REQUEST_TIMEOUT_SECONDS + 3
+            )
+        except Exception as exc:
+            event_logger.warning(
+                "cbt.ai.web_search.failed",
+                extra={"web_search_provider": "ddgs", "error_type": type(exc).__name__},
+            )
+            raise
         results: list[dict[str, str]] = []
         for row in rows:
             if not isinstance(row, dict):
@@ -89,6 +98,14 @@ class DDGSWebResearch:
             )
             if len(results) >= 5:
                 break
+        event_logger.info(
+            "cbt.ai.web_search.executed",
+            extra={
+                "web_search_provider": "ddgs",
+                "web_search_count": 1,
+                "web_search_result_count": len(results),
+            },
+        )
         return {"results": results, "unverified_sources": True}
 
     async def read_webpage(self, url: str) -> dict[str, Any]:
