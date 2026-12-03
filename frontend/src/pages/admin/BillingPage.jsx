@@ -17,6 +17,7 @@ import Card from "../../components/ui/Card";
 import {
   formatDateTime,
   formatPlanName,
+  formatCurrentPlanName,
 } from "../../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../../features/subscriptions/useSubscription";
 import { academicService } from "../../services/academicService";
@@ -114,7 +115,7 @@ function BillingPage() {
           String(item.academic_term_id) === String(currentTerm.id),
       ) || null
     : null;
-  const effectivePlan = entitlements?.plan || planCode || "free";
+  const effectivePlan = planCode || entitlements?.plan || null;
   const paidThisTerm = currentTerm
     ? payments
         .filter(
@@ -171,7 +172,7 @@ function BillingPage() {
                       Effective plan
                     </p>
                     <h2 className="mt-2 text-3xl font-semibold text-white sm:text-4xl">
-                      {formatPlanName(effectivePlan)}
+                      {formatCurrentPlanName(effectivePlan)}
                     </h2>
                     <p className="mt-3 max-w-2xl text-sm leading-6 text-white/85">
                       Free is always available as Weave&apos;s permanent baseline.
@@ -193,7 +194,7 @@ function BillingPage() {
                     <Signal
                       icon={ShieldCheck}
                       label="Term plan"
-                      value={formatPlanName(effectivePlan)}
+                      value={formatCurrentPlanName(effectivePlan)}
                     />
                   </div>
                 </div>
@@ -260,7 +261,7 @@ function BillingPage() {
                     <Detail label="Term" value={currentTermLabel} />
                     <Detail
                       label="Plan"
-                      value={formatPlanName(effectivePlan)}
+                      value={formatCurrentPlanName(effectivePlan)}
                     />
                     <Detail
                       label="Paid this term"

@@ -33,7 +33,7 @@ import Modal from "../../components/ui/Modal";
 import {
   FEATURE_CODES,
   RESOURCE_CODES,
-  formatPlanName,
+  formatCurrentPlanName,
 } from "../../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../../features/subscriptions/useSubscription";
 import { useToast } from "../../hooks/useToast";
@@ -1164,7 +1164,7 @@ export default function CBTServersPage() {
                 ) : null}
 
                 <div className="rounded-2xl border border-border/60 bg-surface-muted/25 px-4 py-3 text-xs text-text-muted">
-                  Plan: {formatPlanName(planCode)}. Limit{" "}
+                  Plan: {formatCurrentPlanName(planCode)}. Limit{" "}
                   {usage?.is_unlimited
                     ? "Unlimited"
                     : `${usage?.limit ?? 0} servers`}

@@ -63,7 +63,7 @@ export default function AdminStartTermWorkspace({ termId, onSaved }) {
         else await subscriptionService.changeTermPlan({ academicTermId: termId, targetPlan: option.plan_code });
       }
       await academicService.openTerm(termId);
-      await refreshSubscriptionState({ silent: true });
+      await refreshSubscriptionState({ silent: true, force: true });
       await onSaved();
     } catch (err) {
       // A plan can be saved even when term opening fails. Reload it so a retry

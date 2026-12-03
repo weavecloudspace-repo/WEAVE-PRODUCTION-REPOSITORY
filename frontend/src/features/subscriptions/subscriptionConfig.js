@@ -125,6 +125,10 @@ const canonicalPlanCode = (value) => {
 export const formatPlanName = (planCode) =>
   PLAN_DISPLAY_NAMES[canonicalPlanCode(planCode)] || "Free";
 
+// Unlike catalogue formatting, an unknown effective plan is not evidence of Free.
+export const formatCurrentPlanName = (planCode) =>
+  PLAN_DISPLAY_NAMES[String(planCode || "").trim().toLowerCase()] || "Checking plan…";
+
 export const formatBillingInterval = () =>
   BILLING_INTERVAL_LABELS.term || "Per academic term";
 

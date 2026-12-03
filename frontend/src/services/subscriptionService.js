@@ -221,11 +221,11 @@ const upgradeTourForPlan = ({
 export const subscriptionService = {
   getPublicPlans,
 
-  getCurrentSubscription: () =>
-    api.get("/subscriptions/current", backgroundAuthOptions),
+  getCurrentSubscription: ({ signal } = {}) =>
+    api.get("/subscriptions/current", { ...backgroundAuthOptions, signal }),
 
-  getSubscriptionEntitlements: () =>
-    api.get("/subscriptions/entitlements", backgroundAuthOptions),
+  getSubscriptionEntitlements: ({ signal } = {}) =>
+    api.get("/subscriptions/entitlements", { ...backgroundAuthOptions, signal }),
 
   getActorEntitlements: () =>
     api.get("/subscriptions/actor-entitlements", backgroundAuthOptions),
