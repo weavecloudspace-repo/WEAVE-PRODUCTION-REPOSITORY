@@ -23,3 +23,20 @@ test("password reset sends the password and reset token in the correct positions
   assert.match(service, /new_password:\s*newPassword/);
   assert.match(service, /reset_token:\s*resetToken/);
 });
+
+test("login and both registration forms link to dedicated account recovery", async () => {
+  const [routes, login, school, account, recovery] = await Promise.all([
+    read("src/routes/publicRoutes.jsx"),
+    read("src/pages/public/LoginPage.jsx"),
+    read("src/pages/public/RegisterPage.jsx"),
+    read("src/features/auth/AccountRegistrationForm.jsx"),
+    read("src/pages/public/ForgotPasswordPage.jsx"),
+  ]);
+
+  assert.match(routes, /path="\/recover-account" element={<ForgotPasswordPage/);
+  assert.match(login, /to="\/recover-account"/);
+  assert.match(school, /redirectTo === "\/recover-account"/);
+  assert.match(account, /result\?\.redirect_to === "\/recover-account"/);
+  assert.match(recovery, /useState\(state\?\.emailPrefill/);
+  assert.match(recovery, /If your account can be recovered/);
+});

@@ -42,7 +42,7 @@ class TeacherRegistrationState(StrEnum):
 
 
 class TeacherRegistrationService:
-    """Create or update pending teacher accounts without corrupting identities."""
+    """Create teacher accounts without changing existing credentials."""
 
     @staticmethod
     def _registration_state(
@@ -230,16 +230,6 @@ class TeacherRegistrationService:
             ):
                 raise ConflictException("This email is already registered to another account.")
 
-            account.password_hash = hash_password(password)
-            account.account_status = TeacherAccountStatus.PENDING
-            account.is_verified = False
-            account.is_active = True
-            await TeacherAccountRepository.save(db, account)
-            await TeacherRegistrationService._ensure_teacher_identity(
-                db,
-                account=account,
-                normalized_email=normalized_email,
-            )
             await db.commit()
             return account, False
         except Exception:
@@ -251,7 +241,6 @@ class TeacherRegistrationService:
         db: AsyncSession,
         *,
         normalized_email: str,
-        password: str,
     ) -> TeacherAccount:
         """Recover the account that won a concurrent registration race."""
 
@@ -273,16 +262,6 @@ class TeacherRegistrationService:
                     "This teacher account cannot be registered again. Please contact support."
                 )
 
-            account.password_hash = hash_password(password)
-            account.account_status = TeacherAccountStatus.PENDING
-            account.is_verified = False
-            account.is_active = True
-            await TeacherAccountRepository.save(db, account)
-            await TeacherRegistrationService._ensure_teacher_identity(
-                db,
-                account=account,
-                normalized_email=normalized_email,
-            )
             await db.commit()
             return account
         except Exception:
@@ -295,7 +274,7 @@ class TeacherRegistrationService:
         payload: TeacherAccountRegisterRequest,
         background_tasks: BackgroundTasks | None = None,
     ) -> dict[str, object]:
-        """Register a global teacher account or update a pending registration."""
+        """Register a global teacher account or direct pending accounts to recovery."""
 
         normalized_email = str(payload.email).strip().casefold()
         created = False
@@ -312,7 +291,6 @@ class TeacherRegistrationService:
             account = await TeacherRegistrationService._recover_concurrent_registration(
                 db,
                 normalized_email=normalized_email,
-                password=payload.password,
             )
             created = False
             logger.info(
@@ -325,15 +303,11 @@ class TeacherRegistrationService:
 
         await AuthIdentityService.invalidate_after_commit(db)
 
+        if not created:
+            return OTPService.pending_registration_recovery(normalized_email)
+
         resend_otp_available = True
-        message = (
-            "Registration successful. Check your email for the verification code."
-            if created
-            else (
-                "Your pending teacher registration was updated. "
-                "We sent you a new verification code."
-            )
-        )
+        message = "Registration successful. Check your email for the verification code."
 
         try:
             await OTPService.generate_otp(

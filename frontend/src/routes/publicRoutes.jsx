@@ -32,6 +32,7 @@ export const publicRoutes = (
     <Route path="/verify-otp" element={<OTPValidationPage />} />
     <Route path="/parent-invitations/:token" element={<InvitationAcceptancePage role="parent" />} />
     <Route path="/teacher-invitations/:token" element={<InvitationAcceptancePage role="teacher" />} />
+    <Route path="/recover-account" element={<ForgotPasswordPage />} />
     <Route path="/forgot-password" element={<ForgotPasswordPage />} />
   </>
 );

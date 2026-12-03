@@ -10,7 +10,8 @@ from app.modules.auth import login_service
 from app.modules.auth.models import AuthSessionActorType
 from app.modules.auth.schemas import LoginRequest
 from app.modules.auth_identity.models import ActorType, IdentifierType
-from app.modules.tenant_admins.models import TenantAdminStatus
+from app.modules.tenant_admins.models import TenantAdmin, TenantAdminStatus
+from app.tenant_management.models import Tenant, TenantStatus, TenantVerificationStatus
 
 
 @pytest.mark.asyncio
@@ -109,12 +110,13 @@ async def test_unverified_tenant_admin_login_returns_verification_metadata(
 
     tenant_id = uuid4()
     admin_id = uuid4()
-    admin = SimpleNamespace(
+    admin = TenantAdmin(
         id=admin_id,
         tenant_id=tenant_id,
         email="pending@example.com",
         password_hash="hashed",
         is_verified=False,
+        is_active=True,
         account_status=TenantAdminStatus.PENDING,
     )
 
@@ -144,7 +146,18 @@ async def test_unverified_tenant_admin_login_returns_verification_metadata(
         "resolve_identifier",
         resolve_identifier,
     )
+
+    async def get_tenant_by_id(_db, requested_tenant_id):
+        assert requested_tenant_id == tenant_id
+        return Tenant(
+            id=tenant_id,
+            is_deleted=False,
+            verification_status=TenantVerificationStatus.PENDING_VERIFICATION,
+            status=TenantStatus.INACTIVE,
+        )
+
     monkeypatch.setattr(login_service.TenantAdminRepository, "get_by_id", get_admin_by_id)
+    monkeypatch.setattr(login_service.TenantRepository, "get_by_id", get_tenant_by_id)
     monkeypatch.setattr(login_service, "verify_password", lambda password, hashed: True)
 
     with pytest.raises(AccountNotVerifiedException) as exc_info:

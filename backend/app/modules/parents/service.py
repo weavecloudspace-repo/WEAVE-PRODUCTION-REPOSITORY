@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import BackgroundTasks
 from sqlalchemy import or_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.security import hash_auth_secret, hash_password, verify_password
@@ -108,6 +109,44 @@ class ParentAccountService:
         background_tasks: BackgroundTasks | None = None,
     ) -> dict[str, object]:
         normalized_email = payload.email.strip().casefold()
+        try:
+            created = await ParentAccountService._create_or_find_pending(db, payload)
+        except IntegrityError as exc:
+            await db.rollback()
+            AuthIdentityService.discard_pending_invalidations(db)
+            existing = await ParentAccountRepository.get_by_email(db, normalized_email)
+            if existing is None:
+                raise ConflictException("Parent registration could not be completed.") from exc
+            created = await ParentAccountService._create_or_find_pending(db, payload)
+
+        if not created:
+            return OTPService.pending_registration_recovery(normalized_email)
+
+        await OTPService.generate_otp(
+            db,
+            RequestOTP(
+                email=normalized_email,
+                purpose=AuthPurpose.VERIFICATION.value,
+            ),
+            background_tasks=background_tasks,
+        )
+        return {
+            "created": True,
+            "email": normalized_email,
+            "verification_required": True,
+            "purpose": AuthPurpose.VERIFICATION.value,
+            "redirect_to": "/verify-otp",
+            "resend_otp_available": True,
+            "detail": "Check your email for the verification code.",
+            "message": "Check your email for the verification code.",
+        }
+
+    @staticmethod
+    async def _create_or_find_pending(
+        db: AsyncSession,
+        payload: ParentAccountRegisterRequest,
+    ) -> bool:
+        normalized_email = payload.email.strip().casefold()
         normalized_email = await AccountEmailGuard.ensure_not_superadmin_email(
             db=db,
             email=normalized_email,
@@ -120,7 +159,6 @@ class ParentAccountService:
             IdentifierType.EMAIL,
         )
         account: ParentAccount | None = None
-        created = False
 
         if identity is not None:
             if identity.actor_type not in {
@@ -133,26 +171,26 @@ class ParentAccountService:
                 identity.actor_id,
                 lock=True,
             )
-            if account is None:
+            if account is None or account.email.strip().casefold() != normalized_email:
                 raise ConflictException("The existing parent identity is invalid.")
+        else:
+            account = await ParentAccountRepository.get_by_email(db, normalized_email, lock=True)
+
+        if account is not None:
             if (
                 account.account_status == ParentAccountStatus.ACTIVE
                 and account.is_verified
                 and account.is_active
             ):
                 raise ConflictException("This parent account already exists. Please log in.")
-            if account.account_status == ParentAccountStatus.LOCKED or not account.is_active:
+            if (
+                not account.is_active
+                or account.is_verified
+                or account.account_status != ParentAccountStatus.PENDING
+            ):
                 raise ForbiddenException("This parent account cannot be registered again.")
-            account.password_hash = hash_password(payload.password)
-            account.account_status = ParentAccountStatus.PENDING
-            account.is_verified = False
-            account.is_active = True
-            await ParentAccountRepository.save(db, account)
-            if identity.actor_type != ActorType.PARENT_ACCOUNT:
-                identity.actor_type = ActorType.PARENT_ACCOUNT
-                identity.tenant_id = None
-                identity.is_active = True
-                await AuthIdentityRepository.save(db, identity)
+            await db.commit()
+            return False
         else:
             account = ParentAccount(
                 email=normalized_email,
@@ -172,28 +210,10 @@ class ParentAccountService:
                     is_active=True,
                 ),
             )
-            created = True
 
         await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
-        await OTPService.generate_otp(
-            db,
-            RequestOTP(
-                email=normalized_email,
-                purpose=AuthPurpose.VERIFICATION.value,
-            ),
-            background_tasks=background_tasks,
-        )
-        return {
-            "created": created,
-            "email": normalized_email,
-            "verification_required": True,
-            "purpose": AuthPurpose.VERIFICATION.value,
-            "redirect_to": "/verify-otp",
-            "resend_otp_available": True,
-            "detail": "Check your email for the verification code.",
-            "message": "Check your email for the verification code.",
-        }
+        return True
 
     @staticmethod
     async def get_account(

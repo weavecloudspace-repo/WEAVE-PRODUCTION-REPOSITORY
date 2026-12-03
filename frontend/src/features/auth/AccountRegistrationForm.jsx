@@ -97,6 +97,13 @@ function AccountRegistrationForm({
         password: formData.password,
       });
       const email = result?.email || formData.email.trim().toLowerCase();
+      if (result?.redirect_to === "/recover-account") {
+        navigate("/recover-account", {
+          replace: true,
+          state: { emailPrefill: email, notice: result.message, returnTo },
+        });
+        return;
+      }
       authService.setPendingVerificationEmail(email);
 
       const nextQuery = new URLSearchParams({

@@ -432,7 +432,11 @@ function LoginPage() {
             <span className="text-text-soft">Remember me</span>
           </label>
           <Link
-            to="/forgot-password"
+            to="/recover-account"
+            state={{
+              emailPrefill: formData.identifier.includes("@") ? formData.identifier.trim() : "",
+              returnTo,
+            }}
             className="font-semibold text-primary hover:text-primary-hover"
           >
             Forgot password?
