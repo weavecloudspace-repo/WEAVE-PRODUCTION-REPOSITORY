@@ -184,7 +184,7 @@ function SubscriptionOptionsPage() {
         });
       }
 
-      await refreshSubscriptionState({ silent: true });
+      await refreshSubscriptionState({ silent: true, force: true });
       if (upgradeTour) {
         savePendingUpgradeTour({ ...upgradeTour, dedicated: true });
       }

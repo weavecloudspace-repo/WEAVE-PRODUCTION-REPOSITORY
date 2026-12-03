@@ -78,7 +78,7 @@ function SubscriptionVerifyPage() {
         }
 
         try {
-          await refreshSubscriptionState({ silent: true });
+          await refreshSubscriptionState({ silent: true, force: true });
         } catch {
           // Verification already succeeded. A background state refresh must not
           // hide the successful financial result.

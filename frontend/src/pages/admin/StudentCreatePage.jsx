@@ -286,7 +286,7 @@ function StudentCreatePage() {
           ? "Student created. Parent invitations are on their way."
           : "Student created successfully.",
       );
-      await refreshSubscriptionState({ silent: true });
+      await refreshSubscriptionState({ silent: true, force: true });
     } catch (requestError) {
       if (!requestError?.response && requestError instanceof Error) {
         setError(requestError.message);

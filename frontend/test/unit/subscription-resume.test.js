@@ -115,3 +115,49 @@ test("token replacement and school switching cannot apply outdated results", asy
   refresh.clear();
   assert.equal(state.latest.scope, null);
 });
+
+test("payment verification supersedes a read started before payment", async () => {
+  const verify = await readFile(
+    new URL("../../src/pages/admin/SubscriptionVerifyPage.jsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(verify, /await verification\.current\.promise[\s\S]*refreshSubscriptionState\(\{ silent: true, force: true \}\)/);
+
+  const { state, refresh, requests } = build();
+  const oldRead = refresh.refresh({ silent: true });
+  await Promise.resolve();
+  const afterPayment = refresh.refresh({ silent: true, force: true });
+  assert.notEqual(afterPayment, oldRead);
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(requests[1].signal.aborted, true);
+  assert.equal(refresh.refresh({ silent: true, maxAgeMs: 120_000 }), afterPayment);
+
+  await Promise.resolve();
+  requests[2].resolve({ plan_code: "professional" });
+  requests[3].resolve({ plan: "professional", features: { cbt_pairing: true } });
+  assert.equal((await afterPayment).planCode, "professional");
+  requests[0].resolve(null);
+  requests[1].resolve({ plan: "free", features: { cbt_pairing: false } });
+  assert.equal(await oldRead, null);
+  assert.equal(state.latest.planCode, "professional");
+  assert.equal(state.latest.entitlements.features.cbt_pairing, true);
+});
+
+test("an explicit post-mutation refresh also ignores a recent successful read", async () => {
+  const { refresh, requests } = build();
+  const read = refresh.refresh();
+  await Promise.resolve();
+  requests[0].resolve(null);
+  requests[1].resolve({ plan: "free" });
+  await read;
+  const cached = await refresh.refresh({ maxAgeMs: 120_000 });
+  assert.equal(cached.planCode, "free");
+  assert.equal(requests.length, 2);
+
+  const forced = refresh.refresh({ force: true, maxAgeMs: 120_000 });
+  await Promise.resolve();
+  assert.equal(requests.length, 4);
+  requests[2].resolve({ plan_code: "professional" });
+  requests[3].resolve({ plan: "professional" });
+  assert.equal((await forced).planCode, "professional");
+});

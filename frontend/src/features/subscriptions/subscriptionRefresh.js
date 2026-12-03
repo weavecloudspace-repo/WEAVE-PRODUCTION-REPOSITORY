@@ -43,16 +43,17 @@ export function createSubscriptionRefresh({
       if (snapshot.scope !== null) publish(emptySnapshot());
     },
 
-    refresh({ silent = false, maxAgeMs = 0 } = {}) {
+    // A successful mutation must not await a read started before it committed.
+    refresh({ silent = false, maxAgeMs = 0, force = false } = {}) {
       const scope = getScope();
       const token = getToken();
       if (!scope || !token) return Promise.resolve(null);
-      if (inFlight?.scope === scope && inFlight.token === token) {
+      if (!force && inFlight?.scope === scope && inFlight.token === token) {
         return inFlight.promise;
       }
 
       if (
-        maxAgeMs > 0 && snapshot.scope === scope && lastCompleteAt !== null &&
+        !force && maxAgeMs > 0 && snapshot.scope === scope && lastCompleteAt !== null &&
         now() - lastCompleteAt < maxAgeMs
       ) {
         return Promise.resolve(snapshot);

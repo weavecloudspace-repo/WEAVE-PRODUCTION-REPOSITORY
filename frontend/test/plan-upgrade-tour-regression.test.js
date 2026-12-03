@@ -23,7 +23,7 @@ test("mobile term upgrades preserve the same dedicated tour handoff as desktop",
   );
   assert.match(
     mobile,
-    /refreshSubscriptionState\(\{ silent: true \}\);[\s\S]*?savePendingUpgradeTour\(\{ \.\.\.upgradeTour, dedicated: true \}\)/,
+    /refreshSubscriptionState\(\{ silent: true, force: true \}\);[\s\S]*?savePendingUpgradeTour\(\{ \.\.\.upgradeTour, dedicated: true \}\)/,
   );
 });
 
