@@ -16,7 +16,7 @@ import Badge from "../../components/ui/Badge";
 import Card from "../../components/ui/Card";
 import {
   formatLimitValue,
-  formatPlanName,
+  formatCurrentPlanName,
   formatUsageValue,
 } from "../../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../../features/subscriptions/useSubscription";
@@ -132,7 +132,7 @@ function UsagePage() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-2">
-                <Badge variant="default">{formatPlanName(planCode)}</Badge>
+                <Badge variant="default">{formatCurrentPlanName(planCode)}</Badge>
                 <Badge variant="primary">Usage tracking</Badge>
               </div>
               <h1 className="text-xl sm:text-2xl font-semibold text-text">

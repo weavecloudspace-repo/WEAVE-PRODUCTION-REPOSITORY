@@ -15,7 +15,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { formatPlanName } from "../../features/subscriptions/subscriptionConfig";
+import { formatCurrentPlanName } from "../../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../../features/subscriptions/useSubscription";
 import { authSession } from "../../services/api";
 import { authService } from "../../services/auth.service";
@@ -472,7 +472,7 @@ export default function Topbar({
                   </span>
                   {showPlanBadge ? (
                     <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
-                      {formatPlanName(planCode)}
+                      {formatCurrentPlanName(planCode)}
                     </span>
                   ) : null}
                 </span>
@@ -495,7 +495,7 @@ export default function Topbar({
                 </div>
                 {showPlanBadge ? (
                   <p className="mt-3 text-xs text-text-muted">
-                    {formatPlanName(planCode)}
+                    {formatCurrentPlanName(planCode)}
                   </p>
                 ) : null}
               </div>

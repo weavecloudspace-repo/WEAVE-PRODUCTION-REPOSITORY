@@ -1,205 +1,89 @@
 import {
-  startTransition,
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useLocation } from "react-router-dom";
 import { authSession, getErrorMessage } from "../../services/api";
 import { subscriptionService } from "../../services/subscriptionService";
+import { getTokenPayload } from "../../utils/auth";
+import { createSubscriptionRefresh, getSubscriptionScope } from "./subscriptionRefresh";
 import {
   getSubscriptionStatusMeta,
   isAttentionStatus,
 } from "./subscriptionConfig";
 import { SubscriptionContext } from "./subscriptionContext";
 
-const normalizeRole = (value) =>
-  String(value || "")
-    .trim()
-    .toLowerCase();
-
-const scheduleDeferredWork = (
-  callback,
-  { timeout = 1500, fallbackDelay = 750 } = {},
-) => {
-  if (typeof window === "undefined") return () => {};
-
-  if (typeof window.requestIdleCallback === "function") {
-    const handle = window.requestIdleCallback(callback, { timeout });
-    return () => window.cancelIdleCallback?.(handle);
-  }
-
-  const timerId = window.setTimeout(callback, fallbackDelay);
-  return () => window.clearTimeout(timerId);
-};
-
-const commitBackgroundState = (callback) => {
-  if (typeof startTransition === "function") {
-    startTransition(callback);
-    return;
-  }
-
-  callback();
-};
-
 export function SubscriptionProvider({ children }) {
   const location = useLocation();
-  const subscriptionLoadRequestedRef = useRef(false);
-  const [currentSubscription, setCurrentSubscription] = useState(null);
-  const [entitlements, setEntitlements] = useState(null);
-  const [errors, setErrors] = useState({
-    currentSubscription: null,
-    entitlements: null,
-  });
-  const [isLoading, setIsLoading] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const token = authSession.getToken();
-  const user = authSession.getUser();
-  const role = normalizeRole(user?.role || authSession.getRole());
-  const isTenantAdmin = Boolean(token) && role === "admin";
-
-  const refreshSubscriptionState = useCallback(
-    async ({ silent = false } = {}) => {
-      if (!isTenantAdmin) {
-        return null;
-      }
-
-      if (silent) {
-        setIsRefreshing(true);
-      } else {
-        setIsLoading(true);
-      }
-
-      const [subscriptionResult, entitlementsResult] = await Promise.allSettled(
-        [
-          subscriptionService.getCurrentSubscription(),
-          subscriptionService.getSubscriptionEntitlements(),
-        ],
-      );
-
-      const nextErrors = {
-        currentSubscription: null,
-        entitlements: null,
-      };
-
-      const nextCurrentSubscription =
-        subscriptionResult.status === "fulfilled"
-          ? subscriptionResult.value || null
-          : null;
-      const nextEntitlements =
-        entitlementsResult.status === "fulfilled"
-          ? entitlementsResult.value || null
-          : null;
-
-      if (subscriptionResult.status !== "fulfilled") {
-        nextErrors.currentSubscription = getErrorMessage(
-          subscriptionResult.reason,
-          "Failed to load current subscription.",
-        );
-      }
-
-      if (entitlementsResult.status !== "fulfilled") {
-        nextErrors.entitlements = getErrorMessage(
-          entitlementsResult.reason,
-          "Failed to load subscription entitlements.",
-        );
-      }
-
-      commitBackgroundState(() => {
-        if (subscriptionResult.status === "fulfilled") {
-          setCurrentSubscription(nextCurrentSubscription);
-        }
-
-        if (entitlementsResult.status === "fulfilled") {
-          setEntitlements(nextEntitlements);
-        }
-
-        setErrors(nextErrors);
-
-        if (silent) {
-          setIsRefreshing(false);
-        } else {
-          setIsLoading(false);
-        }
-      });
-
-      return {
-        currentSubscription: nextCurrentSubscription,
-        entitlements: nextEntitlements,
-      };
-    },
-    [isTenantAdmin],
+  const token = useSyncExternalStore(authSession.subscribeToken, authSession.getToken);
+  const scope = getSubscriptionScope(getTokenPayload(token));
+  const isTenantAdmin = Boolean(scope);
+  const [snapshot, setSnapshot] = useState(null);
+  const [controller] = useState(() =>
+    createSubscriptionRefresh({
+      getScope: () => getSubscriptionScope(getTokenPayload(authSession.getToken())),
+      getToken: authSession.getToken,
+      getCurrent: subscriptionService.getCurrentSubscription,
+      getEntitlements: subscriptionService.getSubscriptionEntitlements,
+      getErrorMessage,
+      update: setSnapshot,
+    }),
   );
 
+  const refreshSubscriptionState = useCallback(
+    (options) => controller.refresh(options),
+    [controller],
+  );
+
+  // Route changes no longer cancel the initial subscription read.
+  // A recently completed read is reused when only the access token rotates.
   useEffect(() => {
-    if (!isTenantAdmin) {
-      subscriptionLoadRequestedRef.current = false;
-      return;
-    }
+    if (scope) refreshSubscriptionState({ silent: true, maxAgeMs: 120_000 });
+    else controller.clear();
+  }, [controller, scope, token, refreshSubscriptionState]);
 
-    const shouldRefreshAfterPaymentRedirect =
-      location.pathname === "/billing/subscription/verify";
-    const shouldLoadSubscriptionState =
-      !subscriptionLoadRequestedRef.current ||
-      shouldRefreshAfterPaymentRedirect;
+  useEffect(() => () => controller.clear(), [controller]);
 
-    if (!shouldLoadSubscriptionState) return;
-
-    subscriptionLoadRequestedRef.current = true;
-
-    if (shouldRefreshAfterPaymentRedirect) {
-      const timerId = window.setTimeout(() => {
-        refreshSubscriptionState();
-      }, 0);
-
-      return () => {
-        window.clearTimeout(timerId);
-      };
-    }
-
-    return scheduleDeferredWork(() => {
+  useEffect(() => {
+    if (isTenantAdmin && location.pathname === "/billing/subscription/verify") {
       refreshSubscriptionState();
-    });
+    }
   }, [isTenantAdmin, location.pathname, refreshSubscriptionState]);
 
   useEffect(() => {
     if (!isTenantAdmin) return undefined;
-    const handlePullRefresh = () => {
-      refreshSubscriptionState({ silent: true });
+    const resume = () => refreshSubscriptionState({ silent: true, maxAgeMs: 120_000 });
+    const onVisible = () => {
+      if (!document.hidden) resume();
     };
+    const handlePullRefresh = () => refreshSubscriptionState({ silent: true });
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("weave:pull-refresh", handlePullRefresh);
     return () => {
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("weave:pull-refresh", handlePullRefresh);
     };
   }, [isTenantAdmin, refreshSubscriptionState]);
 
-  const visibleCurrentSubscription = isTenantAdmin ? currentSubscription : null;
-  const visibleEntitlements = isTenantAdmin ? entitlements : null;
+  const visibleSnapshot = snapshot?.scope === scope ? snapshot : null;
+  const visibleCurrentSubscription = visibleSnapshot?.currentSubscription || null;
+  const visibleEntitlements = visibleSnapshot?.entitlements || null;
   const visibleErrors = useMemo(
-    () =>
-      isTenantAdmin
-        ? errors
-        : {
-            currentSubscription: null,
-            entitlements: null,
-          },
-    [errors, isTenantAdmin],
+    () => visibleSnapshot?.errors || { currentSubscription: null, entitlements: null },
+    [visibleSnapshot?.errors],
   );
-  const tenantSnapshot = user?.tenant?.tenant || user?.tenant || {};
-  const planCode =
-    visibleCurrentSubscription?.plan_code ||
-    visibleEntitlements?.plan ||
-    tenantSnapshot?.plan ||
-    user?.plan ||
-    null;
+  const isLoading = Boolean(visibleSnapshot?.loading);
+  const isRefreshing = Boolean(visibleSnapshot?.refreshing);
+  const planCode = visibleSnapshot?.planCode || null;
   const statusCode =
-    visibleCurrentSubscription?.status ||
-    visibleEntitlements?.subscription_status ||
-    tenantSnapshot?.subscription_status ||
-    user?.subscription_status ||
-    null;
+    visibleEntitlements?.subscription_status || visibleCurrentSubscription?.status || null;
   const statusMeta = getSubscriptionStatusMeta(statusCode);
 
   const getFeatureGuard = useCallback(
