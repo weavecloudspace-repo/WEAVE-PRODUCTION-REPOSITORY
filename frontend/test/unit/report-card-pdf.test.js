@@ -29,7 +29,8 @@ test("disables reliance on print in both iOS and standard standalone contexts", 
 
 test("the browser renderer uses the authorized snapshot and produces a paginated PDF", async () => {
   const { reportCardPdfDefinition, renderReportCardPdf } = await import("../../src/utils/renderReportCardPdf.js");
-  const mark = { name: "CA1", score: 0, maximum_score: 20 };
+  const ca1 = { name: "CA1", code: "ca1", position: 1, score: 0, maximum_score: 20 };
+  const exam = { name: "Examination", code: "exam", position: 2, score: "0.00", maximum_score: "80.00" };
   const snapshot = {
     school_name: "Example School",
     school_logo_url: "https://should-not-be-requested.example/logo.png",
@@ -40,13 +41,18 @@ test("the browser renderer uses the authorized snapshot and produces a paginated
     class_teacher_comment: "Yorùbá: Ẹ̀kọ́",
     principal_comment: "<strong>Keep improving</strong>",
     lines: Array.from({ length: 65 }, (_, index) => ({
-      subject_name: `Subject ${index + 1}`, components: [mark], total_score: 0, grade: "F",
+      subject_name: `Subject ${index + 1}`, components: index === 0 ? [exam, ca1] : [ca1], total_score: 0, grade: "F",
     })),
   };
   const definition = reportCardPdfDefinition(snapshot);
   const content = JSON.stringify(definition);
-  assert.match(content, /CA1: 0 \/ 20/);
-  assert.match(content, /published \| Version 3 \| Outdated/);
+  const table = definition.content.find((item) => item.table).table;
+  assert.deepEqual(table.body[0].map(({ text }) => text), ["Subject", "CA1", "Examination", "Total", "Grade", "Remark"]);
+  assert.equal(table.body[1][1].text, "0/20");
+  assert.equal(table.body[1][2].text, "0.00/80.00");
+  assert.equal(table.body[2][2].text, "—");
+  assert.match(content, /Version 3/);
+  assert.match(content, /published · Outdated/);
   assert.match(content, /<strong>Keep improving<\/strong>/);
   assert.doesNotMatch(content, /should-not-be-requested/);
   const file = await renderReportCardPdf(snapshot);

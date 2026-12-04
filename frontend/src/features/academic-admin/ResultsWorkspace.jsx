@@ -8,6 +8,8 @@ import {
   termForSession,
   termsForSession,
 } from "./academicResultPeriods.js";
+import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
+import { formatAssessmentCell } from "../../utils/assessmentMatrix";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
@@ -986,6 +988,31 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   );
 }
 
+function renderInspectorAssessment(cell) {
+  const { component } = cell;
+  const showHybridParts = component.is_hybrid && component.cbt_score != null;
+  return (
+    <>
+      <span className="whitespace-nowrap font-semibold">{formatAssessmentCell(cell)}</span>
+      {showHybridParts ? (
+        <>
+          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+            CBT: {formatAssessmentCell({ score: component.cbt_score, maximum: component.cbt_maximum_score })}
+          </span>
+          {component.theory_maximum_score > 0 ? (
+            <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+              Theory: {formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })}
+            </span>
+          ) : null}
+        </>
+      ) : null}
+      {isTmaManaged(component) ? (
+        <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">Graded by TMA</span>
+      ) : null}
+    </>
+  );
+}
+
 function ResultInspector({ item, actions }) {
   return (
     <div className="overflow-hidden rounded-xl border border-border/70 bg-surface">
@@ -1001,22 +1028,18 @@ function ResultInspector({ item, actions }) {
       <div className="divide-y divide-border/70">
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Scores</p>
-          <dl className="mt-3 space-y-2 text-sm">
-            {(item.components || []).map((component) => (
-              <div key={component.assessment_component_id || component.name} className="flex justify-between gap-4">
-                <dt className="text-text-muted">{component.name}</dt>
-                <dd className="font-semibold text-text">{component.score ?? "–"}{component.maximum_score != null ? `/${component.maximum_score}` : ""}{component.is_hybrid && component.cbt_score != null ? ` (CBT ${component.cbt_score}/${component.cbt_maximum_score}${component.theory_maximum_score > 0 ? ` · Theory ${component.theory_score ?? "–"}/${component.theory_maximum_score}` : ""})` : ""}{isTmaManaged(component) ? " · Graded by TMA" : ""}</dd>
-              </div>
-            ))}
-            <div className="flex justify-between gap-4 border-t border-border/70 pt-2">
-              <dt className="font-semibold text-text">Total</dt>
-              <dd className="font-semibold text-text">{item.total_score ?? "–"}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-text-muted">Grade</dt>
-              <dd className="font-semibold text-text">{item.grade || "Pending"}</dd>
-            </div>
-          </dl>
+          <div className="mt-3 min-w-0 overflow-hidden rounded-lg border border-border/70">
+            <AssessmentResultTable
+              lines={[item]}
+              caption="Result scores by assessment"
+              subject={(result) => result.subject_name || result.subject_code || "Subject"}
+              renderCell={renderInspectorAssessment}
+              trailingColumns={[
+                { label: "Total", render: (result) => result.total_score ?? "—" },
+                { label: "Grade", render: (result) => result.grade || "Pending" },
+              ]}
+            />
+          </div>
         </section>
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Actions</p>

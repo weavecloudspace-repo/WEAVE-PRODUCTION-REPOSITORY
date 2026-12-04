@@ -60,6 +60,11 @@ function DocumentActions({ card, onPrint }) {
   return (
     <div className="print:hidden">
       <div className="flex flex-wrap items-center gap-2">
+        {onPrint && !isStandaloneReportContext() && (
+          <Button type="button" onClick={onPrint}>
+            <Printer aria-hidden="true" className="h-4 w-4" /> Print
+          </Button>
+        )}
         {!pdf ? (
           <Button type="button" variant="outline" onClick={preparePdf} disabled={preparing || !card?.id}>
             <Download aria-hidden="true" className="h-4 w-4" /> {preparing ? "Preparing PDF…" : "Prepare PDF"}
@@ -75,11 +80,6 @@ function DocumentActions({ card, onPrint }) {
               </Button>
             )}
           </>
-        )}
-        {onPrint && !isStandaloneReportContext() && (
-          <Button type="button" variant="outline" onClick={onPrint}>
-            <Printer aria-hidden="true" className="h-4 w-4" /> Print
-          </Button>
         )}
       </div>
       {pdf && <p role="status" className="sr-only">Report PDF ready.</p>}

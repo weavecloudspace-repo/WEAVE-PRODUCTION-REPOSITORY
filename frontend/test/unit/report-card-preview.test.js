@@ -46,13 +46,17 @@ test("report detail reads are role-scoped and family previews require published 
   assert.match(source, /controller.abort\(\)/);
 });
 
-test("preview has stacked mobile subjects and a non-clipping print table", async () => {
+test("preview uses a responsive matrix and print-safe continuation tables", async () => {
   const [page, css] = await Promise.all([
     read("components/shared/ReportCardPreview.jsx"),
     read("components/shared/reportCardPreview.css"),
   ]);
-  assert.match(page, /report-preview-subject-list.*lg:hidden/);
-  assert.match(page, /report-preview-subject-table hidden lg:block/);
+  assert.match(page, /report-preview-subject-table overflow-x-auto/);
+  assert.match(page, /columns.map/);
+  assert.match(page, /cells.map/);
+  assert.doesNotMatch(page, />Assessment marks</);
+  assert.match(css, /report-preview-marks \{ min-width: 0/);
+  assert.match(css, /report-preview-screen-marks \{ display: none/);
   assert.match(css, /thead \{ display: table-header-group; \}/);
   assert.match(css, /tr \{ break-inside: avoid; \}/);
   assert.doesNotMatch(css, /position: absolute/);

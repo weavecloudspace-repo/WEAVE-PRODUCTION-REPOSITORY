@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
+import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
 import EmptyState from "../../components/shared/EmptyState";
 import PageBackAction from "../../components/shared/PageBackAction";
 import LoadingState from "../../components/shared/LoadingState";
@@ -65,7 +66,7 @@ export default function TeacherBroadsheetResultPage() {
 
   return (
     <DashboardLayout role="teacher" title="Student Result" actions={back}>
-      <div className="mx-auto max-w-5xl space-y-5">
+      <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5">
         {loading ? <LoadingState label="Loading student result..." /> : null}
         {error ? <div role="alert" className="rounded-xl border border-error/30 bg-error-soft p-4 text-error">{error}</div> : null}
         {result && !loading && !error ? (
@@ -83,28 +84,16 @@ export default function TeacherBroadsheetResultPage() {
                 <EmptyState title="No locked results yet" description="Subject marks will appear here after results are locked." />
               </Card>
             ) : (
-              <div className="grid items-start gap-4 md:grid-cols-2">
-                {result.results.map((subject) => (
-                  <Card key={subject.result_id} className="p-4 sm:p-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <h3 className="break-words text-base font-semibold text-text">{subject.subject_name}</h3>
-                      <p className="shrink-0 text-right font-semibold tabular-nums text-text">
-                        Total: {subject.score}{subject.grade ? <span className="ml-2 text-sm text-text-muted">({subject.grade})</span> : null}
-                      </p>
-                    </div>
-                    {subject.components.length ? (
-                      <dl className="mt-3 divide-y divide-border border-t border-border text-sm">
-                        {subject.components.map((component) => (
-                          <div key={component.name} className="flex justify-between gap-3 py-2">
-                            <dt className="text-text-soft">{component.name}</dt>
-                            <dd className="shrink-0 tabular-nums text-text">{component.score} / {component.maximum_score}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    ) : null}
-                  </Card>
-                ))}
-              </div>
+              <Card className="min-w-0 overflow-hidden">
+                <AssessmentResultTable
+                  lines={result.results}
+                  caption="Locked subject results by assessment"
+                  trailingColumns={[
+                    { label: "Total", render: (line) => line.score ?? "—" },
+                    { label: "Grade", render: (line) => line.grade || "—" },
+                  ]}
+                />
+              </Card>
             )}
           </>
         ) : null}

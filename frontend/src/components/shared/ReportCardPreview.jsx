@@ -4,6 +4,11 @@ import LoadingState from "./LoadingState";
 import PageBackAction from "./PageBackAction";
 import ReportCardDocumentActions from "./ReportCardDocumentActions";
 import { cleanText } from "../../utils/academicDashboard";
+import {
+  assessmentColumnGroups,
+  buildAssessmentMatrix,
+  formatAssessmentCell,
+} from "../../utils/assessmentMatrix.js";
 import "./reportCardPreview.css";
 
 const mark = (score, maximum) =>
@@ -22,59 +27,68 @@ function subjectKey(line, index) {
   return line.id || line.subject_id || `${line.subject_name}-${index}`;
 }
 
+function AssessmentTable({ columns, rows, continuation }) {
+  return (
+    <table
+      className="report-preview-marks w-full border-collapse text-left text-sm"
+      style={{ "--report-marks-width": `${350 + columns.length * 86}px` }}
+    >
+      <caption className={continuation ? "mb-1 text-left text-xs font-semibold" : "sr-only"}>
+        {continuation ? "Subject marks (continued)" : "Marks by assessment component"}
+      </caption>
+      <thead className="border-b border-border bg-surface-muted">
+        <tr>
+          <th scope="col" className="min-w-28 break-words px-3 py-2">Subject</th>
+          {columns.map(({ key, label }) => (
+            <th key={key} scope="col" className="break-words px-3 py-2 text-right">{cleanText(label)}</th>
+          ))}
+          <th scope="col" className="px-3 py-2 text-right">Total</th>
+          <th scope="col" className="px-3 py-2 text-center">Grade</th>
+          <th scope="col" className="break-words px-3 py-2">Remark</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ line, cells }, index) => (
+          <tr key={subjectKey(line, index)} className="border-b border-border align-top">
+            <th scope="row" className="break-words px-3 py-2">
+              {cleanText(line.subject_name, "Subject")}
+              {line.teacher_name && <span className="mt-1 block text-xs font-normal text-text-muted">{line.teacher_name}</span>}
+            </th>
+            {cells.map((cell, i) => (
+              <td key={columns[i].key} className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {formatAssessmentCell(cell)}
+              </td>
+            ))}
+            <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{cleanText(line.total_score, "—")}</td>
+            <td className="px-3 py-2 text-center">{cleanText(line.grade, "—")}</td>
+            <td className="break-words px-3 py-2">{cleanText(line.remark, "—")}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function SubjectMarks({ lines }) {
   if (!lines.length) return <p className="text-sm text-text-muted">No subject marks on this report.</p>;
 
+  const matrix = buildAssessmentMatrix(lines);
+  const groups = assessmentColumnGroups(matrix);
   return (
     <>
-      <div className="report-preview-subject-list grid gap-3 lg:hidden">
-        {lines.map((line, index) => (
-          <section key={subjectKey(line, index)} className="min-w-0 rounded-xl border border-border p-4">
-            <h4 className="break-words font-semibold">{cleanText(line.subject_name, "Subject")}</h4>
-            {line.teacher_name && <p className="mt-1 break-words text-xs text-text-muted">{line.teacher_name}</p>}
-            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
-              {(line.components || []).map((component, i) => (
-                <Datum key={component.assessment_component_id || i} label={component.name}
-                  value={mark(component.score, component.maximum_score)} />
-              ))}
-              <Datum label="Total" value={line.total_score} />
-              <Datum label="Grade" value={line.grade} />
-              <Datum label="Remark" value={line.remark} />
-            </dl>
-          </section>
-        ))}
+      <div
+        className={`report-preview-subject-table overflow-x-auto rounded-lg border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${groups.length > 1 ? "report-preview-screen-marks" : ""}`}
+        role="region"
+        aria-label="Subject marks table; scroll horizontally for more columns if needed"
+        tabIndex={0}
+      >
+        <AssessmentTable {...matrix} />
       </div>
-      <div className="report-preview-subject-table hidden lg:block">
-        <table className="w-full table-fixed border-collapse text-left text-sm">
-          <thead className="border-b border-border bg-surface-muted">
-            <tr>
-              <th scope="col" className="w-[25%] p-3">Subject</th>
-              <th scope="col" className="w-[37%] p-3">Assessment marks</th>
-              <th scope="col" className="w-[10%] p-3">Total</th>
-              <th scope="col" className="w-[10%] p-3">Grade</th>
-              <th scope="col" className="w-[18%] p-3">Remark</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line, index) => (
-              <tr key={subjectKey(line, index)} className="border-b border-border align-top">
-                <th scope="row" className="break-words p-3">
-                  {cleanText(line.subject_name, "Subject")}
-                  {line.teacher_name && <span className="mt-1 block text-xs font-normal text-text-muted">{line.teacher_name}</span>}
-                </th>
-                <td className="break-words p-3">
-                  {(line.components || []).length
-                    ? line.components.map((component) => `${component.name}: ${mark(component.score, component.maximum_score)}`).join(" · ")
-                    : "–"}
-                </td>
-                <td className="break-words p-3 font-semibold">{cleanText(line.total_score, "–")}</td>
-                <td className="break-words p-3">{cleanText(line.grade, "–")}</td>
-                <td className="break-words p-3">{cleanText(line.remark, "–")}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {groups.length > 1 && (
+        <div className="report-preview-print-only" aria-hidden="true">
+          {groups.map((group, i) => <AssessmentTable key={group.columns[0].key} {...group} continuation={i > 0} />)}
+        </div>
+      )}
     </>
   );
 }
