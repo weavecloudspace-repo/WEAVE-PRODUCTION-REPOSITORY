@@ -176,3 +176,43 @@ class TeacherCommentOverrideResponse(OutputBase):
     comment_text: str
     reason: str
     created_at: datetime
+
+
+class TeacherBroadsheetSubject(BaseModel):
+    curriculum_subject_id: uuid.UUID
+    subject_id: uuid.UUID
+    subject_name: str
+
+
+class TeacherBroadsheetMark(BaseModel):
+    student_id: uuid.UUID
+    curriculum_subject_id: uuid.UUID
+    score: Decimal
+    grade: str | None
+
+
+class TeacherBroadsheetResponse(BaseModel):
+    subjects: list[TeacherBroadsheetSubject]
+    marks: list[TeacherBroadsheetMark]
+
+
+class TeacherBroadsheetComponent(BaseModel):
+    name: str
+    score: Decimal
+    maximum_score: Decimal
+
+
+class TeacherBroadsheetSubjectResult(TeacherBroadsheetSubject):
+    result_id: uuid.UUID
+    score: Decimal
+    grade: str | None
+    components: list[TeacherBroadsheetComponent]
+
+
+class TeacherBroadsheetStudentResult(BaseModel):
+    student_name: str
+    admission_number: str
+    class_name: str
+    academic_session_name: str
+    academic_term_name: str
+    results: list[TeacherBroadsheetSubjectResult]

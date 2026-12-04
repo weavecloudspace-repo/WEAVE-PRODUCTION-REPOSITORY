@@ -42,6 +42,9 @@ const TeacherStudentsPage = lazy(() => import("../pages/teacher/StudentsPage"));
 const TeacherStudentCommentsPage = lazy(
   () => import("../pages/teacher/TeacherStudentCommentsPage"),
 );
+const TeacherBroadsheetResultPage = lazy(
+  () => import("../pages/teacher/TeacherBroadsheetResultPage"),
+);
 const TeacherSubjectsPage = lazy(() => import("../pages/teacher/SubjectsPage"));
 const TeacherDashboardPage = lazy(
   () => import("../pages/teacher/TeacherDashboardPage"),
@@ -79,6 +82,10 @@ export const teacherRoutes = (
           <Route
             path="/teacher/student-comments"
             element={<TeacherStudentCommentsPage />}
+          />
+          <Route
+            path="/teacher/student-comments/:studentId/result"
+            element={<TeacherBroadsheetResultPage />}
           />
           <Route
             path="/teacher/comment-templates"

@@ -1,0 +1,144 @@
+"""HTTP-level class scope, locked-only marks and fixed-query broadsheet checks."""
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+import pytest
+from sqlalchemy import event
+
+from app.core.dependencies.db import get_db
+from app.core.dependencies.route_guards import get_current_teacher
+from app.core.exception_handlers import register_exception_handlers
+from app.modules.report_cards.comment_router import teacher_comment_router
+from app.modules.student_academics.models import (
+    AcademicResultStatus,
+    GradingScale,
+    StudentAssessmentScore,
+    StudentSubjectResult,
+)
+
+
+@pytest.mark.asyncio
+async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_engine):
+    w = tma_world
+    w.rooms[0].teacher_membership_id = w.teachers[0].id
+    w.rooms[1].teacher_membership_id = None
+    grade = await w.add(GradingScale(tenant_id=w.tenant.id, min_score=0, max_score=100, grade="F"))
+    now = datetime.now(timezone.utc)
+    population = []
+    for index in range(10):
+        room = int(index == 9)
+        student, enrollment = await w.student(room)
+        population.append(student.id)
+        # One student has no row, and the other classroom has a locked zero too.
+        if index == 1:
+            continue
+        locked = index != 2
+        result = await w.add(
+            StudentSubjectResult(
+                tenant_id=w.tenant.id,
+                student_id=student.id,
+                class_id=w.rooms[room].id,
+                subject_id=w.subject.id,
+                teacher_membership_id=w.teachers[room].id,
+                curriculum_subject_id=w.cs.id,
+                teacher_assignment_id=w.teaching[room].id,
+                student_enrollment_id=enrollment.id,
+                academic_session_id=w.session.id,
+                academic_term_id=w.term.id,
+                assessment_scheme_id=w.scheme.id,
+                grading_scale_id=grade.id if locked else None,
+                grade="F" if locked else None,
+                total_score=Decimal("0"),
+                status=AcademicResultStatus.LOCKED if locked else AcademicResultStatus.DRAFT,
+                recorded_by_actor_type="teacher",
+                recorded_by_actor_id=w.teachers[room].id,
+                submitted_at=now if locked else None,
+                submitted_by_actor_type="teacher" if locked else None,
+                submitted_by_actor_id=w.teachers[room].id if locked else None,
+                approved_at=now if locked else None,
+                approved_by_admin_id=w.admin.id if locked else None,
+                locked_at=now if locked else None,
+                locked_by_admin_id=w.admin.id if locked else None,
+            )
+        )
+        await w.add(
+            StudentAssessmentScore(
+                tenant_id=w.tenant.id,
+                student_subject_result_id=result.id,
+                assessment_component_id=w.component.id,
+                score=Decimal("0"),
+            )
+        )
+    await w.db.flush()
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(teacher_comment_router)
+    actor = w.teachers[0]
+
+    async def teacher():
+        return actor
+
+    async def database():
+        yield w.db
+
+    app.dependency_overrides[get_current_teacher] = teacher
+    app.dependency_overrides[get_db] = database
+    root = "/teachers/me/student-comments/broadsheet"
+    scope = {
+        "class_id": str(w.rooms[0].id),
+        "academic_session_id": str(w.session.id),
+        "academic_term_id": str(w.term.id),
+    }
+    sql = []
+
+    def count_queries(_conn, _cursor, statement, _params, _context, _executemany):
+        sql.append(statement.lstrip().split()[0].upper())
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", count_queries)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for batch in [population[:1], population]:
+                sql.clear()
+                response = await client.get(
+                    root, params={**scope, "student_ids": [str(item) for item in batch]}
+                )
+                assert response.status_code == 200, response.text
+                body = response.json()
+                expected = {str(item) for item in batch} - {
+                    str(population[index]) for index in [1, 2, 9]
+                }
+                assert {item["student_id"] for item in body["marks"]} == expected
+                assert all(Decimal(item["score"]) == 0 for item in body["marks"])
+                assert body["subjects"][0]["subject_id"] == str(w.subject.id)
+                assert sql == ["SELECT"] * 3
+
+            sql.clear()
+            response = await client.get(f"{root}/{population[0]}", params=scope)
+            assert response.status_code == 200, response.text
+            subject = response.json()["results"][0]
+            assert Decimal(subject["score"]) == 0
+            assert Decimal(subject["components"][0]["score"]) == 0
+            assert sql == ["SELECT"] * 3
+            for index in [1, 2]:
+                response = await client.get(f"{root}/{population[index]}", params=scope)
+                assert response.status_code == 200, response.text
+                assert response.json()["results"] == []
+            response = await client.get(f"{root}/{population[-1]}", params=scope)
+            assert response.status_code == 404
+            response = await client.get(
+                f"{root}/{population[0]}",
+                params={**scope, "academic_session_id": str(w.rooms[0].id)},
+            )
+            assert response.status_code == 404
+            response = await client.get(
+                root, params={**scope, "student_ids": [str(population[0])] * 51}
+            )
+            assert response.status_code == 422
+            actor = w.teachers[1]  # Subject assignments alone do not grant class-wide results.
+            assert (await client.get(f"{root}/{population[0]}", params=scope)).status_code == 403
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", count_queries)
