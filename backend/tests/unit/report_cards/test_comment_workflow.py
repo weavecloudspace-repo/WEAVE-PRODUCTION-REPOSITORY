@@ -8,7 +8,7 @@ import pytest
 
 from app.core.exceptions import BadRequestException, ForbiddenException
 from app.modules.report_cards.comment_models import TeacherCommentStatus
-from app.modules.report_cards.comment_router import _ensure_teacher_comment_ready
+from app.modules.report_cards.comment_router import save_teacher_comment_draft
 from app.modules.report_cards.comment_schemas import CommentTemplateCreate, TeacherCommentWrite
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.repository import ReportCardRepository
@@ -75,84 +75,72 @@ async def test_subject_teacher_cannot_use_class_teacher_comment_capability(monke
 
 
 @pytest.mark.asyncio
-async def test_teacher_comment_http_boundary_rejects_work_before_results_are_ready(
-    monkeypatch,
-) -> None:
+async def test_public_draft_routes_through_authoritative_service(monkeypatch):
     teacher = TeacherMembership(id=uuid4(), tenant_id=uuid4())
-    monkeypatch.setattr(
-        ReportCommentService,
-        "_academic_readiness",
-        AsyncMock(return_value=(False, None, None)),
+    db = SimpleNamespace()
+    student_id = uuid4()
+    payload = TeacherCommentWrite(
+        academic_session_id=uuid4(), academic_term_id=uuid4(), comment_text="Draft"
+    )
+    save = AsyncMock()
+    monkeypatch.setattr(ReportCommentService, "save_teacher_comment", save)
+    await save_teacher_comment_draft(student_id, payload, db, teacher)
+    save.assert_awaited_once_with(
+        db,
+        teacher=teacher,
+        student_id=student_id,
+        payload=payload,
+        submit=False,
+        enforce_public_readiness=True,
     )
 
-    with pytest.raises(BadRequestException, match="finalized and locked"):
-        await _ensure_teacher_comment_ready(
-            SimpleNamespace(),
-            teacher,
-            uuid4(),
-            TeacherCommentWrite(
-                academic_session_id=uuid4(),
-                academic_term_id=uuid4(),
-                comment_text="Not ready yet.",
-            ),
-        )
 
-
+@pytest.mark.parametrize("score,expected_match", [(Decimal("70"), True), (Decimal("80"), False)])
 @pytest.mark.asyncio
-async def test_teacher_cannot_select_comment_outside_student_performance_range(monkeypatch) -> None:
+async def test_public_write_validates_template_after_authoritative_read(
+    monkeypatch, score, expected_match
+):
     teacher = TeacherMembership(id=uuid4(), tenant_id=uuid4())
-    selected_template_id = uuid4()
+    template_id = uuid4()
+    classroom = SimpleNamespace(id=uuid4(), teacher_membership_id=teacher.id)
+    db = SimpleNamespace(
+        execute=AsyncMock(return_value=ScalarResult(None)),
+        add=Mock(),
+        commit=AsyncMock(side_effect=RuntimeError("ready to commit")),
+    )
     monkeypatch.setattr(
         ReportCommentService,
-        "_academic_readiness",
-        AsyncMock(return_value=(True, Decimal("68.50"), SimpleNamespace(grade="B"))),
+        "_current_comment_context",
+        AsyncMock(return_value=(SimpleNamespace(id=uuid4()), classroom)),
     )
+    monkeypatch.setattr(ReportCommentService, "_require_class_teacher_capability", AsyncMock())
+    readiness = AsyncMock(return_value=(True, score, SimpleNamespace(grade="A")))
+    monkeypatch.setattr(ReportCommentService, "_academic_readiness", readiness)
     monkeypatch.setattr(
         ReportCommentService,
         "templates_for_performance",
-        AsyncMock(return_value=[SimpleNamespace(id=uuid4())]),
+        AsyncMock(return_value=[SimpleNamespace(id=template_id)] if expected_match else []),
     )
-
-    with pytest.raises(BadRequestException, match="performance range"):
-        await _ensure_teacher_comment_ready(
-            SimpleNamespace(),
-            teacher,
-            uuid4(),
-            TeacherCommentWrite(
+    monkeypatch.setattr(ReportCardRepository, "mark_outdated_for_student_period", AsyncMock())
+    with pytest.raises(
+        RuntimeError if expected_match else BadRequestException,
+        match="ready to commit" if expected_match else "performance range",
+    ):
+        await ReportCommentService.save_teacher_comment(
+            db,
+            teacher=teacher,
+            student_id=uuid4(),
+            submit=True,
+            enforce_public_readiness=True,
+            payload=TeacherCommentWrite(
                 academic_session_id=uuid4(),
                 academic_term_id=uuid4(),
-                comment_text="Selected wording.",
-                source_template_id=selected_template_id,
+                comment_text="Selected",
+                source_template_id=template_id,
             ),
         )
-
-
-@pytest.mark.asyncio
-async def test_teacher_can_select_comment_covering_exact_boundary(monkeypatch) -> None:
-    teacher = TeacherMembership(id=uuid4(), tenant_id=uuid4())
-    selected_template_id = uuid4()
-    monkeypatch.setattr(
-        ReportCommentService,
-        "_academic_readiness",
-        AsyncMock(return_value=(True, Decimal("70"), SimpleNamespace(grade="B"))),
-    )
-    monkeypatch.setattr(
-        ReportCommentService,
-        "templates_for_performance",
-        AsyncMock(return_value=[SimpleNamespace(id=selected_template_id)]),
-    )
-
-    await _ensure_teacher_comment_ready(
-        SimpleNamespace(),
-        teacher,
-        uuid4(),
-        TeacherCommentWrite(
-            academic_session_id=uuid4(),
-            academic_term_id=uuid4(),
-            comment_text="Boundary wording.",
-            source_template_id=selected_template_id,
-        ),
-    )
+    assert readiness.await_args.kwargs["use_cache"] is False
+    assert db.execute.await_count >= 2  # the two existing guards run before readiness
 
 
 @pytest.mark.asyncio

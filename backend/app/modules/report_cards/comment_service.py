@@ -8,10 +8,6 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import TypeVar
 
-from sqlalchemy import select
-from sqlalchemy.exc import MultipleResultsFound
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -46,11 +42,22 @@ from app.modules.report_cards.readiness_service import (
     StudentResultReadiness,
 )
 from app.modules.report_cards.repository import ReportCardRepository
-from app.modules.student_academics.models import GradingScale
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
+from app.modules.student_academics.models import (
+    AcademicSession,
+    AcademicSessionStatus,
+    AcademicTerm,
+    AcademicTermStatus,
+    GradingScale,
+)
 from app.modules.students.models import Student, StudentEnrollment
 from app.modules.students.repository import StudentEnrollmentRepository
 from app.modules.teachers.models import TeacherMembership
 from app.modules.tenant_admins.models import TenantAdmin
+from app.modules.tma.academic_guard import TMAAcademicGuard
+from sqlalchemy import select, update
+from sqlalchemy.exc import MultipleResultsFound
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _Template = TypeVar("_Template", CommentTemplate, CommentTemplateResponse)
 
@@ -551,6 +558,7 @@ class ReportCommentService:
         student_id: uuid.UUID,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
+        use_cache: bool = True,
     ) -> tuple[bool, Decimal | None, GradingScale | None]:
         snapshot = await ReportReadinessService.resolve_result_readiness(
             db,
@@ -558,6 +566,7 @@ class ReportCommentService:
             student_id=student_id,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
+            use_cache=use_cache,
         )
         if not snapshot.complete or snapshot.performance_percentage is None:
             return False, snapshot.performance_percentage, None
@@ -633,7 +642,12 @@ class ReportCommentService:
         student_id: uuid.UUID,
         payload: TeacherCommentWrite,
         submit: bool,
+        enforce_public_readiness: bool = False,
     ) -> TeacherCommentResponse:
+        # Match the HTTP academic writer order: lifecycle guard, TMA/result
+        # finalization guard, then reads/writes of academic evidence.
+        await acquire_academic_lifecycle_lock(db, tenant_id=teacher.tenant_id)
+        await TMAAcademicGuard.lock(db, teacher.tenant_id)
         enrollment, classroom = await ReportCommentService._current_comment_context(
             db,
             tenant_id=teacher.tenant_id,
@@ -658,8 +672,13 @@ class ReportCommentService:
             student_id=student_id,
             academic_session_id=payload.academic_session_id,
             academic_term_id=payload.academic_term_id,
+            use_cache=False,
         )
         if not ready or performance_percentage is None or grading_scale is None:
+            if enforce_public_readiness:
+                raise BadRequestException(
+                    "Class-teacher comment work begins after all expected results are finalized and locked."
+                )
             if submit:
                 raise BadRequestException(
                     "Teacher comments cannot be submitted until all expected results are locked."
@@ -669,7 +688,19 @@ class ReportCommentService:
         else:
             grade_snapshot = grading_scale.grade
 
-        if payload.source_template_id is not None:
+        if payload.source_template_id is not None and enforce_public_readiness:
+            matches = await ReportCommentService.templates_for_performance(
+                db,
+                tenant_id=teacher.tenant_id,
+                owner_type=CommentTemplateOwnerType.TEACHER,
+                owner_id=teacher.id,
+                performance_percentage=performance_percentage,
+            )
+            if payload.source_template_id not in {item.id for item in matches}:
+                raise BadRequestException(
+                    "The selected saved comment does not match this student's overall performance range."
+                )
+        elif payload.source_template_id is not None:
             await ReportCommentService._active_teacher_template_for_performance(
                 db,
                 teacher=teacher,
@@ -925,6 +956,51 @@ class ReportCommentService:
         )
 
     @staticmethod
+    async def reconcile_grading_range(
+        db: AsyncSession, *, tenant_id: uuid.UUID, minimum: Decimal, maximum: Decimal
+    ) -> None:
+        """Invalidate submitted evidence only where the active grade no longer matches."""
+        comment = StudentTermTeacherComment
+        still_matches = (
+            select(GradingScale.id)
+            .where(
+                GradingScale.tenant_id == tenant_id,
+                GradingScale.is_active.is_(True),
+                GradingScale.min_score <= comment.average_snapshot,
+                GradingScale.max_score >= comment.average_snapshot,
+                GradingScale.grade == comment.grade_snapshot,
+            )
+            .exists()
+        )
+        active_period = (
+            select(AcademicTerm.id)
+            .join(AcademicSession, AcademicSession.id == AcademicTerm.academic_session_id)
+            .where(
+                AcademicTerm.tenant_id == tenant_id,
+                AcademicTerm.id == comment.academic_term_id,
+                AcademicTerm.academic_session_id == comment.academic_session_id,
+                AcademicTerm.is_current.is_(True),
+                AcademicTerm.status == AcademicTermStatus.OPEN,
+                AcademicSession.tenant_id == tenant_id,
+                AcademicSession.is_current.is_(True),
+                AcademicSession.status == AcademicSessionStatus.OPEN,
+            )
+            .exists()
+        )
+        await db.execute(
+            update(comment)
+            .where(
+                comment.tenant_id == tenant_id,
+                comment.status == TeacherCommentStatus.SUBMITTED,
+                comment.average_snapshot.between(minimum, maximum),
+                active_period,
+                ~still_matches,
+            )
+            .values(status=TeacherCommentStatus.NEEDS_REVIEW)
+            .execution_options(synchronize_session="fetch")
+        )
+
+    @staticmethod
     async def invalidate_for_result_change(
         db: AsyncSession,
         *,
@@ -1098,6 +1174,7 @@ class ReportCommentService:
             student_id=student_id,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
+            use_cache=False,
         )
         if (
             not ready

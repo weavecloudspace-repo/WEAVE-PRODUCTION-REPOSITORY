@@ -253,6 +253,7 @@ class BulkResultLifecycleService:
         actor: TenantAdmin,
         payload: AdminBulkReopenRequest,
     ) -> BulkResultActionResponse:
+        await TMAAcademicGuard.lock(db, actor.tenant_id)
         await BulkResultLifecycleService._validate_period(
             db,
             actor.tenant_id,

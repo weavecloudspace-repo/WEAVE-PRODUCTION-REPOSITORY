@@ -10,7 +10,6 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.tma.academic_guard import TMAAcademicGuard
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -22,12 +21,8 @@ from app.modules.classes.repository import AcademicLevelRepository, ClassRoomRep
 from app.modules.parents.models import ParentMembership
 from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.models import ReportCardStatus
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.assessment_repository import AssessmentRepository
-from app.modules.student_academics.hybrid_scores import (
-    component_is_complete,
-    component_score_response,
-    has_recorded_component_scores,
-)
 from app.modules.student_academics.curriculum_models import (
     ClassTermDepartmentAssignment,
     Curriculum,
@@ -37,6 +32,11 @@ from app.modules.student_academics.curriculum_service import CurriculumResolutio
 from app.modules.student_academics.curriculum_v2_schemas import (
     TeacherAssignmentBulkCreate,
     TeacherAssignmentBulkResponse,
+)
+from app.modules.student_academics.hybrid_scores import (
+    component_is_complete,
+    component_score_response,
+    has_recorded_component_scores,
 )
 from app.modules.student_academics.models import (
     AcademicLifecycleAudit,
@@ -108,6 +108,7 @@ from app.modules.teachers.models import (
 )
 from app.modules.teachers.repository import TeacherMembershipRepository
 from app.modules.tenant_admins.models import TenantAdmin
+from app.modules.tma.academic_guard import TMAAcademicGuard
 
 
 class StudentAcademicService:
@@ -820,10 +821,10 @@ class StudentAcademicService:
             end_date=term.end_date,
             exclude_term_id=term.id,
         )
+        from app.modules.school_calendar.service import SchoolCalendarService
         from app.modules.subscriptions.term_entitlement_service import (
             TermPlanEntitlementService,
         )
-        from app.modules.school_calendar.service import SchoolCalendarService
 
         entitlement = await TermPlanEntitlementService.ensure_open_eligible(db, tenant_id, term.id)
         readiness = await SchoolCalendarService.term_calendar_readiness(
@@ -1131,9 +1132,21 @@ class StudentAcademicService:
                 raise ConflictException("Grading scale ranges cannot overlap.")
 
     @staticmethod
+    async def _reconcile_active_grading_map(
+        db: AsyncSession, tenant_id: uuid.UUID, scale: GradingScale
+    ) -> None:
+        from app.modules.report_cards.comment_service import ReportCommentService
+
+        await ReportCommentService.reconcile_grading_range(
+            db, tenant_id=tenant_id, minimum=scale.min_score, maximum=scale.max_score
+        )
+        ReportReadinessCache.defer_tenant_invalidation(db, tenant_id)
+
+    @staticmethod
     async def create_grading_scale(
         db: AsyncSession, tenant_id: uuid.UUID, payload: GradingScaleCreate
     ) -> GradingScale:
+        await acquire_academic_lifecycle_lock(db, tenant_id=tenant_id)
         if await StudentAcademicRepository.get_grading_scale_by_grade(db, tenant_id, payload.grade):
             raise ConflictException("This grade already exists.")
         if payload.is_active:
@@ -1147,7 +1160,7 @@ class StudentAcademicService:
             db, GradingScale(tenant_id=tenant_id, **payload.model_dump())
         )
         if row.is_active:
-            ReportReadinessCache.defer_grading_scale_invalidation(db, tenant_id)
+            await StudentAcademicService._reconcile_active_grading_map(db, tenant_id, row)
         await db.commit()
         await db.refresh(row)
         return row
@@ -1183,6 +1196,7 @@ class StudentAcademicService:
     async def activate_grading_scale(
         db: AsyncSession, tenant_id: uuid.UUID, scale_id: uuid.UUID
     ) -> GradingScale:
+        await acquire_academic_lifecycle_lock(db, tenant_id=tenant_id)
         row = await StudentAcademicRepository.get_grading_scale_by_id(db, tenant_id, scale_id)
         if row is None:
             raise NotFoundException("Grading scale not found.")
@@ -1197,7 +1211,7 @@ class StudentAcademicService:
         )
         row.is_active = True
         row = await StudentAcademicRepository.save_grading_scale(db, row)
-        ReportReadinessCache.defer_grading_scale_invalidation(db, tenant_id)
+        await StudentAcademicService._reconcile_active_grading_map(db, tenant_id, row)
         await db.commit()
         await db.refresh(row)
         return row
@@ -1206,6 +1220,7 @@ class StudentAcademicService:
     async def deactivate_grading_scale(
         db: AsyncSession, tenant_id: uuid.UUID, scale_id: uuid.UUID
     ) -> GradingScale:
+        await acquire_academic_lifecycle_lock(db, tenant_id=tenant_id)
         row = await StudentAcademicRepository.get_grading_scale_by_id(db, tenant_id, scale_id)
         if row is None:
             raise NotFoundException("Grading scale not found.")
@@ -1213,7 +1228,7 @@ class StudentAcademicService:
             return row
         row.is_active = False
         row = await StudentAcademicRepository.save_grading_scale(db, row)
-        ReportReadinessCache.defer_grading_scale_invalidation(db, tenant_id)
+        await StudentAcademicService._reconcile_active_grading_map(db, tenant_id, row)
         await db.commit()
         await db.refresh(row)
         return row

@@ -188,8 +188,8 @@ class ReportReadinessCache:
         )
 
     @staticmethod
-    def defer_grading_scale_invalidation(db: AsyncSession, tenant_id: UUID) -> None:
-        """A tenant's active grading map may affect any of its readiness snapshots."""
+    def defer_tenant_invalidation(db: AsyncSession, tenant_id: UUID) -> None:
+        """Drop tenant readiness after a committed grading or curriculum change."""
         queue_cache_pattern_invalidation(
             db, f"report-readiness:{READINESS_CACHE_VERSION}:{tenant_id}:*"
         )

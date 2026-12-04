@@ -138,7 +138,7 @@ async def test_result_and_grading_readiness_invalidation_wait_for_commit(monkeyp
     monkeypatch.setattr(CacheManager, "delete_pattern", patterns)
 
     ReportReadinessCache.defer_result_invalidation(db, result)
-    ReportReadinessCache.defer_grading_scale_invalidation(db, result.tenant_id)
+    ReportReadinessCache.defer_tenant_invalidation(db, result.tenant_id)
     keys.assert_not_awaited()
     patterns.assert_not_awaited()
     discard_cache_invalidation_events(db)
@@ -146,7 +146,7 @@ async def test_result_and_grading_readiness_invalidation_wait_for_commit(monkeyp
 
     ReportReadinessCache.defer_result_invalidation(db, result)
     ReportReadinessCache.defer_result_invalidation(db, result)
-    ReportReadinessCache.defer_grading_scale_invalidation(db, result.tenant_id)
+    ReportReadinessCache.defer_tenant_invalidation(db, result.tenant_id)
     assert await flush_cache_invalidation_events(db) == 3
     keys.assert_awaited_once_with(
         [
