@@ -11,6 +11,7 @@ import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
 import { curriculumService } from "../../services/curriculumService";
 import { getErrorMessage } from "../../services/api";
+import { hybridCbtState } from "../../utils/hybridCbtState.js";
 import { studentService } from "../../services/studentService";
 import {
   Input,
@@ -800,10 +801,11 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {(assessmentConfig?.components || []).map((component) => {
                 const part = form.hybrid_parts?.[component.id];
+                const cbtState = hybridCbtState(part);
                 if (component.is_hybrid) return (
                   <div key={component.id} className="space-y-2 rounded-lg border border-border p-3">
                     <p className="text-sm font-medium text-text">{component.name} · Hybrid / {component.maximum_score}</p>
-                    {part?.cbt_score == null ? (
+                    {cbtState === "pending" ? (
                       <p className="text-xs text-text-muted">Awaiting student's CBT score synchronization</p>
                     ) : (
                       <>
@@ -822,7 +824,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                               ...current, correction_reasons: { ...current.correction_reasons, [component.id]: event.target.value },
                             }))} />
                         ) : null}
-                        {Number(part.theory_maximum_score) > 0 ? (
+                        {cbtState === "split" ? (
                           <Input label={`Theory (0–${part.theory_maximum_score})`} type="number"
                             min="0" max={part.theory_maximum_score} step="0.01"
                             value={form.component_scores?.[component.id] ?? ""}
