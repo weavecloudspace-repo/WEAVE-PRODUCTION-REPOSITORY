@@ -21,6 +21,7 @@ import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import StudentReadinessConflictsModal from "./StudentReadinessConflictsModal";
+import "./reportReadinessTable.css";
 import ReportCardPreview from "../../components/shared/ReportCardPreview";
 import useReportCardPreview from "../../components/shared/useReportCardPreview";
 import { useToast } from "../../hooks/useToast";
@@ -1070,6 +1071,10 @@ function ReportInspector({ card, actions }) {
   );
 }
 
+function ReadinessCardLabel({ children }) {
+  return <span aria-hidden="true" className="report-readiness-card-label text-xs font-semibold text-text-muted">{children}</span>;
+}
+
 function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, onOverride }) {
   const [conflictStudentId, setConflictStudentId] = useState(null);
   const conflictStudent = rows.find((item) => item.student_id === conflictStudentId);
@@ -1086,57 +1091,86 @@ function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, on
       ) : rows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-text-muted">No students match this report context.</div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border/70">
-          <table className="w-full min-w-[1060px] text-left text-sm">
-            <thead className="bg-surface-muted/60 text-xs uppercase tracking-wide text-text-muted">
-              <tr>
-                <th className="px-4 py-3">Student</th>
-                <th className="px-4 py-3">Results</th>
-                <th className="px-4 py-3">Teacher comment</th>
-                <th className="px-4 py-3">Performance</th>
-                <th className="px-4 py-3">Grade</th>
-                <th className="px-4 py-3">Principal comment</th>
-                <th className="px-4 py-3">Readiness</th>
-                <th className="px-4 py-3">Report</th>
-                <th className="px-4 py-3 text-right">Action</th>
+        <div className="report-readiness-layout min-w-0 rounded-xl border border-border/70">
+          <table className="report-readiness-table w-full text-left text-sm" role="table" aria-label="Student report readiness">
+            <colgroup>
+              <col className="w-[18%]" />
+              <col className="w-[12%]" />
+              <col className="w-[14%]" />
+              <col className="w-[11%]" />
+              <col className="w-[11%]" />
+              <col className="w-[11%]" />
+              <col className="w-[23%]" />
+            </colgroup>
+            <thead className="bg-surface-muted/60 text-xs uppercase tracking-wide text-text-muted" role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Student</th>
+                <th role="columnheader" scope="col">Results</th>
+                <th role="columnheader" scope="col">Teacher comment</th>
+                <th role="columnheader" scope="col">Performance / grade</th>
+                <th role="columnheader" scope="col">Principal comment</th>
+                <th role="columnheader" scope="col">Report</th>
+                <th role="columnheader" scope="col">Readiness / actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border/70">
+            <tbody className="divide-y divide-border/70" role="rowgroup">
               {rows.map((item) => {
                 const canOverride = ["missing", "needs_review"].includes(item.teacher_comment_status);
                 return (
-                  <tr key={item.student_id}>
-                    <td className="px-4 py-3"><p className="font-semibold text-text">{item.student_name || "Student"}</p><p className="text-xs text-text-muted">{item.admission_number}</p></td>
-                    <td className="px-4 py-3">
+                  <tr key={item.student_id} role="row">
+                    <td role="cell" className="report-readiness-student">
+                      <p className="font-semibold text-text">{item.student_name || "Student"}</p>
+                      <p className="text-xs text-text-muted">{item.admission_number}</p>
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Results</ReadinessCardLabel>
                       <StatusBadge value={item.results_readiness} />
                       <p className="mt-1 whitespace-nowrap text-xs text-text-muted">{item.submitted_count}/{item.expected_count} locked</p>
                     </td>
-                    <td className="px-4 py-3"><StatusBadge value={item.teacher_comment_status} /></td>
-                    <td className="px-4 py-3 font-semibold text-text">{formatPercent(item.performance_percentage)}</td>
-                    <td className="px-4 py-3 font-semibold text-text">{item.overall_grade || "–"}</td>
-                    <td className="px-4 py-3"><StatusBadge value={item.principal_comment_status} /></td>
-                    <td className="px-4 py-3">
-                      {item.report_readiness === "ready" ? (
-                        <StatusBadge value="ready" />
-                      ) : (
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="outline"
-                          className="whitespace-nowrap"
-                          aria-haspopup="dialog"
-                          aria-label={`View conflicts for ${studentLabel(item)}`}
-                          onClick={() => setConflictStudentId(item.student_id)}
-                        >
-                          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" /> View conflicts
-                        </Button>
-                      )}
+                    <td role="cell">
+                      <ReadinessCardLabel>Teacher comment</ReadinessCardLabel>
+                      <StatusBadge value={item.teacher_comment_status} />
                     </td>
-                    <td className="px-4 py-3">{item.report_card_id ? <div className="flex flex-wrap gap-1.5"><StatusBadge value={item.is_outdated ? "outdated" : item.report_card_status} /><Badge variant="default">v{item.report_card_version || 1}</Badge></div> : <span className="text-text-muted">Not generated</span>}</td>
-                    <td className="px-4 py-3 text-right">
-                      {canOverride ? (
-                        <Button type="button" size="small" variant="outline" onClick={() => onOverride(item)}><MessageSquareWarning className="h-4 w-4" /> Override</Button>
-                      ) : <span className="text-text-muted">—</span>}
+                    <td role="cell">
+                      <ReadinessCardLabel>Performance / grade</ReadinessCardLabel>
+                      <p className="font-semibold text-text">{formatPercent(item.performance_percentage)}</p>
+                      {item.overall_grade && <p className="text-xs text-text-muted">Grade {item.overall_grade}</p>}
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Principal comment</ReadinessCardLabel>
+                      <StatusBadge value={item.principal_comment_status} />
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Report</ReadinessCardLabel>
+                      {item.report_card_id ? (
+                        <div className="flex flex-wrap gap-1.5"><StatusBadge value={item.is_outdated ? "outdated" : item.report_card_status} /><Badge variant="default">v{item.report_card_version || 1}</Badge></div>
+                      ) : <span className="text-text-muted">Not generated</span>}
+                    </td>
+                    <td role="cell" className="report-readiness-actions">
+                      <ReadinessCardLabel>Readiness / actions</ReadinessCardLabel>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.report_readiness === "ready" ? (
+                          <StatusBadge value="ready" />
+                        ) : (
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="outline"
+                            className="whitespace-nowrap"
+                            aria-haspopup="dialog"
+                            aria-label={`View conflicts for ${studentLabel(item)}`}
+                            onClick={() => setConflictStudentId(item.student_id)}
+                          >
+                            <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" /> View conflicts
+                          </Button>
+                        )}
+                        {canOverride && (
+                          <Button type="button" size="small" variant="outline" className="whitespace-nowrap"
+                            onClick={() => onOverride(item)}>
+                            <MessageSquareWarning className="h-4 w-4 shrink-0" aria-hidden="true" /> Override
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
