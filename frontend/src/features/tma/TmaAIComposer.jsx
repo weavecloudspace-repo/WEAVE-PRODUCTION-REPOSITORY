@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useToast } from "../../hooks/useToast";
+import { parseWholeNumberInput } from "../../utils/wholeNumberInput.js";
 import { createAIDraftController, createAIDraftStore, aiDraftScope } from "./aiDrafts";
 import { api, authSession, getErrorMessage } from "../../services/api";
 import { tmaService as service } from "../../services/tmaService";
@@ -26,7 +27,8 @@ export default function TmaAIComposer({
   const { showError } = useToast();
   const [prompt, setPrompt] = useState("");
   const [sent, setSent] = useState("");
-  const [count, setCount] = useState(5);
+  const [countInput, setCountInput] = useState("5");
+  const count = parseWholeNumberInput(countInput, { min: 1, max: 50 });
   const [difficulty, setDifficulty] = useState("medium");
   const [visuals, setVisuals] = useState("text_only");
   const difficultyOptions = ["easy", "medium", "difficult"];
@@ -112,9 +114,7 @@ export default function TmaAIComposer({
     e.preventDefault();
     if (
       !prompt.trim() ||
-      !Number.isInteger(count) ||
-      count < 1 ||
-      count > 50 ||
+      count === null ||
       credits === 0
     )
       return;
@@ -211,18 +211,19 @@ export default function TmaAIComposer({
             <details ref={options} className="tma-ai-options">
               <summary>
                 <SlidersHorizontal size={15} />
-                {count} questions · {difficulty}
+                {countInput || "—"} questions · {difficulty}
               </summary>
               <div>
                 <label>
                   Questions
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={1}
                     max={50}
-                    value={count}
+                    value={countInput}
                     disabled={busy}
-                    onChange={(e) => setCount(Number(e.target.value))}
+                    onChange={(e) => setCountInput(e.currentTarget.value)}
                   />
                 </label>
                 <div className="tma-ai-difficulty">
@@ -271,9 +272,7 @@ export default function TmaAIComposer({
               disabled={
                 busy ||
                 !prompt.trim() ||
-                !Number.isInteger(count) ||
-                count < 1 ||
-                count > 50 ||
+                count === null ||
                 credits === 0
               }
             >

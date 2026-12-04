@@ -363,27 +363,13 @@ function AcademicLevelsWorkspace({ activeTab = "overview" }) {
                         ? editingLevelForm?.position || ""
                         : levelForm.position
                     }
-                    onChange={(event) =>
-                      editingLevelId
-                        ? setEditingLevelForm((current) => ({
-                            ...current,
-                            position: event.target.value,
-                            specialization_required_from_term_position:
-                              current.category === "SENIOR_SECONDARY" &&
-                              Number(event.target.value) > 1
-                                ? "1"
-                                : current.specialization_required_from_term_position,
-                          }))
-                        : setLevelForm((current) => ({
-                            ...current,
-                            position: event.target.value,
-                            specialization_required_from_term_position:
-                              current.category === "SENIOR_SECONDARY" &&
-                              Number(event.target.value) > 1
-                                ? "1"
-                                : current.specialization_required_from_term_position,
-                          }))
-                    }
+                    onChange={(event) => {
+                      const position = event.currentTarget.value;
+                      const updateForm = editingLevelId ? setEditingLevelForm : setLevelForm;
+                      // Keep the chosen term while the position is being typed.
+                      // The existing submit normalization enforces the later-level rule.
+                      updateForm((current) => ({ ...current, position }));
+                    }}
                     disabled={structuralFieldsLocked}
                     required
                   />
