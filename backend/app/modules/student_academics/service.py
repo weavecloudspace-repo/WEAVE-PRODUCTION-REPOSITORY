@@ -1172,6 +1172,9 @@ class StudentAcademicService:
         scale_id: uuid.UUID,
         payload: GradingScaleUpdate,
     ) -> GradingScale:
+        # An inactive row must stay inactive through the edit. Serialize the
+        # check with activation so active ranges cannot be modified in place.
+        await acquire_academic_lifecycle_lock(db, tenant_id=tenant_id)
         row = await StudentAcademicRepository.get_grading_scale_by_id(db, tenant_id, scale_id)
         if row is None:
             raise NotFoundException("Grading scale not found.")
