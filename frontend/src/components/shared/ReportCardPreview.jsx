@@ -163,13 +163,18 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
   const printPending = Boolean(
     (logo && settled.logo !== logo) || (studentPhoto && settled.passport !== studentPhoto),
   );
-  const back = useRef(null);
-  useEffect(() => back.current?.focus({ preventScroll: true }), []);
+  const preview = useRef(null);
+  useEffect(() => {
+    // Announce the new view without styling an action as if it was selected.
+    if (document.activeElement === document.body) {
+      preview.current?.focus({ preventScroll: true });
+    }
+  }, []);
 
   return (
-    <section className="min-w-0 space-y-4" aria-label="Report card preview">
+    <section ref={preview} tabIndex={-1} className="min-w-0 space-y-4 focus:outline-none" aria-label="Report card preview">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-        <PageBackAction ref={back} onClick={onBack}>Back to report cards</PageBackAction>
+        <PageBackAction onClick={onBack}>Back to report cards</PageBackAction>
         {card && (
           <div className="flex flex-wrap items-center gap-2">
             {actions}

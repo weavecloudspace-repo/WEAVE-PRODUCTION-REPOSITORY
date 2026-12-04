@@ -86,3 +86,14 @@ test("report preview and print retain the comments without signature fields", as
   assert.match(source, /Principal comment/);
   assert.doesNotMatch(source, /(?:teacher|principal) signature|report-preview-signatures/i);
 });
+
+test("opening a report focuses the preview, not the back button", async () => {
+  const [preview, backAction] = await Promise.all([
+    read("components/shared/ReportCardPreview.jsx"),
+    read("components/shared/PageBackAction.jsx"),
+  ]);
+  assert.match(preview, /preview\.current\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(preview, /<section ref=\{preview\} tabIndex=\{-1\}/);
+  assert.doesNotMatch(preview, /<PageBackAction[^>]*ref=/);
+  assert.match(backAction, /focus-visible:ring-2/);
+});

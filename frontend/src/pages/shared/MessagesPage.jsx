@@ -247,7 +247,7 @@ export default function MessagesPage() {
   );
 
   const threadEndRef = useRef(null);
-  const mobileBackRef = useRef(null);
+  const mobileThreadRef = useRef(null);
   const mobileCardRef = useRef(null);
   const selectedIdRef = useRef(selectedId);
   const recipientKeyRef = useRef(recipientKey);
@@ -283,7 +283,7 @@ export default function MessagesPage() {
   useEffect(() => {
     if (!window.matchMedia("(max-width: 1023px)").matches) return;
     const frame = window.requestAnimationFrame(() => {
-      const target = mobileChatOpen ? mobileBackRef.current : mobileCardRef.current;
+      const target = mobileChatOpen ? mobileThreadRef.current : mobileCardRef.current;
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "nearest" });
     });
@@ -1023,7 +1023,12 @@ export default function MessagesPage() {
           ) : null}
         </aside>
 
-        <main className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+        <main
+          ref={mobileThreadRef}
+          tabIndex={-1}
+          aria-label="Conversation"
+          className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm focus:outline-none"
+        >
           {error ? (
             <div className="border-b border-error/30 bg-error-soft px-4 py-3 text-sm font-semibold text-error">
               {error}
@@ -1033,7 +1038,6 @@ export default function MessagesPage() {
           <header className="weave-chat-header flex min-h-[4.75rem] shrink-0 items-center justify-between gap-3 border-b border-border px-3 py-3 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
               <Button
-                ref={mobileBackRef}
                 type="button"
                 variant="ghost"
                 size="icon"
