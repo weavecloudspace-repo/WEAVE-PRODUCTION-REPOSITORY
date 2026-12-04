@@ -180,7 +180,9 @@ test("CBT ledger header keeps navigation and refresh actions in one responsive r
   const ledgerPage = await readSource("src/features/cbt/CBTResultLedgerPage.jsx");
 
   assert.match(ledgerPage, /justify-between/);
-  assert.match(ledgerPage, /navigate\("\/admin\/cbt"\)/);
+  const header = ledgerPage.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] || "";
+  assert.match(header, /<PageBackAction to="\/admin\/cbt">Back to CBT Servers/);
+  assert.match(header, /aria-label="Refresh CBT result imports"/);
   assert.match(ledgerPage, /className="hidden sm:inline">Refresh/);
 });
 

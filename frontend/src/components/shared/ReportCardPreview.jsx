@@ -1,8 +1,7 @@
-import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef } from "react";
-import Button from "../ui/Button";
 import Badge from "../ui/Badge";
 import LoadingState from "./LoadingState";
+import PageBackAction from "./PageBackAction";
 import ReportCardDocumentActions from "./ReportCardDocumentActions";
 import { cleanText } from "../../utils/academicDashboard";
 import "./reportCardPreview.css";
@@ -88,17 +87,15 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
 
   return (
     <section className="min-w-0 space-y-4" aria-label="Report card preview">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button ref={back} type="button" variant="outline" onClick={onBack}>
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to report cards
-        </Button>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+        <PageBackAction ref={back} onClick={onBack}>Back to report cards</PageBackAction>
         {card && (
           <div className="flex flex-wrap items-center gap-2">
             {actions}
             <ReportCardDocumentActions role={role} card={card} childId={childId} onPrint={() => window.print()} />
           </div>
         )}
-      </div>
+      </header>
 
       {loading && <LoadingState label="Loading report card…" />}
       {error && <p role="alert" className="rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-error">{error}</p>}

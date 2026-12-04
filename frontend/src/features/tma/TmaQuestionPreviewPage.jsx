@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
+import PageBackAction from "../../components/shared/PageBackAction";
 import Button from "../../components/ui/Button";
 import { useToast } from "../../hooks/useToast";
 import MathText from "./MathText.jsx";
@@ -50,19 +51,16 @@ function QuestionPreview({ role, assignmentId, questionId }) {
   const question = questions?.[index];
   return (
     <main className="tma-question-preview-page text-text">
-      <Link
-        to={base}
-        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-4 py-2 text-sm font-medium text-primary shadow-sm hover:bg-surface-muted"
-      >
-        <ArrowLeft size={16} /> Back to questions
-      </Link>
-      <header className="mb-5 mt-3">
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold">
-          Question preview
-        </h1>
-        <p className="mt-1 text-sm text-text-muted">
-          Review the saved question and its answer options.
-        </p>
+      <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold">
+            Question preview
+          </h1>
+          <p className="mt-1 text-sm text-text-muted">
+            Review the saved question and its answer options.
+          </p>
+        </div>
+        <PageBackAction to={base}>Back to questions</PageBackAction>
       </header>
       {error ? (
         <div className="py-3">

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Pencil,
   Plus,
   Trash2,
 } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
+import PageBackAction from "../../components/shared/PageBackAction";
 import Button from "../../components/ui/Button";
 import { useToast } from "../../hooks/useToast";
 import { authSession, getErrorMessage } from "../../services/api";
@@ -138,21 +138,8 @@ function Review({ role, assignmentId, draftId }) {
   };
   return (
     <main className="tma-question-preview-page text-text">
-      <Link
-        to={base}
-        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-4 py-2 text-sm font-medium text-primary shadow-sm hover:bg-surface-muted"
-        onClick={(e) => {
-          if (
-            editing &&
-            !window.confirm("Leave without saving your current edits?")
-          )
-            e.preventDefault();
-        }}
-      >
-        <ArrowLeft size={16} /> Back to questions
-      </Link>
-      <header className="my-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
+      <header className="mb-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
           <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold focus:outline-none">
             Review AI questions
           </h1>
@@ -161,31 +148,43 @@ function Review({ role, assignmentId, draftId }) {
             assignment.
           </p>
         </div>
-        {draft && (
-          <Button
-            disabled={
-              busy ||
-              editing ||
-              !available ||
-              !draft.questions.length ||
-              Boolean(draft.pending_regeneration) ||
-              !["review", "saving"].includes(draft.status)
-            }
-            onClick={() =>
-              run(async () => {
-                await controller.save(draftId);
-                showSuccess("Questions added to the assignment.");
-                navigate(base);
-              })
-            }
+        <div className="flex flex-wrap items-center gap-2">
+          <PageBackAction
+            to={base}
+            onClick={(e) => {
+              if (editing && !window.confirm("Leave without saving your current edits?")) {
+                e.preventDefault();
+              }
+            }}
           >
-            {busy
-              ? "Working…"
-              : draft.status === "saving"
-                ? "Retry Add all"
-                : `Add all ${draft.questions.length} questions`}
-          </Button>
-        )}
+            Back to questions
+          </PageBackAction>
+          {draft && (
+            <Button
+              disabled={
+                busy ||
+                editing ||
+                !available ||
+                !draft.questions.length ||
+                Boolean(draft.pending_regeneration) ||
+                !["review", "saving"].includes(draft.status)
+              }
+              onClick={() =>
+                run(async () => {
+                  await controller.save(draftId);
+                  showSuccess("Questions added to the assignment.");
+                  navigate(base);
+                })
+              }
+            >
+              {busy
+                ? "Working…"
+                : draft.status === "saving"
+                  ? "Retry Add all"
+                  : `Add all ${draft.questions.length} questions`}
+            </Button>
+          )}
+        </div>
       </header>
       {loading ? (
         <p role="status">Loading browser draft…</p>

@@ -1,9 +1,9 @@
-import { ArrowLeft } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import EmptyState from "../../components/shared/EmptyState";
+import PageBackAction from "../../components/shared/PageBackAction";
 import LoadingState from "../../components/shared/LoadingState";
 import Card from "../../components/ui/Card";
 import { parseApiError } from "../../services/api";
@@ -53,23 +53,25 @@ export default function TeacherBroadsheetResultPage() {
     return () => controller.abort();
   }, [studentId, classId, sessionId, termId, requestKey]);
 
+  const returnQuery = searchParams.toString();
+  const back = useMemo(() => (
+    <PageBackAction
+      to={`/teacher/student-comments${returnQuery ? `?${returnQuery}` : ""}`}
+      state={state}
+    >
+      Back to Broadsheet
+    </PageBackAction>
+  ), [returnQuery, state]);
+
   return (
-    <DashboardLayout role="teacher" title="Student Result">
+    <DashboardLayout role="teacher" title="Student Result" actions={back}>
       <div className="mx-auto max-w-5xl space-y-5">
-        <Link
-          to={`/teacher/student-comments?${searchParams.toString()}`}
-          state={state}
-          className="inline-flex min-h-11 items-center gap-2 font-semibold text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to Broadsheet
-        </Link>
         {loading ? <LoadingState label="Loading student result..." /> : null}
         {error ? <div role="alert" className="rounded-xl border border-error/30 bg-error-soft p-4 text-error">{error}</div> : null}
         {result && !loading && !error ? (
           <>
             <header>
-              <p className="text-sm font-medium text-text-muted">Student result</p>
-              <h1 className="mt-1 text-2xl font-semibold text-text">{result.student_name}</h1>
+              <h2 className="break-words text-2xl font-semibold text-text">{result.student_name}</h2>
               <p className="mt-1 text-sm text-text-muted">
                 {[result.admission_number, result.class_name, result.academic_session_name,
                   termLabels[result.academic_term_name] || result.academic_term_name].filter(Boolean).join(" · ")}
@@ -85,7 +87,7 @@ export default function TeacherBroadsheetResultPage() {
                 {result.results.map((subject) => (
                   <Card key={subject.result_id} className="p-4 sm:p-5">
                     <div className="flex items-start justify-between gap-3">
-                      <h2 className="break-words text-base font-semibold text-text">{subject.subject_name}</h2>
+                      <h3 className="break-words text-base font-semibold text-text">{subject.subject_name}</h3>
                       <p className="shrink-0 text-right font-semibold tabular-nums text-text">
                         Total: {subject.score}{subject.grade ? <span className="ml-2 text-sm text-text-muted">({subject.grade})</span> : null}
                       </p>
