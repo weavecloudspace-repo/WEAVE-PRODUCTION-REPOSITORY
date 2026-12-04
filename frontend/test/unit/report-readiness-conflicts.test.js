@@ -41,14 +41,20 @@ test("readiness can explain zero expected subjects without fabricating a missing
   }), { results: { locked: 0, expected: 0, subjects: [] }, teacherComment: null });
 });
 
-test("the readiness table keeps both actions in a single column and adapts to its own width", async () => {
+test("the readiness table uses one anchored menu without changing action eligibility", async () => {
   const { readFile } = await import("node:fs/promises");
   const read = (name) => readFile(new URL(`../../src/features/academic-admin/${name}`, import.meta.url), "utf8");
   const [workspace, css] = await Promise.all([read("ReportCardsWorkspace.jsx"), read("reportReadinessTable.css")]);
   const table = workspace.split("function ReadinessTable")[1].split("function OverrideModal")[0];
   assert.doesNotMatch(table, /min-w-\[1060px\]|overflow-x-auto/);
   const actions = table.split('className="report-readiness-actions"')[1].split("</td>")[0];
+  assert.match(actions, /<ReadinessRowMenu/);
+  assert.match(actions, /item.report_readiness !== "ready"/);
+  assert.match(actions, /canOverride/);
   assert.match(actions, /View conflicts/);
+  assert.doesNotMatch(actions, /<Button/);
+  assert.match(workspace, /<Dropdown\s+strategy="fixed"/);
+  assert.match(workspace, /aria-haspopup="menu"/);
   assert.match(actions, /onOverride\(item\)/);
   assert.match(css, /@container report-readiness \(max-width: 800px\)/);
   assert.match(css, /report-readiness-actions[\s\S]*?grid-column: 1 \/ -1/);

@@ -405,20 +405,20 @@ function TeacherStudentCommentsPage() {
                   ) : null}
                   {!currentMarks ? <p role="status" className="px-4 py-2 text-xs text-text-muted">Loading subject marks…</p> : null}
                   {currentMarks?.error ? <p role="alert" className="px-4 py-2 text-xs text-error">{currentMarks.error}</p> : null}
-                  <table className="w-full min-w-[860px] text-sm">
+                  <table className="w-full text-sm">
                     <thead className="bg-surface-muted/40 text-left text-xs uppercase tracking-wide text-text-muted">
                       <tr>
-                        <th className="px-4 py-3">Student</th>
+                        <th scope="col" className="px-2 py-2 sm:px-3">Student</th>
+                        <th scope="col" className="px-2 py-2 text-center sm:px-3">Action</th>
                         {subjectColumns.map((subject) => (
-                          <th key={subject.curriculum_subject_id} scope="col" className="min-w-24 px-4 py-3 text-center">
+                          <th key={subject.curriculum_subject_id} scope="col" className="min-w-16 px-2 py-2 sm:px-3 text-center">
                             {subject.subject_name}
                           </th>
                         ))}
-                        <th className="px-4 py-3">Academic readiness</th>
-                        <th className="px-4 py-3">Overall performance</th>
-                        <th className="px-4 py-3">Grade</th>
-                        <th className="px-4 py-3">Comment</th>
-                        <th className="px-4 py-3 text-right">Action</th>
+                        <th className="px-2 py-2 sm:px-3">Academic readiness</th>
+                        <th className="px-2 py-2 sm:px-3">Overall performance</th>
+                        <th className="px-2 py-2 sm:px-3">Grade</th>
+                        <th className="px-2 py-2 sm:px-3">Comment</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -426,7 +426,7 @@ function TeacherStudentCommentsPage() {
                         const canOpen = row.academic_ready || Boolean(row.comment);
                         return (
                           <tr key={row.student_id}>
-                            <th scope="row" className="min-w-44 px-4 py-3 text-left font-normal">
+                            <th scope="row" className="min-w-36 px-2 py-2 sm:px-3 text-left font-normal">
                               <BroadsheetRosterIdentity
                                 name={row.student_name || row.admission_number}
                                 meta={row.admission_number}
@@ -437,35 +437,40 @@ function TeacherStudentCommentsPage() {
                                 termId={termId}
                               />
                             </th>
-                            {subjectColumns.map((subject) => {
-                              const mark = marks.get(`${row.student_id}:${subject.curriculum_subject_id}`);
-                              return (
-                                <td key={subject.curriculum_subject_id} className="px-4 py-3 text-center text-text-soft">
-                                  {mark ? mark.score : <span aria-label="No locked mark">—</span>}
-                                </td>
-                              );
-                            })}
-                            <td className="px-4 py-3"><Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge></td>
-                            <td className="px-4 py-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
-                            <td className="px-4 py-3 text-text-soft">{row.overall_grade || "—"}</td>
-                            <td className="px-4 py-3">
-                              <Badge variant={statusVariant(row.comment_status)}>{titleCase(row.comment_status)}</Badge>
-                              {row.comment_status === "needs_review" ? <p className="mt-1 max-w-xs text-xs text-error">Performance or placement context changed after submission. Review and resubmit.</p> : null}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-right">
+                            <td className="whitespace-nowrap px-2 py-2 text-center sm:px-3">
                               <Link
                                 to={`/teacher/student-comments/${row.student_id}/result?${returnScope}`}
                                 state={{ broadsheetSearch: studentSearch }}
                                 aria-label={`View result for ${row.student_name || row.admission_number}`}
-                                className="mb-2 inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-semibold text-text hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-semibold text-text hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                               >
-                                <FileText className="h-4 w-4" aria-hidden="true" /> View Result
+                                <FileText className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" /> View Result
                               </Link>
-                              <br />
-                              <Button type="button" size="small" variant="outline" disabled={!canOpen} onClick={() => openEditor(row)}>
-                                <FilePenLine className="h-4 w-4" />
-                                {row.comment ? "Review comment" : row.academic_ready ? "Write comment" : "Waiting for results"}
-                              </Button>
+                            </td>
+                            {subjectColumns.map((subject) => {
+                              const mark = marks.get(`${row.student_id}:${subject.curriculum_subject_id}`);
+                              return (
+                                <td key={subject.curriculum_subject_id} className="px-2 py-2 sm:px-3 text-center text-text-soft">
+                                  {mark ? mark.score : <span aria-label="No locked mark">—</span>}
+                                </td>
+                              );
+                            })}
+                            <td className="px-2 py-2 sm:px-3"><Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge></td>
+                            <td className="px-2 py-2 sm:px-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
+                            <td className="px-2 py-2 sm:px-3 text-text-soft">{row.overall_grade || "—"}</td>
+                            <td className="px-2 py-2 sm:px-3">
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant={statusVariant(row.comment_status)}>{titleCase(row.comment_status)}</Badge>
+                                {canOpen && (
+                                  <Button type="button" size="icon" variant="outline"
+                                    aria-label={row.comment ? "Review comment" : "Write comment"}
+                                    title={row.comment ? "Review comment" : "Write comment"}
+                                    onClick={() => openEditor(row)}>
+                                    <FilePenLine className="h-4 w-4" aria-hidden="true" />
+                                  </Button>
+                                )}
+                              </div>
+                              {row.comment_status === "needs_review" ? <p className="mt-1 max-w-xs text-xs text-error">Performance or placement context changed after submission. Review and resubmit.</p> : null}
                             </td>
                           </tr>
                         );

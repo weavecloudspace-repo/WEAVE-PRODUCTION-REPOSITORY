@@ -130,6 +130,10 @@ test("teacher Broadsheet exposes read-only results and comments but no score-ent
   assert.match(nav, /label:\s*"Broadsheet"/);
   assert.match(routes, /student-comments\/:studentId\/result/);
   assert.match(broadsheet, /View Result/);
+  assert.doesNotMatch(broadsheet, /min-w-\[860px\]|<br \/>/);
+  const resultAction = broadsheet.split('aria-label={`View result for')[1].split('</td>')[0];
+  assert.doesNotMatch(resultAction, /openEditor/);
+  assert.match(broadsheet, /onClick=\{\(\) => openEditor\(row\)\}/);
   assert.doesNotMatch(broadsheet, /<h1\b/); // DashboardLayout owns the page title.
   assert.match(broadsheet, /<BroadsheetRosterIdentity/);
   const portrait = readSource("pages", "teacher", "BroadsheetStudentPortrait.jsx");

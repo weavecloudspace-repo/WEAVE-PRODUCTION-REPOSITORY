@@ -5,6 +5,7 @@ import {
   FilePlus2,
   FileText,
   MessageSquareWarning,
+  MoreHorizontal,
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import {
 } from "./academicResultPeriods.js";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
+import Dropdown from "../../components/ui/Dropdown";
 import Modal from "../../components/ui/Modal";
 import StudentReadinessConflictsModal from "./StudentReadinessConflictsModal";
 import "./reportReadinessTable.css";
@@ -1075,13 +1077,74 @@ function ReadinessCardLabel({ children }) {
   return <span aria-hidden="true" className="report-readiness-card-label text-xs font-semibold text-text-muted">{children}</span>;
 }
 
-function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, onOverride }) {
+function ReadinessRowMenu({ label, open, onOpenChange, actions }) {
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    // The shared floating menu is measured and positioned before it is visible.
+    const frame = requestAnimationFrame(() =>
+      menuRef.current?.querySelector('[role="menuitem"]')?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  const focusTrigger = () => triggerRef.current?.closest("button")?.focus({ preventScroll: true });
+
+  return (
+    <Dropdown
+      strategy="fixed"
+      align="right"
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={
+        <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0"
+          aria-label={`Readiness actions for ${label}`} aria-haspopup="menu" aria-expanded={open}>
+          <span ref={triggerRef}><MoreHorizontal className="h-5 w-5" aria-hidden="true" /></span>
+        </Button>
+      }
+    >
+      <div ref={menuRef} role="menu" aria-label={`Readiness actions for ${label}`}
+        onKeyDown={(event) => {
+          if (event.key === "Tab") {
+            onOpenChange(false);
+            focusTrigger();
+            return;
+          }
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const choices = [...event.currentTarget.querySelectorAll('[role="menuitem"]')];
+          const current = choices.indexOf(document.activeElement);
+          const next = event.key === "Home" ? 0
+            : event.key === "End" ? choices.length - 1
+              : (current + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+          choices[next]?.focus();
+        }}>
+        {actions.map(({ label: actionLabel, icon: Icon, warning, run }) => (
+          <button key={actionLabel} type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
+            className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-text hover:bg-surface-muted focus-visible:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            onClick={() => {
+              onOpenChange(false);
+              focusTrigger();
+              run();
+            }}>
+            <Icon className={`h-4 w-4 shrink-0 ${warning ? "text-warning" : "text-text-muted"}`} aria-hidden="true" />
+            {actionLabel}
+          </button>
+        ))}
+      </div>
+    </Dropdown>
+  );
+}
+
+export function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, onOverride }) {
   const [conflictStudentId, setConflictStudentId] = useState(null);
+  const [actionStudentId, setActionStudentId] = useState(null);
   const conflictStudent = rows.find((item) => item.student_id === conflictStudentId);
   return (
     <WorkspacePanel
       title="Student readiness"
-      description="Check which students are ready to generate a report. View conflicts for details."
+      description="Check which students are ready to generate a report. Use the three-dot menu to view conflicts or override a comment."
       actions={
         <Input label="Search" value={query} placeholder="Student or admission number" onChange={(event) => onQuery(event.target.value)} />
       }
@@ -1094,13 +1157,13 @@ function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, on
         <div className="report-readiness-layout min-w-0 rounded-xl border border-border/70">
           <table className="report-readiness-table w-full text-left text-sm" role="table" aria-label="Student report readiness">
             <colgroup>
-              <col className="w-[18%]" />
+              <col className="w-[20%]" />
               <col className="w-[12%]" />
               <col className="w-[14%]" />
-              <col className="w-[11%]" />
-              <col className="w-[11%]" />
-              <col className="w-[11%]" />
-              <col className="w-[23%]" />
+              <col className="w-[12%]" />
+              <col className="w-[12%]" />
+              <col className="w-[12%]" />
+              <col className="w-[18%]" />
             </colgroup>
             <thead className="bg-surface-muted/60 text-xs uppercase tracking-wide text-text-muted" role="rowgroup">
               <tr role="row">
@@ -1148,27 +1211,30 @@ function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, on
                     </td>
                     <td role="cell" className="report-readiness-actions">
                       <ReadinessCardLabel>Readiness / actions</ReadinessCardLabel>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {item.report_readiness === "ready" ? (
-                          <StatusBadge value="ready" />
-                        ) : (
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="outline"
-                            className="whitespace-nowrap"
-                            aria-haspopup="dialog"
-                            aria-label={`View conflicts for ${studentLabel(item)}`}
-                            onClick={() => setConflictStudentId(item.student_id)}
-                          >
-                            <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" /> View conflicts
-                          </Button>
-                        )}
-                        {canOverride && (
-                          <Button type="button" size="small" variant="outline" className="whitespace-nowrap"
-                            onClick={() => onOverride(item)}>
-                            <MessageSquareWarning className="h-4 w-4 shrink-0" aria-hidden="true" /> Override
-                          </Button>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="min-w-0" title={humanize(item.report_readiness)}>
+                          <StatusBadge value={item.report_readiness} />
+                        </div>
+                        {(item.report_readiness !== "ready" || canOverride) && (
+                          <ReadinessRowMenu
+                            label={studentLabel(item)}
+                            open={actionStudentId === item.student_id}
+                            onOpenChange={(open) => setActionStudentId((current) =>
+                              open ? item.student_id : current === item.student_id ? null : current)}
+                            actions={[
+                              ...(item.report_readiness !== "ready" ? [{
+                                label: "View conflicts",
+                                icon: TriangleAlert,
+                                warning: true,
+                                run: () => setConflictStudentId(item.student_id),
+                              }] : []),
+                              ...(canOverride ? [{
+                                label: "Override",
+                                icon: MessageSquareWarning,
+                                run: () => onOverride(item),
+                              }] : []),
+                            ]}
+                          />
                         )}
                       </div>
                     </td>
