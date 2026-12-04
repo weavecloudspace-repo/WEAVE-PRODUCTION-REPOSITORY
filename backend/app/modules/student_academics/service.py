@@ -20,6 +20,7 @@ from app.core.exceptions import (
 from app.modules.classes.models import AcademicLevelStatus
 from app.modules.classes.repository import AcademicLevelRepository, ClassRoomRepository
 from app.modules.parents.models import ParentMembership
+from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.models import ReportCardStatus
 from app.modules.student_academics.assessment_repository import AssessmentRepository
 from app.modules.student_academics.hybrid_scores import (
@@ -1145,6 +1146,8 @@ class StudentAcademicService:
         row = await StudentAcademicRepository.create_grading_scale(
             db, GradingScale(tenant_id=tenant_id, **payload.model_dump())
         )
+        if row.is_active:
+            ReportReadinessCache.defer_grading_scale_invalidation(db, tenant_id)
         await db.commit()
         await db.refresh(row)
         return row
@@ -1194,6 +1197,7 @@ class StudentAcademicService:
         )
         row.is_active = True
         row = await StudentAcademicRepository.save_grading_scale(db, row)
+        ReportReadinessCache.defer_grading_scale_invalidation(db, tenant_id)
         await db.commit()
         await db.refresh(row)
         return row
@@ -1209,6 +1213,7 @@ class StudentAcademicService:
             return row
         row.is_active = False
         row = await StudentAcademicRepository.save_grading_scale(db, row)
+        ReportReadinessCache.defer_grading_scale_invalidation(db, tenant_id)
         await db.commit()
         await db.refresh(row)
         return row
@@ -2979,6 +2984,8 @@ class StudentAcademicService:
             new_status=result.status.value,
             acting_admin_id=actor.id,
         )
+        if previous != AcademicResultStatus.LOCKED and result.status == AcademicResultStatus.LOCKED:
+            ReportReadinessCache.defer_result_invalidation(db, result)
         await db.commit()
         return await StudentAcademicService._build_result_response(db, result)
 
