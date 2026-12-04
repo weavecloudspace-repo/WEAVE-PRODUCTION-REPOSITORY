@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.modules.report_cards.comment_models import StudentTermTeacherComment, TeacherCommentStatus
+from app.modules.report_cards.models import ReportCard
 from app.modules.student_academics.models import (
     AcademicLifecycleAudit,
     AcademicSession,
@@ -143,6 +145,49 @@ class ScheduledResultContinuityService:
         await db.commit()
 
     @staticmethod
+    async def _invalidate_due_cross_level(
+        db: AsyncSession, *, tenant_id: UUID, destination: StudentEnrollment
+    ) -> None:
+        # Only the open term and previous placement evidence are affected. A
+        # teacher may already have submitted fresh evidence for the destination.
+        current_term = (
+            select(AcademicTerm.id)
+            .where(
+                AcademicTerm.tenant_id == tenant_id,
+                AcademicTerm.academic_session_id == destination.academic_session_id,
+                AcademicTerm.is_current.is_(True),
+                AcademicTerm.status == AcademicTermStatus.OPEN,
+            )
+            .scalar_subquery()
+        )
+        comment = StudentTermTeacherComment
+        await db.execute(
+            update(comment)
+            .where(
+                comment.tenant_id == tenant_id,
+                comment.student_id == destination.student_id,
+                comment.academic_session_id == destination.academic_session_id,
+                comment.academic_term_id == current_term,
+                comment.student_enrollment_id != destination.id,
+                comment.status == TeacherCommentStatus.SUBMITTED,
+            )
+            .values(status=TeacherCommentStatus.NEEDS_REVIEW)
+        )
+        await db.execute(
+            update(ReportCard)
+            .where(
+                ReportCard.tenant_id == tenant_id,
+                ReportCard.student_id == destination.student_id,
+                ReportCard.academic_session_id == destination.academic_session_id,
+                ReportCard.academic_term_id == current_term,
+                ReportCard.class_id.is_distinct_from(destination.class_id),
+                ReportCard.superseded_at.is_(None),
+                ReportCard.is_outdated.is_(False),
+            )
+            .values(is_outdated=True)
+        )
+
+    @staticmethod
     async def activate_one(db: AsyncSession, audit_id: UUID) -> int | None:
         """Correct due results once; return None when already processed or claimed."""
         pending = (
@@ -208,14 +253,17 @@ class ScheduledResultContinuityService:
             current is not None
             and current.id == destination.id
             and destination.class_id is not None
-            and destination.entry_outcome == StudentEnrollmentOutcome.RECLASSIFIED
+            and destination.entry_outcome
+            in {StudentEnrollmentOutcome.RECLASSIFIED, StudentEnrollmentOutcome.LEVEL_REASSIGNED}
             and str(destination.academic_session_id) == metadata.get("academic_session_id")
             and session is not None
             and session.status == AcademicSessionStatus.OPEN
             and session.is_current
         )
         if placement_effective:
-            if str(destination.academic_level_id) == metadata.get("source_level_id"):
+            if destination.entry_outcome == StudentEnrollmentOutcome.RECLASSIFIED and str(
+                destination.academic_level_id
+            ) == metadata.get("source_level_id"):
                 decisions = await AcademicResultContinuityService.apply(
                     db,
                     actor_id=pending.acting_admin_id,
@@ -232,12 +280,17 @@ class ScheduledResultContinuityService:
                 outcome = "activated"
             else:
                 outcome = "placement_activated_without_result_transfer"
-            await StudentPlacementService._invalidate_derived_context(
-                db,
-                tenant_id=pending.tenant_id,
-                student_id=destination.student_id,
-                academic_session_id=destination.academic_session_id,
-            )
+            if destination.entry_outcome == StudentEnrollmentOutcome.LEVEL_REASSIGNED:
+                await ScheduledResultContinuityService._invalidate_due_cross_level(
+                    db, tenant_id=pending.tenant_id, destination=destination
+                )
+            else:
+                await StudentPlacementService._invalidate_derived_context(
+                    db,
+                    tenant_id=pending.tenant_id,
+                    student_id=destination.student_id,
+                    academic_session_id=destination.academic_session_id,
+                )
 
         await StudentAcademicRepository.add_academic_lifecycle_audit(
             db,

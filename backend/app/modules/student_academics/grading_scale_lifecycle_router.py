@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_tenant_admin
 from app.core.exceptions import ConflictException, NotFoundException
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.models import (
     AcademicLifecycleAudit,
     GradingScale,
@@ -130,6 +131,7 @@ async def delete_grading_scale(
     current_admin: CurrentTenantAdmin,
 ) -> None:
     _ = payload.confirmation
+    await acquire_academic_lifecycle_lock(db, tenant_id=current_admin.tenant_id)
     scale = await _get_locked_scale(
         db,
         current_admin.tenant_id,

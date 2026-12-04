@@ -7,11 +7,17 @@ and callers always retain the database-backed computation path.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config.logging import get_logger
+from app.core.cache.events import queue_cache_key_invalidation, queue_cache_pattern_invalidation
 from app.core.cache.redis import get_redis
+
+if TYPE_CHECKING:
+    from app.modules.student_academics.models import StudentSubjectResult
 
 logger = get_logger(__name__)
 
@@ -167,6 +173,26 @@ class ReportReadinessCache:
                 await pipeline.execute()
         except Exception:
             logger.exception("Failed to batch-write report readiness cache.")
+
+    @staticmethod
+    def defer_result_invalidation(db: AsyncSession, result: StudentSubjectResult) -> None:
+        """Drop a readiness snapshot only after its result change commits."""
+        queue_cache_key_invalidation(
+            db,
+            _context_key(
+                tenant_id=result.tenant_id,
+                student_id=result.student_id,
+                academic_session_id=result.academic_session_id,
+                academic_term_id=result.academic_term_id,
+            ),
+        )
+
+    @staticmethod
+    def defer_tenant_invalidation(db: AsyncSession, tenant_id: UUID) -> None:
+        """Drop tenant readiness after a committed grading or curriculum change."""
+        queue_cache_pattern_invalidation(
+            db, f"report-readiness:{READINESS_CACHE_VERSION}:{tenant_id}:*"
+        )
 
     @staticmethod
     async def invalidate_context(

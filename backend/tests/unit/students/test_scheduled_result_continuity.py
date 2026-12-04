@@ -166,11 +166,14 @@ async def test_activation_revalidates_and_commits_audited_changes(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_edited_cross_level_move_never_forwards_old_results(monkeypatch):
+@pytest.mark.parametrize("new_cross_level", [False, True])
+async def test_cross_level_move_never_forwards_old_results(monkeypatch, new_cross_level):
     from app.modules.students import scheduled_result_continuity as mod
 
     dest, pending = _fixtures()
     dest.academic_level_id = uuid4()
+    if new_cross_level:
+        dest.entry_outcome = StudentEnrollmentOutcome.LEVEL_REASSIGNED
     monkeypatch.setattr(mod, "ensure_academic_write_window", AsyncMock())
     db = SimpleNamespace(
         execute=AsyncMock(
@@ -194,6 +197,8 @@ async def test_edited_cross_level_move_never_forwards_old_results(monkeypatch):
     audit = AsyncMock()
     invalidate = AsyncMock()
     committed = AsyncMock()
+    scoped = AsyncMock()
+    monkeypatch.setattr(mod.ScheduledResultContinuityService, "_invalidate_due_cross_level", scoped)
     monkeypatch.setattr(mod.AcademicResultContinuityService, "apply", apply)
     monkeypatch.setattr(mod.StudentAcademicRepository, "add_academic_lifecycle_audit", audit)
     monkeypatch.setattr(mod.StudentPlacementService, "_invalidate_derived_context", invalidate)
@@ -203,12 +208,17 @@ async def test_edited_cross_level_move_never_forwards_old_results(monkeypatch):
 
     assert await ScheduledResultContinuityService.activate_one(db, pending.id) == 0
     apply.assert_not_awaited()
-    invalidate.assert_awaited_once_with(
-        db,
-        tenant_id=pending.tenant_id,
-        student_id=dest.student_id,
-        academic_session_id=dest.academic_session_id,
-    )
+    if new_cross_level:
+        invalidate.assert_not_awaited()
+        scoped.assert_awaited_once_with(db, tenant_id=pending.tenant_id, destination=dest)
+    else:
+        scoped.assert_not_awaited()
+        invalidate.assert_awaited_once_with(
+            db,
+            tenant_id=pending.tenant_id,
+            student_id=dest.student_id,
+            academic_session_id=dest.academic_session_id,
+        )
     assert (
         audit.await_args.args[1].metadata_json["outcome"]
         == "placement_activated_without_result_transfer"

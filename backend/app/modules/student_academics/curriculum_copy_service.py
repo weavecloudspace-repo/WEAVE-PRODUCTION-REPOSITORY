@@ -7,9 +7,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictException, NotFoundException
+from app.modules.classes.department_repository import AcademicLevelDepartmentRepository
 from app.modules.classes.models import AcademicLevelDepartment, AcademicLevelStatus
 from app.modules.classes.repository import AcademicLevelRepository
-from app.modules.classes.department_repository import AcademicLevelDepartmentRepository
 from app.modules.student_academics.curriculum_models import (
     CurriculumElectiveGroup,
     CurriculumSubject,
@@ -224,6 +224,14 @@ async def copy_curriculum(
                         academic_level_department_id=link_id,
                     )
                 )
+        if any(not row.is_elective for row in missing):
+            from app.modules.report_cards.comment_reconciliation import (
+                reconcile_current_curriculum_change,
+            )
+
+            await reconcile_current_curriculum_change(
+                db, tenant_id=tenant_id, level_id=target_level_id
+            )
         await db.commit()
         return {
             "created": len(missing),

@@ -44,16 +44,33 @@ class ReportReadinessService:
         student_id: uuid.UUID,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
+        use_cache: bool = True,
     ) -> StudentResultReadiness:
-        cached = await ReportReadinessCache.get(
-            tenant_id=tenant_id,
-            student_id=student_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
-        if cached is not None:
-            return ReportReadinessService.snapshot_from_cache(cached)
+        context = {
+            "tenant_id": tenant_id,
+            "student_id": student_id,
+            "academic_session_id": academic_session_id,
+            "academic_term_id": academic_term_id,
+        }
+        if use_cache:
+            cached = await ReportReadinessCache.get(**context)
+            if cached is not None:
+                return ReportReadinessService.snapshot_from_cache(cached)
 
+        snapshot = await ReportReadinessService._resolve_from_database(db, **context)
+        if use_cache:
+            await ReportReadinessService._cache_snapshot(snapshot, **context)
+        return snapshot
+
+    @staticmethod
+    async def _resolve_from_database(
+        db: AsyncSession,
+        *,
+        tenant_id: uuid.UUID,
+        student_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> StudentResultReadiness:
         expected = await CurriculumResolutionService.resolve_student_curriculum(
             db,
             tenant_id=tenant_id,
@@ -61,7 +78,7 @@ class ReportReadinessService:
             academic_term_id=academic_term_id,
         )
         if not expected:
-            snapshot = StudentResultReadiness(
+            return StudentResultReadiness(
                 expected_count=0,
                 locked_count=0,
                 missing_subject_names=(),
@@ -69,14 +86,6 @@ class ReportReadinessService:
                 grading_scale_id=None,
                 overall_grade=None,
             )
-            await ReportReadinessService._cache_snapshot(
-                snapshot,
-                tenant_id=tenant_id,
-                student_id=student_id,
-                academic_session_id=academic_session_id,
-                academic_term_id=academic_term_id,
-            )
-            return snapshot
 
         results, _ = await StudentAcademicRepository.list_results(
             db=db,
@@ -114,7 +123,7 @@ class ReportReadinessService:
                     score=percentage,
                 )
 
-        snapshot = StudentResultReadiness(
+        return StudentResultReadiness(
             expected_count=len(expected),
             locked_count=len(locked_results),
             missing_subject_names=tuple(missing_subject_names),
@@ -122,14 +131,6 @@ class ReportReadinessService:
             grading_scale_id=scale.id if scale is not None else None,
             overall_grade=scale.grade if scale is not None else None,
         )
-        await ReportReadinessService._cache_snapshot(
-            snapshot,
-            tenant_id=tenant_id,
-            student_id=student_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
-        return snapshot
 
     @staticmethod
     def snapshot_from_cache(cached: dict) -> StudentResultReadiness:

@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
-from app.core.exceptions import BadRequestException
 from app.modules.report_cards.comment_audit_service import TeacherCommentAuditService
 from app.modules.report_cards.comment_models import CommentTemplateOwnerType
 from app.modules.report_cards.comment_schemas import (
@@ -158,38 +157,6 @@ async def delete_teacher_comment_template(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-async def _ensure_teacher_comment_ready(
-    db: DbSession,
-    teacher: TeacherMembership,
-    student_id: UUID,
-    payload: TeacherCommentWrite,
-) -> None:
-    ready, performance_percentage, _grading_scale = await ReportCommentService._academic_readiness(
-        db,
-        tenant_id=teacher.tenant_id,
-        student_id=student_id,
-        academic_session_id=payload.academic_session_id,
-        academic_term_id=payload.academic_term_id,
-    )
-    if not ready or performance_percentage is None:
-        raise BadRequestException(
-            "Class-teacher comment work begins after all expected results are finalized and locked."
-        )
-    if payload.source_template_id is None:
-        return
-    matches = await ReportCommentService.templates_for_performance(
-        db,
-        tenant_id=teacher.tenant_id,
-        owner_type=CommentTemplateOwnerType.TEACHER,
-        owner_id=teacher.id,
-        performance_percentage=performance_percentage,
-    )
-    if payload.source_template_id not in {item.id for item in matches}:
-        raise BadRequestException(
-            "The selected saved comment does not match this student's overall performance range."
-        )
-
-
 @teacher_comment_router.get(
     "/summary",
     response_model=TeacherCommentDashboardSummary,
@@ -225,13 +192,13 @@ async def save_teacher_comment_draft(
     db: DbSession,
     current_teacher: CurrentTeacher,
 ) -> TeacherCommentResponse:
-    await _ensure_teacher_comment_ready(db, current_teacher, student_id, payload)
     return await ReportCommentService.save_teacher_comment(
         db,
         teacher=current_teacher,
         student_id=student_id,
         payload=payload,
         submit=False,
+        enforce_public_readiness=True,
     )
 
 
@@ -242,13 +209,13 @@ async def submit_teacher_comment(
     db: DbSession,
     current_teacher: CurrentTeacher,
 ) -> TeacherCommentResponse:
-    await _ensure_teacher_comment_ready(db, current_teacher, student_id, payload)
     return await ReportCommentService.save_teacher_comment(
         db,
         teacher=current_teacher,
         student_id=student_id,
         payload=payload,
         submit=True,
+        enforce_public_readiness=True,
     )
 
 

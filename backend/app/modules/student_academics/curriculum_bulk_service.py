@@ -100,6 +100,12 @@ async def add_curriculum_subjects(
                         academic_level_department_id=link_id,
                     )
                 )
+        if any(not item.is_elective for item in payload.subjects):
+            from app.modules.report_cards.comment_reconciliation import (
+                reconcile_current_curriculum_change,
+            )
+
+            await reconcile_current_curriculum_change(db, tenant_id=tenant_id, level_id=level_id)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()

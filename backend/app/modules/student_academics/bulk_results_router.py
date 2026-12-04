@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_tenant_admin
 from app.core.exceptions import ConflictException, NotFoundException
+from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.models import (
     AcademicLifecycleAudit,
@@ -233,6 +234,9 @@ class BulkResultLifecycleService:
                         new_status=target,
                         acting_admin_id=actor.id,
                     )
+                # Queue outside the savepoint so failed result rows cannot enqueue invalidation.
+                if target == AcademicResultStatus.LOCKED:
+                    ReportReadinessCache.defer_result_invalidation(db, result)
                 processed += 1
             except Exception as exc:
                 skipped.append(BulkSkippedItem(id=result_id, reason=str(exc)))
@@ -249,6 +253,7 @@ class BulkResultLifecycleService:
         actor: TenantAdmin,
         payload: AdminBulkReopenRequest,
     ) -> BulkResultActionResponse:
+        await TMAAcademicGuard.lock(db, actor.tenant_id)
         await BulkResultLifecycleService._validate_period(
             db,
             actor.tenant_id,

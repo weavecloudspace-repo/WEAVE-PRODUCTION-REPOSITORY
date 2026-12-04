@@ -44,6 +44,7 @@ from app.modules.report_cards.schemas import (
     ReportCardSubjectComponentResponse,
     ReportCardSubjectLineResponse,
 )
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.curriculum_models import ClassTermDepartmentAssignment
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
 from app.modules.student_academics.models import AcademicResultStatus
@@ -57,6 +58,7 @@ from app.modules.students.repository import (
 from app.modules.subjects.repository import SubjectRepository
 from app.modules.teachers.repository import TeacherRepository
 from app.modules.tenant_admins.models import TenantAdmin
+from app.modules.tma.academic_guard import TMAAcademicGuard
 
 
 BULK_REPORT_GENERATION_BATCH_SIZE = 50
@@ -65,6 +67,12 @@ PERCENT_QUANTUM = Decimal("0.01")
 
 class ReportCardService:
     """Single authoritative report readiness, generation and revision policy."""
+
+    @staticmethod
+    async def _lock_academic_evidence(db: AsyncSession, tenant_id: uuid.UUID) -> None:
+        """Hold the same guards as comment submissions until the report write commits."""
+        await acquire_academic_lifecycle_lock(db, tenant_id=tenant_id)
+        await TMAAcademicGuard.lock(db, tenant_id)
 
     @staticmethod
     async def mark_outdated_for_score_change(
@@ -689,6 +697,7 @@ class ReportCardService:
         commit: bool = True,
         apply_positions: bool = True,
     ) -> ReportCardResponse:
+        await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student = await StudentRepository.get_student_by_id(
             db=db,
             tenant_id=actor.tenant_id,
@@ -746,7 +755,10 @@ class ReportCardService:
         actor: TenantAdmin,
         report_card_id: uuid.UUID,
     ) -> ReportCardResponse:
-        existing = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id)
+        await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
+        existing = await ReportCardRepository.get_by_id(
+            db, actor.tenant_id, report_card_id, lock=True
+        )
         if existing is None or existing.superseded_at is not None:
             raise NotFoundException("Report card not found.")
         if existing.status == ReportCardStatus.ARCHIVED:
@@ -799,7 +811,7 @@ class ReportCardService:
         report_card_id: uuid.UUID,
         payload: ReportCardPrincipalCommentUpdate,
     ) -> ReportCardResponse:
-        card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id)
+        card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id, lock=True)
         if card is None or card.superseded_at is not None:
             raise NotFoundException("Report card not found.")
         if card.status != ReportCardStatus.DRAFT:
@@ -937,7 +949,8 @@ class ReportCardService:
         *,
         commit: bool = True,
     ) -> ReportCardResponse:
-        card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id)
+        await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
+        card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id, lock=True)
         if card is None:
             raise NotFoundException("Report card not found.")
         if card.status != ReportCardStatus.DRAFT or card.superseded_at is not None:

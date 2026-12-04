@@ -1,7 +1,7 @@
 """Page-wide reads for the administrative readiness overview.
 
 Single-student generation and comment workflows retain their existing authority.
-Only the read orchestration of the overview is batched.
+The batch result derivation is also shared with class-teacher reads.
 """
 
 from __future__ import annotations
@@ -63,12 +63,14 @@ async def _enrollments(
         return {}
     rows = (
         await db.execute(
-            select(StudentEnrollment).where(
+            select(StudentEnrollment)
+            .where(
                 StudentEnrollment.tenant_id == tenant_id,
                 StudentEnrollment.student_id.in_(student_ids),
                 StudentEnrollment.academic_session_id == session_id,
                 StudentEnrollment.is_current.is_(True),
             )
+            .execution_options(populate_existing=True)
         )
     ).scalars()
     output: dict[uuid.UUID, StudentEnrollment] = {}
@@ -86,6 +88,8 @@ async def _expected_curricula(
     session_id: uuid.UUID,
     term_id: uuid.UUID,
     enrollments: dict[uuid.UUID, StudentEnrollment],
+    *,
+    skip_unresolvable: bool = False,
 ) -> dict[uuid.UUID, list[ResolvedCurriculumSubject]]:
     term = await CurriculumResolutionService._term(
         db, tenant_id=tenant_id, academic_term_id=term_id
@@ -105,7 +109,7 @@ async def _expected_curricula(
         tenant_id=tenant_id,
         class_ids=set(class_by_student.values()),
         academic_term_id=term_id,
-        skip_unresolvable=False,
+        skip_unresolvable=skip_unresolvable,
     )
     electives = {
         item.curriculum_subject_id
@@ -150,11 +154,19 @@ async def _cold_snapshots(
     student_ids: set[uuid.UUID],
     enrollments: dict[uuid.UUID, StudentEnrollment],
     scales: list[GradingScale],
+    *,
+    skip_unresolvable: bool = False,
 ) -> dict[uuid.UUID, StudentResultReadiness]:
     if not student_ids:
         return {}
     expected = await _expected_curricula(
-        db, tenant_id, student_ids, session_id, term_id, enrollments
+        db,
+        tenant_id,
+        student_ids,
+        session_id,
+        term_id,
+        enrollments,
+        **({"skip_unresolvable": True} if skip_unresolvable else {}),
     )
     with_subjects = {student_id for student_id, subjects in expected.items() if subjects}
     by_student: dict[uuid.UUID, list[StudentSubjectResult]] = {}
@@ -375,6 +387,60 @@ async def _teacher_statuses(
     return statuses
 
 
+async def resolve_result_readiness_batch(
+    db: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    student_ids: set[uuid.UUID],
+    academic_session_id: uuid.UUID,
+    academic_term_id: uuid.UUID,
+    enrollments: dict[uuid.UUID, StudentEnrollment],
+    use_cache: bool = True,
+    skip_unresolvable: bool = False,
+) -> tuple[dict[uuid.UUID, StudentResultReadiness], list[GradingScale]]:
+    """Share readiness derivation and existing Redis keys across overview and teacher reads."""
+    if not student_ids:
+        return {}, []
+    cache_context = {
+        "tenant_id": tenant_id,
+        "academic_session_id": academic_session_id,
+        "academic_term_id": academic_term_id,
+    }
+    cached = (
+        await ReportReadinessCache.get_many(student_ids=student_ids, **cache_context)
+        if use_cache
+        else {}
+    )
+    snapshots: dict[uuid.UUID, StudentResultReadiness] = {}
+    for student_id, payload in cached.items():
+        try:
+            snapshots[student_id] = ReportReadinessService.snapshot_from_cache(payload)
+        except (ValueError, TypeError, ArithmeticError):
+            continue
+    scales = list(
+        (
+            await db.execute(select(GradingScale).where(GradingScale.tenant_id == tenant_id))
+        ).scalars()
+    )
+    cold = await _cold_snapshots(
+        db,
+        tenant_id,
+        academic_session_id,
+        academic_term_id,
+        student_ids - snapshots.keys(),
+        enrollments,
+        scales,
+        **({"skip_unresolvable": True} if skip_unresolvable else {}),
+    )
+    if use_cache:
+        await ReportReadinessCache.set_many(
+            {key: ReportReadinessService.snapshot_payload(value) for key, value in cold.items()},
+            **cache_context,
+        )
+    snapshots.update(cold)
+    return snapshots, scales
+
+
 class ReportOverviewBatch:
     @staticmethod
     async def resolve(
@@ -388,38 +454,15 @@ class ReportOverviewBatch:
         if not student_ids:
             return {}
         tenant_id = actor.tenant_id
-        cache_context = {
-            "tenant_id": tenant_id,
-            "academic_session_id": academic_session_id,
-            "academic_term_id": academic_term_id,
-        }
-        cached = await ReportReadinessCache.get_many(student_ids=student_ids, **cache_context)
-        snapshots: dict[uuid.UUID, StudentResultReadiness] = {}
-        for student_id, payload in cached.items():
-            try:
-                snapshots[student_id] = ReportReadinessService.snapshot_from_cache(payload)
-            except (ValueError, TypeError, ArithmeticError):
-                continue
         enrollments = await _enrollments(db, tenant_id, student_ids, academic_session_id)
-        scales = list(
-            (
-                await db.execute(select(GradingScale).where(GradingScale.tenant_id == tenant_id))
-            ).scalars()
-        )
-        cold = await _cold_snapshots(
+        snapshots, scales = await resolve_result_readiness_batch(
             db,
-            tenant_id,
-            academic_session_id,
-            academic_term_id,
-            student_ids - snapshots.keys(),
-            enrollments,
-            scales,
+            tenant_id=tenant_id,
+            student_ids=student_ids,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            enrollments=enrollments,
         )
-        await ReportReadinessCache.set_many(
-            {key: ReportReadinessService.snapshot_payload(value) for key, value in cold.items()},
-            **cache_context,
-        )
-        snapshots.update(cold)
         statuses = await _teacher_statuses(
             db, tenant_id, academic_session_id, academic_term_id, snapshots, enrollments, scales
         )

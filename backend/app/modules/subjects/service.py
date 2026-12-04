@@ -317,6 +317,21 @@ class SubjectService:
 
         subject.is_active = True
         await SubjectRepository.update_subject(db=db, subject=subject)
+
+        # Older catalogues can contain active curriculum links to an inactive
+        # subject. Activation makes those requirements effective again.
+        level_ids = await SubjectRepository.active_curriculum_level_ids(
+            db, tenant_id=actor.tenant_id, subject_id=subject.id
+        )
+        if level_ids:
+            from app.modules.report_cards.comment_reconciliation import (
+                reconcile_current_curriculum_change,
+            )
+
+            for level_id in level_ids:
+                await reconcile_current_curriculum_change(
+                    db, tenant_id=actor.tenant_id, level_id=level_id
+                )
         await db.commit()
         return subject
 

@@ -15,6 +15,7 @@ from app.modules.report_cards.bulk_schemas import (
 from app.modules.report_cards.models import ReportCardStatus
 from app.modules.report_cards.repository import ReportCardRepository
 from app.modules.report_cards.service import ReportCardService
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.models import AcademicLifecycleAudit
 from app.modules.student_academics.repository import StudentAcademicRepository
 from app.modules.tenant_admins.models import TenantAdmin
@@ -136,8 +137,9 @@ class BulkReportCardService:
 
         for start in range(0, len(card_ids), BULK_REPORT_LIFECYCLE_BATCH_SIZE):
             batch_ids = card_ids[start : start + BULK_REPORT_LIFECYCLE_BATCH_SIZE]
+            await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
             for card_id in batch_ids:
-                card = await ReportCardRepository.get_by_id(db, actor.tenant_id, card_id)
+                card = await ReportCardRepository.get_by_id(db, actor.tenant_id, card_id, lock=True)
                 if card is None:
                     skipped.append(
                         BulkActionSkippedItem(id=card_id, reason="Report card no longer exists.")
@@ -197,8 +199,9 @@ class BulkReportCardService:
 
         for start in range(0, len(card_ids), BULK_REPORT_LIFECYCLE_BATCH_SIZE):
             batch_ids = card_ids[start : start + BULK_REPORT_LIFECYCLE_BATCH_SIZE]
+            await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
             for card_id in batch_ids:
-                card = await ReportCardRepository.get_by_id(db, actor.tenant_id, card_id)
+                card = await ReportCardRepository.get_by_id(db, actor.tenant_id, card_id, lock=True)
                 if card is None:
                     skipped.append(
                         BulkActionSkippedItem(id=card_id, reason="Report card no longer exists.")

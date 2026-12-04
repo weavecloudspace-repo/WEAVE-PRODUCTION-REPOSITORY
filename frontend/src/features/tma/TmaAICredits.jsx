@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import { api } from "../../services/api";
+import { parseWholeNumberInput } from "../../utils/wholeNumberInput.js";
 import {
   canRequestAICredits,
   paystackCheckoutUrl,
@@ -12,7 +13,7 @@ import {
 export default function TmaAICredits({ quota, onRefresh }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("buy");
-  const [count, setCount] = useState(20);
+  const [countInput, setCountInput] = useState("20");
   const [quote, setQuote] = useState(null);
   const [summary, setSummary] = useState(null);
   const [requests, setRequests] = useState([]);
@@ -23,7 +24,8 @@ export default function TmaAICredits({ quota, onRefresh }) {
   const [message, setMessage] = useState("");
   const pending = useRef(false);
   const isAdmin = quota?.actor_type === "tenant_admin";
-  const valid = Number.isSafeInteger(count) && count > 0;
+  const count = parseWholeNumberInput(countInput, { min: 1 });
+  const valid = count !== null;
   const exhausted = canRequestAICredits(quota);
   const refresh = async () => {
     const current = await onRefresh();
@@ -87,7 +89,7 @@ export default function TmaAICredits({ quota, onRefresh }) {
     setMessage("");
   };
   const checkout = () => {
-    if (pending.current) return;
+    if (pending.current || !valid || quote?.credits !== count) return;
     // Open synchronously on the user's click so payment preserves the question editor.
     const paymentTab = window.open("about:blank", "_blank");
     if (paymentTab) paymentTab.opener = null;
@@ -226,12 +228,13 @@ export default function TmaAICredits({ quota, onRefresh }) {
             <input
               className="input-base"
               type="number"
+              inputMode="numeric"
               min={1}
               step={1}
               disabled={busy}
-              value={count}
+              value={countInput}
               onChange={(e) => {
-                setCount(Number(e.target.value));
+                setCountInput(e.currentTarget.value);
                 setQuote(null);
                 setCheckoutUrl("");
               }}

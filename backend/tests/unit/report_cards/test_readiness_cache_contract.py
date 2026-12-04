@@ -113,3 +113,45 @@ async def test_score_change_invalidates_readiness_comments_and_report_versions(m
         session_id,
         term_id,
     )
+
+
+@pytest.mark.asyncio
+async def test_result_and_grading_readiness_invalidation_wait_for_commit(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from app.core.cache.events import (
+        discard_cache_invalidation_events,
+        flush_cache_invalidation_events,
+    )
+    from app.core.cache.manager import CacheManager
+    from app.modules.report_cards.cache import ReportReadinessCache
+
+    db = SimpleNamespace(sync_session=SimpleNamespace(info={}))
+    result = SimpleNamespace(
+        tenant_id=uuid4(), student_id=uuid4(), academic_session_id=uuid4(), academic_term_id=uuid4()
+    )
+    keys = AsyncMock(return_value=1)
+    patterns = AsyncMock(return_value=2)
+    monkeypatch.setattr(CacheManager, "delete_many", keys)
+    monkeypatch.setattr(CacheManager, "delete_pattern", patterns)
+
+    ReportReadinessCache.defer_result_invalidation(db, result)
+    ReportReadinessCache.defer_tenant_invalidation(db, result.tenant_id)
+    keys.assert_not_awaited()
+    patterns.assert_not_awaited()
+    discard_cache_invalidation_events(db)
+    assert await flush_cache_invalidation_events(db) == 0
+
+    ReportReadinessCache.defer_result_invalidation(db, result)
+    ReportReadinessCache.defer_result_invalidation(db, result)
+    ReportReadinessCache.defer_tenant_invalidation(db, result.tenant_id)
+    assert await flush_cache_invalidation_events(db) == 3
+    keys.assert_awaited_once_with(
+        [
+            f"report-readiness:v1:{result.tenant_id}:{result.student_id}:"
+            f"{result.academic_session_id}:{result.academic_term_id}"
+        ]
+    )
+    patterns.assert_awaited_once_with(f"report-readiness:v1:{result.tenant_id}:*")

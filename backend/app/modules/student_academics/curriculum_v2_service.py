@@ -22,13 +22,13 @@ from app.modules.classes.models import (
     Department,
 )
 from app.modules.classes.repository import AcademicLevelRepository, ClassRoomRepository
+from app.modules.student_academics.academic_evidence import AcademicEvidenceProtection
 from app.modules.student_academics.curriculum_models import (
     ClassTermDepartmentAssignment,
     Curriculum,
     CurriculumSubject,
     CurriculumSubjectDepartment,
 )
-from app.modules.student_academics.academic_evidence import AcademicEvidenceProtection
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
 from app.modules.student_academics.curriculum_v2_repository import CurriculumSubjectRepository
 from app.modules.student_academics.curriculum_v2_schemas import (
@@ -435,6 +435,11 @@ class AcademicCurriculumService:
                 curriculum=curriculum,
                 academic_level_department_ids=payload.academic_level_department_ids,
             )
+            from app.modules.report_cards.comment_reconciliation import (
+                reconcile_current_curriculum_change,
+            )
+
+            await reconcile_current_curriculum_change(db, tenant_id=tenant_id, level_id=level_id)
             await db.commit()
             await db.refresh(row)
         except IntegrityError as exc:
@@ -511,6 +516,13 @@ class AcademicCurriculumService:
                     acting_admin_id=None,
                     transition_boundary=date.today(),
                 )
+        from app.modules.report_cards.comment_reconciliation import (
+            reconcile_current_curriculum_change,
+        )
+
+        await reconcile_current_curriculum_change(
+            db, tenant_id=tenant_id, level_id=curriculum.academic_level_id
+        )
         await db.commit()
         await db.refresh(row)
         return await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
@@ -533,6 +545,13 @@ class AcademicCurriculumService:
         if not row.is_active:
             row.is_active = True
             await CurriculumSubjectRepository.save(db, row)
+            from app.modules.report_cards.comment_reconciliation import (
+                reconcile_current_curriculum_change,
+            )
+
+            await reconcile_current_curriculum_change(
+                db, tenant_id=tenant_id, level_id=_curriculum.academic_level_id
+            )
             await db.commit()
             await db.refresh(row)
         return await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
@@ -562,6 +581,13 @@ class AcademicCurriculumService:
             )
         row.is_active = False
         await CurriculumSubjectRepository.save(db, row)
+        from app.modules.report_cards.comment_reconciliation import (
+            reconcile_current_curriculum_change,
+        )
+
+        await reconcile_current_curriculum_change(
+            db, tenant_id=tenant_id, level_id=_curriculum.academic_level_id
+        )
         await db.commit()
         await db.refresh(row)
         return await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
@@ -903,6 +929,13 @@ class AcademicCurriculumService:
                 class_ids={class_id},
                 transition_boundary=date.today(),
             )
+        from app.modules.report_cards.comment_reconciliation import (
+            reconcile_current_curriculum_change,
+        )
+
+        await reconcile_current_curriculum_change(
+            db, tenant_id=tenant_id, class_id=class_id, term_id=term_id
+        )
         await db.commit()
         await db.refresh(row)
         return await AcademicCurriculumService._class_department_response(db, row)
@@ -947,6 +980,13 @@ class AcademicCurriculumService:
                 "This academic level requires specialization in the selected term, so the class department cannot be cleared."
             )
         await db.delete(row)
+        from app.modules.report_cards.comment_reconciliation import (
+            reconcile_current_curriculum_change,
+        )
+
+        await reconcile_current_curriculum_change(
+            db, tenant_id=tenant_id, class_id=class_id, term_id=term_id
+        )
         await db.commit()
 
     @staticmethod
@@ -1300,6 +1340,13 @@ class AcademicCurriculumService:
             )
         )
         db.add(level)
+        from app.modules.report_cards.comment_reconciliation import (
+            reconcile_current_curriculum_change,
+        )
+
+        await reconcile_current_curriculum_change(
+            db, tenant_id=tenant_id, level_id=academic_level_id
+        )
         await db.commit()
         return AcademicLevelSpecializationResponse(
             academic_level_id=level.id,

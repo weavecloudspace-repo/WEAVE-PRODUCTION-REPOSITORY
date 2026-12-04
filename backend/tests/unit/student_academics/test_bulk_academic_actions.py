@@ -61,6 +61,10 @@ async def test_bulk_report_card_reopen_skips_superseded_history() -> None:
     db = _FakeDb()
 
     with (
+        patch(
+            "app.modules.report_cards.bulk_service.acquire_academic_lifecycle_lock",
+            new=AsyncMock(),
+        ) as lifecycle_lock,
         patch.object(
             BulkReportCardService,
             "_scope_card_ids",
@@ -85,6 +89,7 @@ async def test_bulk_report_card_reopen_skips_superseded_history() -> None:
         ) as audit,
     ):
         response = await BulkReportCardService.reopen(db, actor, payload)
+    lifecycle_lock.assert_awaited_once_with(db, tenant_id=tenant_id)
 
     assert response.matched == 2
     assert response.processed == 1
