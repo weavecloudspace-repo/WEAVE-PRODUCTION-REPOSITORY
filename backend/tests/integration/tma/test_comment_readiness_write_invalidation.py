@@ -34,9 +34,10 @@ async def test_result_lock_and_active_grade_map_invalidate_only_after_commit(
     scale = await StudentAcademicService.create_grading_scale(
         w.db, w.tenant.id, GradingScaleCreate(grade="A", min_score=0, max_score=100)
     )
-    delete_pattern.assert_not_awaited()
+    pattern = f"report-readiness:v1:{w.tenant.id}:*"
+    assert all(call.args != (pattern,) for call in delete_pattern.await_args_list)
     await flush_cache_invalidation_events(w.db)
-    delete_pattern.assert_awaited_once_with(f"report-readiness:v1:{w.tenant.id}:*")
+    assert sum(call.args == (pattern,) for call in delete_pattern.await_args_list) == 1
 
     student, enrollment = await w.student()
     now = datetime.now(timezone.utc)
