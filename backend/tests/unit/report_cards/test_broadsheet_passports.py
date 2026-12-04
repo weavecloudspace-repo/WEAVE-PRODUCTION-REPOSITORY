@@ -42,7 +42,10 @@ async def test_matrix_photos_use_scoped_roster_even_without_locked_marks(monkeyp
         broadsheet_service.ReportCommentService, "_require_class_teacher_capability", scope_check
     )
     batch = SimpleNamespace(
-        student_id=student_id, object_key="fixture/x", curriculum_subject_id=None
+        student_id=student_id,
+        object_key="fixture/x",
+        passport_photo_url=None,
+        curriculum_subject_id=None,
     )
     db = SimpleNamespace(
         execute=AsyncMock(

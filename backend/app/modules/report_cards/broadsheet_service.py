@@ -5,7 +5,7 @@ from base64 import b64encode
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundException
@@ -143,6 +143,11 @@ class TeacherBroadsheetService:
                 StudentEnrollment.academic_session_id == academic_session_id,
                 StudentEnrollment.class_id == class_id,
                 StudentEnrollment.is_current.is_(True),
+                StudentEnrollment.started_on <= func.current_date(),
+                (
+                    StudentEnrollment.ended_on.is_(None)
+                    | (StudentEnrollment.ended_on >= func.current_date())
+                ),
                 Student.tenant_id == tenant_id,
                 Student.is_archived.is_(False),
                 ClassRoom.tenant_id == tenant_id,
