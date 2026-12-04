@@ -1,21 +1,24 @@
 .report-preview-print-only { display: none; }
 .report-preview-marks { min-width: var(--report-marks-width); }
 
-.report-preview-logo {
-  width: clamp(42px, 7vw, 72px);
-  aspect-ratio: 1;
-  object-fit: contain;
-  flex-shrink: 0;
+.report-preview-media-column {
+  --report-image-width: clamp(46px, 7vw, 68px);
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
 }
 
-.report-preview-identity {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+.report-preview-media-column:empty { display: none; }
+
+.report-preview-logo {
+  width: var(--report-image-width);
+  aspect-ratio: 1;
+  object-fit: contain;
 }
 
 .report-preview-detail-grid {
-  flex: 1 1 auto;
   min-width: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -44,9 +47,8 @@
 .report-preview-detail-row dd { font-weight: 500; }
 
 .report-preview-photo {
-  width: clamp(56px, 12vw, 112px);
+  width: var(--report-image-width);
   aspect-ratio: 4 / 5;
-  flex-shrink: 0;
   object-fit: cover;
   object-position: center;
   border: 1px solid rgb(var(--color-border));
@@ -58,7 +60,6 @@
 }
 @media screen and (max-width: 420px) {
   .report-preview-status { flex-basis: 100%; }
-  .report-preview-identity { gap: 8px; }
   .report-preview-detail-row { font-size: 0.8125rem; }
   .report-preview-detail-row dt, .report-preview-detail-row dd { padding: 6px; }
 }
@@ -91,14 +92,14 @@
   }
 
   .report-preview-document .report-preview-print-only { display: block; }
-  .report-preview-document .report-preview-logo { width: 54px; }
-  .report-preview-document .report-preview-identity { break-inside: avoid; gap: 10pt; }
+  .report-preview-document .report-preview-brand-header,
+  .report-preview-document .report-preview-identity { break-inside: avoid; }
+  .report-preview-document .report-preview-media-column { --report-image-width: 49px; }
   .report-preview-document .report-preview-detail-grid { gap: 7pt; }
   .report-preview-document .report-preview-detail-row { font-size: 8pt; }
   .report-preview-document .report-preview-detail-row dt { background: #f3f4f6 !important; print-color-adjust: exact; }
   .report-preview-document .report-preview-detail-row dt,
   .report-preview-document .report-preview-detail-row dd { padding: 4px 5px; }
-  .report-preview-document .report-preview-photo { width: 69px; }
   .report-preview-document .report-preview-signatures {
     display: grid;
     grid-template-columns: 1fr 1fr;

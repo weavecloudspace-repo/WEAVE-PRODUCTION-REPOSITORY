@@ -61,3 +61,14 @@ test("the browser renderer uses the authorized snapshot and produces a paginated
   assert.match(output, /^%PDF-/);
   assert.ok((output.match(/\/Type\s*\/Page\b/g) ?? []).length > 1, "large reports should span pages");
 });
+
+test("prepared PDF places both images in one header column, not in the details", async () => {
+  const { reportCardPdfDefinition } = await import("../../src/utils/renderReportCardPdf.js");
+  const report = reportCardPdfDefinition({}, { logo: "test-logo-bytes", passport: "test-passport-bytes" });
+  const [header, details] = report.content;
+  assert.deepEqual(header.columns[0].stack.map(({ image }) => image), ["test-logo-bytes", "test-passport-bytes"]);
+  assert.equal(details.columns.length, 2);
+  assert.ok(details.columns.every(({ table }) => Boolean(table)));
+  assert.deepEqual(reportCardPdfDefinition({}, { passport: "test-passport-bytes" })
+    .content[0].columns[0].stack.map(({ image }) => image), ["test-passport-bytes"]);
+});

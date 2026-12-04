@@ -168,16 +168,16 @@ class ReportCardPrintService:
     body {{ margin:0; background:#e8edf5; color:var(--ink); font-family:Arial,Helvetica,sans-serif; line-height:1.35; }}
     .page {{ width:min(100% - 24px, 900px); margin:24px auto; background:#fff; border:1px solid #d8e0ec; box-shadow:0 20px 55px rgba(15,23,42,.14); }}
     .sheet {{ padding:28px; }}
-    .school-header {{ display:grid; grid-template-columns:78px 1fr auto; gap:18px; align-items:center; padding-bottom:18px; border-bottom:3px solid var(--brand); }}
-    .school-logo {{ width:72px; height:72px; object-fit:contain; border:1px solid #dbe4f0; border-radius:14px; padding:7px; background:#fff; }}
+    .school-header {{ display:grid; grid-template-columns:78px 1fr auto; gap:18px; align-items:start; padding-bottom:18px; border-bottom:3px solid var(--brand); }}
+    .school-media {{ display:flex; flex-direction:column; gap:6px; align-items:flex-start; }}
+    .school-logo {{ width:64px; height:64px; object-fit:contain; border:1px solid #dbe4f0; border-radius:14px; padding:7px; background:#fff; }}
     .school-name {{ margin:0; color:#0f2454; font-size:26px; line-height:1.1; }}
     .school-meta {{ margin:5px 0 0; color:var(--muted); font-size:11px; }}
     .document-title {{ text-align:right; }}
     .document-title h2 {{ margin:0; font-size:18px; text-transform:uppercase; letter-spacing:.08em; }}
     .document-title p {{ margin:6px 0 0; color:var(--muted); font-size:11px; }}
     .student-panel {{ margin-top:18px; border:1px solid var(--line); border-radius:14px; background:var(--soft); padding:16px; }}
-    .student-photo {{ float:right; width:64px; height:78px; margin:0 0 10px 12px; object-fit:cover; border:1px solid var(--line); border-radius:8px; }}
-    .student-panel::after {{ content:""; display:block; clear:both; }}
+    .student-photo {{ width:64px; aspect-ratio:4/5; object-fit:cover; border:1px solid var(--line); border-radius:8px; }}
     .student-name {{ margin:0 0 12px; font-size:21px; }}
     .meta-grid {{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; }}
     .field {{ border-left:3px solid #bfdbfe; padding-left:9px; min-width:0; }}
@@ -205,6 +205,7 @@ class ReportCardPrintService:
       .sheet {{ padding:16px; }}
       .school-header {{ grid-template-columns:60px 1fr; }}
       .school-logo {{ width:56px; height:56px; }}
+      .student-photo {{ width:56px; }}
       .document-title {{ grid-column:1/-1; text-align:left; }}
       .meta-grid,.summary {{ grid-template-columns:repeat(2,minmax(0,1fr)); }}
       .comments {{ grid-template-columns:1fr; }}
@@ -215,7 +216,10 @@ class ReportCardPrintService:
   <main class="page">
     <section class="sheet">
       <header class="school-header">
-        <img class="school-logo" src="{html.escape(logo_url)}" alt="{school_name} logo">
+        <div class="school-media">
+          <img class="school-logo" src="{html.escape(logo_url)}" alt="{school_name} logo">
+          {passport_photo}
+        </div>
         <div>
           <h1 class="school-name">{school_name}</h1>
           <p class="school-meta">{school_address}</p>
@@ -228,7 +232,6 @@ class ReportCardPrintService:
       </header>
 
       <section class="student-panel">
-        {passport_photo}
         <h2 class="student-name">{ReportCardPrintService._text(card.student_name, card.admission_number or "Student")}</h2>
         <div class="meta-grid">
           <div class="field"><span>Admission number</span><strong>{ReportCardPrintService._text(card.admission_number, "Not assigned")}</strong></div>

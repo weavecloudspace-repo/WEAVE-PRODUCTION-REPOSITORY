@@ -69,3 +69,13 @@ test("all report roles render their authorized photos alongside a shared identit
   assert.match(page, /kind="passport".*alt="Student passport photograph"/);
   assert.doesNotMatch(page, /role !== "admin" \? card\?\.student_passport_photo_url/);
 });
+
+
+test("logo and passport share the branding column above the student details", async () => {
+  const source = await read("components/shared/ReportCardPreview.jsx");
+  const media = source.indexOf('className="report-preview-media-column"');
+  const logo = source.indexOf('kind="logo"', media);
+  const passport = source.indexOf('kind="passport"', logo);
+  const details = source.indexOf('aria-label="Student details"', passport);
+  assert.ok(0 <= media && media < logo && logo < passport && passport < details);
+});

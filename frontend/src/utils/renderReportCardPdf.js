@@ -98,9 +98,16 @@ export function reportCardPdfDefinition(card, { logo, passport } = {}) {
     footer: (page, pages) => ({ text: `Page ${page} of ${pages}`, alignment: "right", margin: [36, 12, 36, 0], fontSize: 8, color: muted }),
     content: [
       {
+        unbreakable: true,
         columnGap: 12,
         columns: [
-          ...(logo ? [{ width: 52, image: logo, fit: [52, 52] }] : []),
+          ...(logo || passport ? [{
+            width: 48,
+            stack: [
+              ...(logo ? [{ image: logo, fit: [48, 48], margin: [0, 0, 0, passport ? 4 : 0] }] : []),
+              ...(passport ? [{ image: passport, fit: [48, 60] }] : []),
+            ],
+          }] : []),
           [
             { text: "TERMLY ACADEMIC REPORT", color: muted, fontSize: 8, bold: true, characterSpacing: 0.65 },
             { text: text(card.school_name, "School report card"), style: "title" },
@@ -114,10 +121,7 @@ export function reportCardPdfDefinition(card, { logo, passport } = {}) {
         unbreakable: true,
         columnGap: 10,
         margin: [0, 16, 0, 3],
-        columns: [
-          ...reportCardIdentity(card).map(identityGroup),
-          ...(passport ? [{ width: 68, image: passport, fit: [68, 85] }] : []),
-        ],
+        columns: reportCardIdentity(card).map(identityGroup),
       },
       { text: "Subject marks", style: "section" },
       ...(matrix.rows.length

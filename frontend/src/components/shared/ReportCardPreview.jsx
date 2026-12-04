@@ -182,8 +182,15 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
       {error && <p role="alert" className="rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-error">{error}</p>}
       {card && (
         <article className="report-preview-document min-w-0 rounded-xl border border-border bg-surface text-text">
-          <header className="flex flex-wrap items-start gap-4 border-b border-border p-4 sm:p-6">
-            {logo && <ReportImage key={`${reportId}:logo:${logo}`} kind="logo" src={logo} alt="School logo" onSettled={settleMedia} loadFallback={loadFallback} />}
+          <header className="report-preview-brand-header flex flex-wrap items-start gap-4 border-b border-border p-4 sm:p-6">
+            {(logo || studentPhoto) && (
+              <div className="report-preview-media-column">
+                {logo && <ReportImage key={`${reportId}:logo:${logo}`} kind="logo" src={logo} alt="School logo" onSettled={settleMedia} loadFallback={loadFallback} />}
+                {studentPhoto && (
+                  <ReportImage key={`${reportId}:passport:${studentPhoto}`} kind="passport" src={studentPhoto} alt="Student passport photograph" onSettled={settleMedia} loadFallback={loadFallback} />
+                )}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">Termly academic report</p>
               <h2 className="mt-1 break-words text-xl font-semibold sm:text-2xl">{cleanText(card.school_name, "School report card")}</h2>
@@ -206,9 +213,6 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
                 </dl>
               ))}
             </div>
-            {studentPhoto && (
-              <ReportImage key={`${reportId}:passport:${studentPhoto}`} kind="passport" src={studentPhoto} alt="Student passport photograph" onSettled={settleMedia} loadFallback={loadFallback} />
-            )}
           </section>
 
           <section className="min-w-0 border-b border-border p-4 sm:p-6">
