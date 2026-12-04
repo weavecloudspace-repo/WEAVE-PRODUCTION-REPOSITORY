@@ -8,6 +8,7 @@ import {
   applyBranding,
   clearAppliedBranding,
   readCachedBranding,
+  canKeepBrandingOnError,
   validateBrandingResponse,
   writeCachedBranding,
 } from "./tenantBranding";
@@ -74,8 +75,11 @@ export function TenantBrandingProvider({ children, role, user: userProp }) {
           scheduleThemeChromeSync();
         }
       })
-      .catch(() => {
+      .catch((error) => {
         if (requestRef.current !== requestId) return;
+        // Keep the already-validated current tenant theme through temporary
+        // network failures. An auth failure or invalid response still clears it.
+        if (cached && canKeepBrandingOnError(error)) return;
         setBranding(null);
         clearAppliedBranding(scope);
         scheduleThemeChromeSync();

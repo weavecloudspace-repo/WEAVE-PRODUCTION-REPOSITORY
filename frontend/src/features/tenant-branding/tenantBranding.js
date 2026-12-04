@@ -54,6 +54,11 @@ export function writeCachedBranding(tenantId, value) {
   return validated;
 }
 
+export function canKeepBrandingOnError(error) {
+  const status = error?.response?.status;
+  return status == null || status === 429 || (status >= 500 && status <= 599);
+}
+
 export function clearAppliedBranding(element) {
   if (!element) return;
   TENANT_BRANDING_TOKEN_KEYS.forEach((key) => element.style.removeProperty(key));

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   TENANT_BRANDING_TOKEN_KEYS,
   applyBranding,
+  canKeepBrandingOnError,
   clearAppliedBranding,
   validateBrandingResponse,
   validateBrandingTokens,
@@ -53,4 +54,12 @@ test("appearance switches token sets without retaining previous variables", () =
   assert.equal(element.style.getPropertyValue("--color-primary"), "9 8 7");
   clearAppliedBranding(element);
   assert.equal(element.style.getPropertyValue("--color-primary"), "");
+});
+
+
+test("branding cache survives temporary refresh failures, not auth failures", () => {
+  const failure = (status) => ({ response: { status } });
+  assert.equal(canKeepBrandingOnError(new TypeError("Network unavailable")), true);
+  for (const status of [429, 500, 503]) assert.equal(canKeepBrandingOnError(failure(status)), true);
+  for (const status of [401, 403, 404]) assert.equal(canKeepBrandingOnError(failure(status)), false);
 });
