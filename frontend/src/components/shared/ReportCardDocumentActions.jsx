@@ -1,26 +1,13 @@
 import { Download, Printer, Share2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Button from "../ui/Button";
-import { getErrorMessage } from "../../services/api";
-import { reportCardService } from "../../services/reportCardService";
 import {
   canShareReportCardPdf,
   createReportCardPdfFile,
   isStandaloneReportContext,
 } from "../../utils/reportCardPdf.js";
 
-function downloadReportCard(role, cardId, childId, options) {
-  if (role === "parent" && childId) {
-    return reportCardService.downloadChildReportCardPdf(childId, cardId, options);
-  }
-  if (role === "student") return reportCardService.downloadMyReportCardPdf(cardId, options);
-  if (role === "admin" || role === "tenant_admin") {
-    return reportCardService.downloadAdminReportCardPdf(cardId, options);
-  }
-  throw new Error("A PDF download is not available for this report.");
-}
-
-function DocumentActions({ role, cardId, childId, onPrint }) {
+function DocumentActions({ card, onPrint }) {
   const [pdf, setPdf] = useState(null);
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -34,20 +21,22 @@ function DocumentActions({ role, cardId, childId, onPrint }) {
   }, []);
 
   async function preparePdf() {
-    if (!cardId || request.current) return;
+    if (!card?.id || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setPreparing(true);
     setError("");
     try {
-      const blob = await downloadReportCard(role, cardId, childId, { signal: controller.signal });
+      const { renderReportCardPdf } = await import("../../utils/renderReportCardPdf.js");
+      if (controller.signal.aborted) return;
+      const blob = await renderReportCardPdf(card);
       if (controller.signal.aborted) return;
       const file = createReportCardPdfFile(blob);
       const url = URL.createObjectURL(file);
       objectUrl.current = url;
       setPdf({ file, url });
-    } catch (err) {
-      if (!controller.signal.aborted) setError(getErrorMessage(err, "Could not prepare the report PDF."));
+    } catch {
+      if (!controller.signal.aborted) setError("Could not prepare the report PDF. Try again.");
     } finally {
       if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setPreparing(false);
@@ -72,7 +61,7 @@ function DocumentActions({ role, cardId, childId, onPrint }) {
     <div className="print:hidden">
       <div className="flex flex-wrap items-center gap-2">
         {!pdf ? (
-          <Button type="button" variant="outline" onClick={preparePdf} disabled={preparing || !cardId}>
+          <Button type="button" variant="outline" onClick={preparePdf} disabled={preparing || !card?.id}>
             <Download aria-hidden="true" className="h-4 w-4" /> {preparing ? "Preparing PDF…" : "Prepare PDF"}
           </Button>
         ) : (
@@ -100,6 +89,6 @@ function DocumentActions({ role, cardId, childId, onPrint }) {
 }
 
 export default function ReportCardDocumentActions(props) {
-  const { role, cardId, childId } = props;
-  return <DocumentActions key={`${role}:${childId || ""}:${cardId}`} {...props} />;
+  const { role, card, childId } = props;
+  return <DocumentActions key={`${role}:${childId || ""}:${card?.id}:${card?.version}:${card?.updated_at}:${Boolean(card?.is_outdated)}`} {...props} />;
 }

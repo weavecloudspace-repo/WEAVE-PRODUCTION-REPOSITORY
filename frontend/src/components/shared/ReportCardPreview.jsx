@@ -95,7 +95,7 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
         {card && (
           <div className="flex flex-wrap items-center gap-2">
             {actions}
-            <ReportCardDocumentActions role={role} cardId={card.id} childId={childId} onPrint={() => window.print()} />
+            <ReportCardDocumentActions role={role} card={card} childId={childId} onPrint={() => window.print()} />
           </div>
         )}
       </div>
