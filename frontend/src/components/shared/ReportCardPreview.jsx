@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Badge from "../ui/Badge";
 import LoadingState from "./LoadingState";
 import PageBackAction from "./PageBackAction";
@@ -9,16 +9,73 @@ import {
   buildAssessmentMatrix,
   formatAssessmentCell,
 } from "../../utils/assessmentMatrix.js";
+import { reportCardIdentity } from "../../utils/reportCardIdentity.js";
+import { reportImageUrl } from "./reportImageUrl.js";
+import { isReportImage } from "../../utils/reportCardImages.js";
+import { reportCardService } from "../../services/reportCardService.js";
 import "./reportCardPreview.css";
 
-const mark = (score, maximum) =>
-  maximum == null ? cleanText(score, "–") : `${cleanText(score, "–")}/${maximum}`;
+function ReportImage({ src, kind, alt, onSettled, loadFallback }) {
+  const [failed, setFailed] = useState(false);
+  const [fallbackSrc, setFallbackSrc] = useState(null);
+  const finished = useRef(false);
+  const fallbackRequest = useRef(null);
+  const objectUrl = useRef(null);
 
-function Datum({ label, value }) {
+  const complete = useCallback((loaded) => {
+    if (finished.current) return;
+    finished.current = true;
+    fallbackRequest.current?.abort();
+    if (!loaded) setFailed(true);
+    onSettled(kind, src);
+  }, [kind, onSettled, src]);
+
+  const requestFallback = useCallback(async () => {
+    if (finished.current || fallbackRequest.current) return;
+    const controller = new AbortController();
+    fallbackRequest.current = controller;
+    try {
+      const blob = await loadFallback(kind, { signal: controller.signal });
+      if (controller.signal.aborted || finished.current) return;
+      if (!isReportImage(blob)) {
+        complete(false);
+        return;
+      }
+      objectUrl.current = URL.createObjectURL(blob);
+      setFallbackSrc(objectUrl.current);
+    } catch {
+      if (!controller.signal.aborted) complete(false);
+    }
+  }, [complete, kind, loadFallback]);
+
+  useEffect(() => {
+    const tryFallback = window.setTimeout(requestFallback, 2500);
+    const stop = window.setTimeout(() => complete(false), 6500);
+    return () => {
+      window.clearTimeout(tryFallback);
+      window.clearTimeout(stop);
+      fallbackRequest.current?.abort();
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    };
+  }, [complete, requestFallback]);
+
+  return failed ? null : (
+    <img
+      src={fallbackSrc || src}
+      alt={alt}
+      className={kind === "logo" ? "report-preview-logo" : "report-preview-photo"}
+      referrerPolicy="no-referrer"
+      onLoad={(event) => { if (event.currentTarget.naturalWidth) complete(true); }}
+      onError={fallbackSrc ? () => complete(false) : requestFallback}
+    />
+  );
+}
+
+function IdentityRow({ label, value }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-xs font-semibold text-text-muted">{label}</dt>
-      <dd className="mt-1 break-words font-semibold">{cleanText(value, "–")}</dd>
+    <div className="report-preview-detail-row">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }
@@ -95,7 +152,17 @@ function SubjectMarks({ lines }) {
 
 export default function ReportCardPreview({ role, childId, card, error, loading, onBack, actions }) {
   const lines = Array.isArray(card?.lines) ? card.lines : [];
-  const studentPhoto = role !== "admin" ? card?.student_passport_photo_url : null;
+  const studentPhoto = reportImageUrl(card?.student_passport_photo_url);
+  const logo = reportImageUrl(card?.school_logo_url);
+  const [settled, setSettled] = useState({});
+  const reportId = card?.id;
+  const loadFallback = useCallback((kind, options) =>
+    reportCardService.getReportImage(role, reportId, childId, kind, options), [childId, reportId, role]);
+  const settleMedia = useCallback((kind, src) => setSettled((current) =>
+    current[kind] === src ? current : { ...current, [kind]: src }), []);
+  const printPending = Boolean(
+    (logo && settled.logo !== logo) || (studentPhoto && settled.passport !== studentPhoto),
+  );
   const back = useRef(null);
   useEffect(() => back.current?.focus({ preventScroll: true }), []);
 
@@ -106,7 +173,7 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
         {card && (
           <div className="flex flex-wrap items-center gap-2">
             {actions}
-            <ReportCardDocumentActions role={role} card={card} childId={childId} onPrint={() => window.print()} />
+            <ReportCardDocumentActions role={role} card={card} childId={childId} printPending={printPending} onPrint={() => window.print()} />
           </div>
         )}
       </header>
@@ -116,7 +183,7 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
       {card && (
         <article className="report-preview-document min-w-0 rounded-xl border border-border bg-surface text-text">
           <header className="flex flex-wrap items-start gap-4 border-b border-border p-4 sm:p-6">
-            {card.school_logo_url && <img src={card.school_logo_url} alt="" className="h-14 w-14 shrink-0 object-contain" />}
+            {logo && <ReportImage key={`${reportId}:logo:${logo}`} kind="logo" src={logo} alt="School logo" onSettled={settleMedia} loadFallback={loadFallback} />}
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">Termly academic report</p>
               <h2 className="mt-1 break-words text-xl font-semibold sm:text-2xl">{cleanText(card.school_name, "School report card")}</h2>
@@ -125,30 +192,24 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
                 {cleanText(card.academic_session_name, "Session")} · {cleanText(card.academic_term_name, "Term")} · Version {card.version ?? 1}
               </p>
             </div>
-            <Badge variant={card.status === "published" ? "success" : "default"}>{cleanText(card.status)}</Badge>
-            {card.is_outdated && <Badge variant="warning">Outdated</Badge>}
+            <div className="report-preview-status flex flex-wrap gap-2">
+              <Badge variant={card.status === "published" ? "success" : "default"}>{cleanText(card.status)}</Badge>
+              {card.is_outdated && <Badge variant="warning">Outdated</Badge>}
+            </div>
           </header>
 
-          {role !== "admin" && (
-            <div className="report-preview-print-only">
-              {studentPhoto ? (
-                <img src={studentPhoto} alt="Student passport" className="report-preview-photo" />
-              ) : (
-                <span role="img" aria-label="Student photo not provided" className="report-preview-photo" />
-              )}
+          <section className="report-preview-identity border-b border-border p-4 sm:p-6" aria-label="Student details">
+            <div className="report-preview-detail-grid">
+              {reportCardIdentity(card).map((group) => (
+                <dl key={group[0].label} className="report-preview-detail-group">
+                  {group.map((field) => <IdentityRow key={field.label} {...field} />)}
+                </dl>
+              ))}
             </div>
-          )}
-
-          <dl className="grid grid-cols-2 gap-4 border-b border-border p-4 text-sm sm:grid-cols-4 sm:p-6">
-            <Datum label="Student" value={card.student_name} />
-            <Datum label="Admission number" value={card.admission_number} />
-            <Datum label="Class" value={[card.class_name, card.class_arm].filter(Boolean).join(" ")} />
-            <Datum label="Department" value={card.department_name || "General"} />
-            <Datum label="Average" value={card.average_score != null ? `${card.average_score}%` : null} />
-            <Datum label="Total score" value={card.total_score} />
-            <Datum label="Class position" value={card.position == null ? null : mark(card.position, card.position_out_of)} />
-            <Datum label="Class teacher" value={card.class_teacher_name} />
-          </dl>
+            {studentPhoto && (
+              <ReportImage key={`${reportId}:passport:${studentPhoto}`} kind="passport" src={studentPhoto} alt="Student passport photograph" onSettled={settleMedia} loadFallback={loadFallback} />
+            )}
+          </section>
 
           <section className="min-w-0 border-b border-border p-4 sm:p-6">
             <h3 className="mb-3 font-semibold">Subject marks</h3>
@@ -165,7 +226,7 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
               <p className="mt-2 whitespace-pre-wrap break-words text-sm text-text-muted">{card.principal_comment || "No comment recorded."}</p>
             </div>
           </section>
-          {role !== "admin" && (
+          {(role === "student" || role === "parent") && (
             <div className="report-preview-print-only report-preview-signatures">
               <span>Class teacher signature</span>
               <span>Principal signature</span>

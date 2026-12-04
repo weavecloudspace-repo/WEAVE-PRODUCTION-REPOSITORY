@@ -1,13 +1,15 @@
 import { Download, Printer, Share2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Button from "../ui/Button";
+import { reportCardService } from "../../services/reportCardService.js";
+import { reportImageUrl } from "./reportImageUrl.js";
 import {
   canShareReportCardPdf,
   createReportCardPdfFile,
   isStandaloneReportContext,
 } from "../../utils/reportCardPdf.js";
 
-function DocumentActions({ card, onPrint }) {
+function DocumentActions({ card, role, childId, onPrint, printPending }) {
   const [pdf, setPdf] = useState(null);
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -27,14 +29,23 @@ function DocumentActions({ card, onPrint }) {
     setPreparing(true);
     setError("");
     try {
-      const { renderReportCardPdf } = await import("../../utils/renderReportCardPdf.js");
+      const [{ renderReportCardPdf }, { loadReportCardImages }] = await Promise.all([
+        import("../../utils/renderReportCardPdf.js"),
+        import("../../utils/reportCardImages.js"),
+      ]);
       if (controller.signal.aborted) return;
-      const blob = await renderReportCardPdf(card);
+      const { images, missing } = await loadReportCardImages(card, {
+        signal: controller.signal,
+        resolveUrl: reportImageUrl,
+        fallback: (kind, options) => reportCardService.getReportImage(role, card.id, childId, kind, options),
+      });
+      if (controller.signal.aborted) return;
+      const blob = await renderReportCardPdf(card, images);
       if (controller.signal.aborted) return;
       const file = createReportCardPdfFile(blob);
       const url = URL.createObjectURL(file);
       objectUrl.current = url;
-      setPdf({ file, url });
+      setPdf({ file, url, missing });
     } catch {
       if (!controller.signal.aborted) setError("Could not prepare the report PDF. Try again.");
     } finally {
@@ -61,8 +72,8 @@ function DocumentActions({ card, onPrint }) {
     <div className="print:hidden">
       <div className="flex flex-wrap items-center gap-2">
         {onPrint && !isStandaloneReportContext() && (
-          <Button type="button" onClick={onPrint}>
-            <Printer aria-hidden="true" className="h-4 w-4" /> Print
+          <Button type="button" onClick={onPrint} disabled={printPending}>
+            <Printer aria-hidden="true" className="h-4 w-4" /> {printPending ? "Loading photos…" : "Print"}
           </Button>
         )}
         {!pdf ? (
@@ -82,7 +93,9 @@ function DocumentActions({ card, onPrint }) {
           </>
         )}
       </div>
-      {pdf && <p role="status" className="sr-only">Report PDF ready.</p>}
+      {pdf && <p role="status" className={pdf.missing.length ? "mt-2 text-sm text-text-muted" : "sr-only"}>
+        {pdf.missing.length ? `PDF ready without the ${pdf.missing.join(" and ")}.` : "Report PDF ready."}
+      </p>}
       {error && <p role="alert" className="mt-2 text-sm text-error">{error}</p>}
     </div>
   );
@@ -90,5 +103,9 @@ function DocumentActions({ card, onPrint }) {
 
 export default function ReportCardDocumentActions(props) {
   const { role, card, childId } = props;
-  return <DocumentActions key={`${role}:${childId || ""}:${card?.id}:${card?.version}:${card?.updated_at}:${Boolean(card?.is_outdated)}`} {...props} />;
+  const key = JSON.stringify([
+    role, childId, card?.id, card?.version, card?.updated_at, card?.is_outdated,
+    card?.school_logo_url, card?.student_passport_photo_url,
+  ]);
+  return <DocumentActions key={key} {...props} />;
 }

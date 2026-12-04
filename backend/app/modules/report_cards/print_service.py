@@ -4,11 +4,14 @@ import html
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
+from app.core.exceptions import ForbiddenException
 from app.modules.parents.models import Parent
+from app.modules.report_cards.report_media import resolve_report_student_passport_url
 from app.modules.report_cards.schemas import ReportCardResponse, ReportCardSubjectComponentResponse
 from app.modules.report_cards.service import ReportCardService
 from app.modules.students.models import Student
@@ -45,12 +48,32 @@ class ReportCardPrintService:
         return ReportCardPrintService._text(value, "Not assigned")
 
     @staticmethod
+    def _image_url(value: str | None) -> str | None:
+        if not value or any(
+            not char.isprintable() or char.isspace() or char == "\\" for char in value
+        ):
+            return None
+        try:
+            parts = urlsplit(value)
+        except ValueError:
+            return None
+        if parts.scheme == "https" and parts.hostname and not (parts.username or parts.password):
+            return value
+        if not parts.scheme and not parts.netloc and parts.path.startswith("/media/"):
+            return value
+        return None
+
+    @staticmethod
     async def render_html(
         db: AsyncSession,
         actor: TenantAdmin | Parent | Student,
         report_card_id: uuid.UUID,
+        *,
+        student_id: uuid.UUID | None = None,
     ) -> str:
         card = await ReportCardService.get(db, actor, report_card_id)
+        if student_id is not None and card.student_id != student_id:
+            raise ForbiddenException("Report card does not belong to this child.")
         tenant = await TenantRepository.get_by_id(db, actor.tenant_id)
 
         school_name = ReportCardPrintService._text(
@@ -70,9 +93,22 @@ class ReportCardPrintService:
             if value
         )
         logo_url = (
-            tenant.logo_url
-            if tenant and tenant.logo_url
-            else f"{str(settings.FRONTEND_APP_URL).rstrip('/')}/icons/weave-email-icon.png"
+            ReportCardPrintService._image_url(tenant.logo_url if tenant else None)
+            or f"{str(settings.FRONTEND_APP_URL).rstrip('/')}/icons/weave-email-icon.png"
+        )
+        passport_url = ReportCardPrintService._image_url(
+            await resolve_report_student_passport_url(
+                db,
+                tenant_id=actor.tenant_id,
+                student_id=card.student_id,
+                existing_url=card.student_passport_photo_url,
+            )
+        )
+        passport_photo = (
+            f'<img class="student-photo" src="{html.escape(passport_url)}" '
+            'alt="Student passport photo" referrerpolicy="no-referrer">'
+            if passport_url
+            else ""
         )
 
         components_by_id: dict[uuid.UUID, ReportCardSubjectComponentResponse] = {}
@@ -140,6 +176,8 @@ class ReportCardPrintService:
     .document-title h2 {{ margin:0; font-size:18px; text-transform:uppercase; letter-spacing:.08em; }}
     .document-title p {{ margin:6px 0 0; color:var(--muted); font-size:11px; }}
     .student-panel {{ margin-top:18px; border:1px solid var(--line); border-radius:14px; background:var(--soft); padding:16px; }}
+    .student-photo {{ float:right; width:64px; height:78px; margin:0 0 10px 12px; object-fit:cover; border:1px solid var(--line); border-radius:8px; }}
+    .student-panel::after {{ content:""; display:block; clear:both; }}
     .student-name {{ margin:0 0 12px; font-size:21px; }}
     .meta-grid {{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; }}
     .field {{ border-left:3px solid #bfdbfe; padding-left:9px; min-width:0; }}
@@ -190,6 +228,7 @@ class ReportCardPrintService:
       </header>
 
       <section class="student-panel">
+        {passport_photo}
         <h2 class="student-name">{ReportCardPrintService._text(card.student_name, card.admission_number or "Student")}</h2>
         <div class="meta-grid">
           <div class="field"><span>Admission number</span><strong>{ReportCardPrintService._text(card.admission_number, "Not assigned")}</strong></div>

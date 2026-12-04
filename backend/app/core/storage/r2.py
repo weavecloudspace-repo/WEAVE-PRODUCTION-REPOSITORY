@@ -218,3 +218,27 @@ class CloudflareR2MediaStorage:
             raise CloudflareR2StorageError(
                 "Failed to create signed URL for Cloudflare R2 object."
             ) from exc
+
+    async def read_object(self, *, object_key: str, max_bytes: int) -> bytes:
+        """Read a single bounded object from the configured R2 bucket."""
+        key = self._clean_object_key(object_key)
+
+        def read() -> bytes:
+            result = self.client.get_object(
+                Bucket=self.bucket,
+                Key=key,
+                Range=f"bytes=0-{max_bytes}",
+            )
+            body = result["Body"]
+            try:
+                data = body.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError("Stored object exceeds allowed size.")
+                return data
+            finally:
+                body.close()
+
+        try:
+            return await asyncio.to_thread(read)
+        except (BotoCoreError, ClientError) as exc:
+            raise CloudflareR2StorageError("Failed to read object from Cloudflare R2.") from exc

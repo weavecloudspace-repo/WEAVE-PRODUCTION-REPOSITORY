@@ -61,3 +61,11 @@ test("preview uses a responsive matrix and print-safe continuation tables", asyn
   assert.match(css, /tr \{ break-inside: avoid; \}/);
   assert.doesNotMatch(css, /position: absolute/);
 });
+
+test("all report roles render their authorized photos alongside a shared identity table", async () => {
+  const page = await read("components/shared/ReportCardPreview.jsx");
+  assert.match(page, /reportCardIdentity\(card\).map/);
+  assert.match(page, /aria-label="Student details"/);
+  assert.match(page, /kind="passport".*alt="Student passport photograph"/);
+  assert.doesNotMatch(page, /role !== "admin" \? card\?\.student_passport_photo_url/);
+});

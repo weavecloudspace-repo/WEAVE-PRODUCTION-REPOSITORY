@@ -4,6 +4,7 @@ import {
   formatAssessmentCell,
 } from "./assessmentMatrix.js";
 import { cleanText } from "./academicDashboard.js";
+import { reportCardIdentity } from "./reportCardIdentity.js";
 
 const ink = "#171717";
 const muted = "#525252";
@@ -17,10 +18,27 @@ function text(value, fallback = "—") {
   }).join("");
 }
 
-function datum(label, value) {
+function identityGroup(group) {
   return {
-    stack: [{ text: label, color: muted, fontSize: 8, bold: true }, { text: text(value), bold: true }],
-    margin: [0, 0, 0, 8],
+    width: "*",
+    table: {
+      widths: ["43%", "*"],
+      dontBreakRows: true,
+      body: group.map(({ label, value }) => [
+        { text: label, bold: true, fontSize: 8, color: muted, fillColor: "#F3F4F6" },
+        { text: text(value), fontSize: 8.5 },
+      ]),
+    },
+    layout: {
+      hLineWidth: () => 0.5,
+      vLineWidth: () => 0.5,
+      hLineColor: () => "#D1D5DB",
+      vLineColor: () => "#D1D5DB",
+      paddingLeft: () => 5,
+      paddingRight: () => 5,
+      paddingTop: () => 5,
+      paddingBottom: () => 5,
+    },
   };
 }
 
@@ -62,11 +80,9 @@ function subjectTable({ columns, rows }) {
   };
 }
 
-export function reportCardPdfDefinition(card) {
+export function reportCardPdfDefinition(card, { logo, passport } = {}) {
   const matrix = buildAssessmentMatrix(Array.isArray(card.lines) ? card.lines : []);
   const groups = assessmentColumnGroups(matrix);
-  const classLabel = [card.class_name, card.class_arm].filter(Boolean).join(" ");
-  const position = card.position == null ? null : formatAssessmentCell({ score: card.position, maximum: card.position_out_of });
   const period = `${cleanText(card.academic_session_name, "Session")} · ${cleanText(card.academic_term_name, "Term")} · Version ${card.version ?? 1}`;
   const status = `${cleanText(card.status)}${card.is_outdated ? " · Outdated" : ""}`;
 
@@ -82,7 +98,9 @@ export function reportCardPdfDefinition(card) {
     footer: (page, pages) => ({ text: `Page ${page} of ${pages}`, alignment: "right", margin: [36, 12, 36, 0], fontSize: 8, color: muted }),
     content: [
       {
+        columnGap: 12,
         columns: [
+          ...(logo ? [{ width: 52, image: logo, fit: [52, 52] }] : []),
           [
             { text: "TERMLY ACADEMIC REPORT", color: muted, fontSize: 8, bold: true, characterSpacing: 0.65 },
             { text: text(card.school_name, "School report card"), style: "title" },
@@ -93,13 +111,12 @@ export function reportCardPdfDefinition(card) {
         ],
       },
       {
-        columnGap: 12,
+        unbreakable: true,
+        columnGap: 10,
         margin: [0, 16, 0, 3],
         columns: [
-          [datum("Student", card.student_name), datum("Average", card.average_score == null ? null : `${card.average_score}%`)],
-          [datum("Admission number", card.admission_number), datum("Total score", card.total_score)],
-          [datum("Class", classLabel), datum("Class position", position)],
-          [datum("Department", card.department_name || "General"), datum("Class teacher", card.class_teacher_name)],
+          ...reportCardIdentity(card).map(identityGroup),
+          ...(passport ? [{ width: 68, image: passport, fit: [68, 85] }] : []),
         ],
       },
       { text: "Subject marks", style: "section" },
@@ -149,8 +166,8 @@ async function getRenderer() {
   return renderer;
 }
 
-export async function renderReportCardPdf(card) {
+export async function renderReportCardPdf(card, images) {
   const pdfMake = await getRenderer();
-  // Already authorized preview fields are plain text. No URLs, markup, or image fetches.
-  return pdfMake.createPdf(reportCardPdfDefinition(card)).getBlob();
+  // The renderer receives local image bytes, never a URL or executable markup.
+  return pdfMake.createPdf(reportCardPdfDefinition(card, images)).getBlob();
 }

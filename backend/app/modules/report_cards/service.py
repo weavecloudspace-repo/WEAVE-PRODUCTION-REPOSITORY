@@ -1152,11 +1152,11 @@ class ReportCardService:
         )
 
     @staticmethod
-    async def get(
+    async def get_viewable_card(
         db: AsyncSession,
         actor: TenantAdmin | Parent | Student,
         report_card_id: uuid.UUID,
-    ) -> ReportCardResponse:
+    ) -> ReportCard:
         card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id)
         if card is None:
             raise NotFoundException("Report card not found.")
@@ -1167,6 +1167,15 @@ class ReportCardService:
         if isinstance(actor, Student):
             if card.student_id != actor.id or card.status != ReportCardStatus.PUBLISHED:
                 raise NotFoundException("Report card not found.")
+        return card
+
+    @staticmethod
+    async def get(
+        db: AsyncSession,
+        actor: TenantAdmin | Parent | Student,
+        report_card_id: uuid.UUID,
+    ) -> ReportCardResponse:
+        card = await ReportCardService.get_viewable_card(db, actor, report_card_id)
         return await ReportCardService._response(db, card)
 
     @staticmethod

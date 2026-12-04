@@ -24,6 +24,20 @@ const rememberGenerated = (response) => {
 };
 
 export const reportCardService = {
+  getReportImage: (role, reportCardId, childId, kind, options) => {
+    const reportId = encodeURIComponent(reportCardId);
+    const requestOptions = { ...options, cache: "no-store" };
+    if (role === "admin" || role === "tenant_admin") {
+      return api.getBlob(`/tenant-admin/academic/report-cards/${reportId}/media/${kind}`, requestOptions);
+    }
+    if (role === "student") {
+      return api.getBlob(`/students/me/academic/report-cards/${reportId}/media/${kind}`, requestOptions);
+    }
+    if (role === "parent" && childId) {
+      return api.getBlob(`/parents/me/children/${encodeURIComponent(childId)}/academic/report-cards/${reportId}/media/${kind}`, requestOptions);
+    }
+    return Promise.reject(new Error("Report image is not available."));
+  },
   listAdminReportCards: async (params, requestOptions) => {
     const response = await api.get(
       `/tenant-admin/academic/report-cards${queryString(params)}`,
