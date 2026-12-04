@@ -72,3 +72,13 @@ test("prepared PDF places both images in one header column, not in the details",
   assert.deepEqual(reportCardPdfDefinition({}, { passport: "test-passport-bytes" })
     .content[0].columns[0].stack.map(({ image }) => image), ["test-passport-bytes"]);
 });
+
+
+test("prepared PDF retains both comments and omits signature lines", async () => {
+  const { reportCardPdfDefinition } = await import("../../src/utils/renderReportCardPdf.js");
+  const definition = reportCardPdfDefinition({ class_teacher_comment: "Good work.", principal_comment: "Keep it up." });
+  const result = JSON.stringify(definition.content);
+  assert.match(result, /Good work\./);
+  assert.match(result, /Keep it up\./);
+  assert.doesNotMatch(result, /(?:teacher|principal) signature|_{5,}/i);
+});

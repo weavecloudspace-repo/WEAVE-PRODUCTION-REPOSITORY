@@ -79,3 +79,11 @@ test("logo and passport share the branding column above the student details", as
   const details = source.indexOf('aria-label="Student details"', passport);
   assert.ok(0 <= media && media < logo && logo < passport && passport < details);
 });
+
+
+test("report preview and print retain the comments without signature fields", async () => {
+  const source = await read("components/shared/ReportCardPreview.jsx");
+  assert.match(source, /Class teacher comment/);
+  assert.match(source, /Principal comment/);
+  assert.doesNotMatch(source, /(?:teacher|principal) signature|report-preview-signatures/i);
+});

@@ -138,15 +138,6 @@ export function reportCardPdfDefinition(card, { logo, passport } = {}) {
           [{ text: "Principal comment", style: "section" }, { text: text(card.principal_comment, "No comment recorded.") }],
         ],
       },
-      {
-        unbreakable: true,
-        margin: [0, 24, 0, 0],
-        columnGap: 24,
-        columns: [
-          { text: "_______________________________\nClass teacher signature", alignment: "center" },
-          { text: "_______________________________\nPrincipal signature", alignment: "center" },
-        ],
-      },
     ],
   };
 }

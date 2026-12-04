@@ -230,12 +230,6 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
               <p className="mt-2 whitespace-pre-wrap break-words text-sm text-text-muted">{card.principal_comment || "No comment recorded."}</p>
             </div>
           </section>
-          {(role === "student" || role === "parent") && (
-            <div className="report-preview-print-only report-preview-signatures">
-              <span>Class teacher signature</span>
-              <span>Principal signature</span>
-            </div>
-          )}
         </article>
       )}
     </section>

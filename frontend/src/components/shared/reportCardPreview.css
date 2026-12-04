@@ -100,19 +100,6 @@
   .report-preview-document .report-preview-detail-row dt { background: #f3f4f6 !important; print-color-adjust: exact; }
   .report-preview-document .report-preview-detail-row dt,
   .report-preview-document .report-preview-detail-row dd { padding: 4px 5px; }
-  .report-preview-document .report-preview-signatures {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 36px;
-    padding: 24px 16px 12px;
-    break-inside: avoid;
-  }
-  .report-preview-document .report-preview-signatures span {
-    border-top: 1px solid #d1d5db;
-    padding-top: 6px;
-    text-align: center;
-    font-size: 10px;
-  }
   .report-preview-document .report-preview-subject-table { overflow: visible; }
   .report-preview-document .report-preview-screen-marks { display: none !important; }
   .report-preview-document .report-preview-marks { min-width: 0; font-size: 9pt; }
