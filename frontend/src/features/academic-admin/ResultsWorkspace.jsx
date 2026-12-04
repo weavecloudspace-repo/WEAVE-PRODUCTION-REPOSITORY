@@ -2,6 +2,12 @@ import { ArrowLeft, ClipboardList, LockKeyhole, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import {
+  loadAcademicResultPeriods,
+  resolveAcademicResultPeriod,
+  termForSession,
+  termsForSession,
+} from "./academicResultPeriods.js";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
@@ -154,41 +160,30 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     setLoading(true);
     setError("");
     try {
-      const [sessionResponse, termResponse, classResponse, configResponse] =
+      const [{ sessions: nextSessions, terms: nextTerms }, classResponse, configResponse] =
         await Promise.all([
-          academicService.listSessions({ limit: 100 }),
-          academicService.listTerms({ limit: 100 }),
+          loadAcademicResultPeriods(academicService),
           classService.getClasses({ limit: 100, activeOnly: true }),
           academicService.getActiveAssessmentScheme().catch(() => null),
         ]);
 
-      const nextSessions = asItems(sessionResponse);
-      const nextTerms = asItems(termResponse);
       const nextClasses = asItems(classResponse);
-      const currentSession = nextSessions.find((item) => item.is_current) || nextSessions[0] || null;
-      const currentTerm =
-        nextTerms.find(
-          (item) =>
-            item.is_current &&
-            (!currentSession || item.academic_session_id === currentSession.id),
-        ) ||
-        nextTerms.find(
-          (item) => !currentSession || item.academic_session_id === currentSession.id,
-        ) ||
-        null;
+      const { session: currentSession, term: currentTerm } =
+        resolveAcademicResultPeriod(nextSessions, nextTerms);
 
       setSessions(nextSessions);
       setTerms(nextTerms);
       setClasses(nextClasses);
       setAssessmentConfig(configResponse || null);
-      setFilters((current) => ({
-        ...current,
-        class_id: current.class_id || nextClasses[0]?.id || "",
-        academic_session_id:
-          current.academic_session_id || currentSession?.id || nextSessions[0]?.id || "",
-        academic_term_id:
-          current.academic_term_id || currentTerm?.id || nextTerms[0]?.id || "",
-      }));
+      setFilters((current) => {
+        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, current);
+        return {
+          ...current,
+          class_id: current.class_id || nextClasses[0]?.id || "",
+          academic_session_id: session?.id || "",
+          academic_term_id: term?.id || "",
+        };
+      });
       onContextChange?.({ currentSession, currentTerm });
     } catch (requestError) {
       const message = getErrorMessage(requestError, "Could not load results workspace.");
@@ -425,12 +420,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   );
   const termOptions = useMemo(
     () =>
-      terms
-        .filter(
-          (item) =>
-            !filters.academic_session_id ||
-            item.academic_session_id === filters.academic_session_id,
-        )
+      termsForSession(terms, filters.academic_session_id)
         .map((item) => ({ value: item.id, label: readableTerm(item) })),
     [filters.academic_session_id, terms],
   );
@@ -490,6 +480,12 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const totalMaximum = limitsConfigured ? Number(assessmentConfig.total_maximum_score) : null;
 
   const updateFilters = (patch) => {
+    if ("academic_session_id" in patch || "academic_term_id" in patch) {
+      // Do not present the previous period's rows under the newly selected period.
+      resultsRequestVersion.current++;
+      setResults([]);
+      setResultTotal(0);
+    }
     setResultPage(0);
     setFilters((current) => ({ ...current, ...patch }));
     resetForm();
@@ -649,9 +645,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         label="Academic session"
         value={filters.academic_session_id}
         onChange={(value) => {
-          const nextTerm =
-            terms.find((item) => item.academic_session_id === value && item.is_current) ||
-            terms.find((item) => item.academic_session_id === value);
+          const nextTerm = termForSession(terms, value);
           updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
         }}
         options={sessionOptions}
@@ -888,9 +882,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
           label="Academic session"
           value={filters.academic_session_id}
           onChange={(value) => {
-            const nextTerm =
-              terms.find((item) => item.academic_session_id === value && item.is_current) ||
-              terms.find((item) => item.academic_session_id === value);
+            const nextTerm = termForSession(terms, value);
             updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
           }}
           options={sessionOptions}
