@@ -20,6 +20,7 @@ import {
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
+import StudentReadinessConflictsModal from "./StudentReadinessConflictsModal";
 import ReportCardPreview from "../../components/shared/ReportCardPreview";
 import useReportCardPreview from "../../components/shared/useReportCardPreview";
 import { useToast } from "../../hooks/useToast";
@@ -1070,10 +1071,12 @@ function ReportInspector({ card, actions }) {
 }
 
 function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, onOverride }) {
+  const [conflictStudentId, setConflictStudentId] = useState(null);
+  const conflictStudent = rows.find((item) => item.student_id === conflictStudentId);
   return (
     <WorkspacePanel
       title="Student readiness"
-      description="This table is server-paginated. Search and page changes resolve only the requested student slice."
+      description="Check which students are ready to generate a report. View conflicts for details."
       actions={
         <Input label="Search" value={query} placeholder="Student or admission number" onChange={(event) => onQuery(event.target.value)} />
       }
@@ -1104,21 +1107,36 @@ function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, on
                 return (
                   <tr key={item.student_id}>
                     <td className="px-4 py-3"><p className="font-semibold text-text">{item.student_name || "Student"}</p><p className="text-xs text-text-muted">{item.admission_number}</p></td>
-                    <td className="px-4 py-3"><StatusBadge value={item.results_readiness} /><p className="mt-1 text-xs text-text-muted">{item.submitted_count}/{item.expected_count} locked</p>{item.missing_subject_names?.length ? <p className="mt-1 max-w-52 text-xs text-error">Missing: {item.missing_subject_names.join(", ")}</p> : null}</td>
+                    <td className="px-4 py-3">
+                      <StatusBadge value={item.results_readiness} />
+                      <p className="mt-1 whitespace-nowrap text-xs text-text-muted">{item.submitted_count}/{item.expected_count} locked</p>
+                    </td>
                     <td className="px-4 py-3"><StatusBadge value={item.teacher_comment_status} /></td>
                     <td className="px-4 py-3 font-semibold text-text">{formatPercent(item.performance_percentage)}</td>
                     <td className="px-4 py-3 font-semibold text-text">{item.overall_grade || "–"}</td>
                     <td className="px-4 py-3"><StatusBadge value={item.principal_comment_status} /></td>
-                    <td className="px-4 py-3"><StatusBadge value={item.report_readiness} /></td>
+                    <td className="px-4 py-3">
+                      {item.report_readiness === "ready" ? (
+                        <StatusBadge value="ready" />
+                      ) : (
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="outline"
+                          className="whitespace-nowrap"
+                          aria-haspopup="dialog"
+                          aria-label={`View conflicts for ${studentLabel(item)}`}
+                          onClick={() => setConflictStudentId(item.student_id)}
+                        >
+                          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" /> View conflicts
+                        </Button>
+                      )}
+                    </td>
                     <td className="px-4 py-3">{item.report_card_id ? <div className="flex flex-wrap gap-1.5"><StatusBadge value={item.is_outdated ? "outdated" : item.report_card_status} /><Badge variant="default">v{item.report_card_version || 1}</Badge></div> : <span className="text-text-muted">Not generated</span>}</td>
                     <td className="px-4 py-3 text-right">
                       {canOverride ? (
                         <Button type="button" size="small" variant="outline" onClick={() => onOverride(item)}><MessageSquareWarning className="h-4 w-4" /> Override</Button>
-                      ) : item.report_readiness === "waiting_for_results" ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-warning"><TriangleAlert className="h-4 w-4" /> Resolve results</span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-success"><CheckCircle2 className="h-4 w-4" /> Ready</span>
-                      )}
+                      ) : <span className="text-text-muted">—</span>}
                     </td>
                   </tr>
                 );
@@ -1128,6 +1146,7 @@ function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, on
         </div>
       )}
       <div className="mt-4"><Pager page={page} total={total} pageSize={READINESS_PAGE_SIZE} onPage={onPage} /></div>
+      <StudentReadinessConflictsModal row={conflictStudent} onClose={() => setConflictStudentId(null)} />
     </WorkspacePanel>
   );
 }
