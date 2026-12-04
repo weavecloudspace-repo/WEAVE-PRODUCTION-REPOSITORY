@@ -71,16 +71,15 @@ test("all report roles render their authorized photos alongside a shared identit
 });
 
 
-test("logo and passport share the branding column above the student details", async () => {
+test("branding row puts logo before school details and passport on the right", async () => {
   const source = await read("components/shared/ReportCardPreview.jsx");
-  const media = source.indexOf('className="report-preview-media-column"');
-  const logo = source.indexOf('kind="logo"', media);
-  const passport = source.indexOf('kind="passport"', logo);
-  const details = source.indexOf('aria-label="Student details"', passport);
-  assert.ok(0 <= media && media < logo && logo < passport && passport < details);
+  const headerStart = source.indexOf('className="report-preview-brand-header');
+  const header = source.slice(headerStart, source.indexOf("</header>", headerStart));
+  const logo = header.indexOf('kind="logo"');
+  const title = header.indexOf("card.school_name");
+  const passport = header.indexOf('kind="passport"');
+  assert.ok(0 <= logo && logo < title && title < passport);
 });
-
-
 test("report preview and print retain the comments without signature fields", async () => {
   const source = await read("components/shared/ReportCardPreview.jsx");
   assert.match(source, /Class teacher comment/);

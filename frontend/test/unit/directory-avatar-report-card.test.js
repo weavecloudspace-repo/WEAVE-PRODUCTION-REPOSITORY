@@ -40,5 +40,5 @@ test("printed report cards share the authorized in-app passport without a blank 
   assert.match(source, /studentPhoto && \(/);
   assert.match(source, /alt="Student passport photograph"/);
   assert.doesNotMatch(source, /Student photo not provided|>No photo<\/div>/);
-  assert.match(css, /@media print[\s\S]*?\.report-preview-media-column/);
+  assert.match(css, /@media print[\s\S]*?\.report-preview-photo/);
 });

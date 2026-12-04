@@ -101,20 +101,15 @@ export function reportCardPdfDefinition(card, { logo, passport } = {}) {
         unbreakable: true,
         columnGap: 12,
         columns: [
-          ...(logo || passport ? [{
-            width: 48,
-            stack: [
-              ...(logo ? [{ image: logo, fit: [48, 48], margin: [0, 0, 0, passport ? 4 : 0] }] : []),
-              ...(passport ? [{ image: passport, fit: [48, 60] }] : []),
-            ],
-          }] : []),
+          ...(logo ? [{ width: 48, image: logo, fit: [48, 48] }] : []),
           [
             { text: "TERMLY ACADEMIC REPORT", color: muted, fontSize: 8, bold: true, characterSpacing: 0.65 },
             { text: text(card.school_name, "School report card"), style: "title" },
             ...(card.school_address ? [{ text: text(card.school_address), color: muted }] : []),
             { text: text(period), color: muted, margin: [0, 4, 0, 0] },
+            { text: text(status), bold: true, color: muted, fontSize: 8, margin: [0, 4, 0, 0] },
           ],
-          { width: "auto", text: text(status), alignment: "right", bold: true, color: muted, fontSize: 8 },
+          ...(passport ? [{ width: 64, image: passport, fit: [64, 80] }] : []),
         ],
       },
       {

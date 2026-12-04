@@ -62,18 +62,19 @@ test("the browser renderer uses the authorized snapshot and produces a paginated
   assert.ok((output.match(/\/Type\s*\/Page\b/g) ?? []).length > 1, "large reports should span pages");
 });
 
-test("prepared PDF places both images in one header column, not in the details", async () => {
+test("prepared PDF places the larger passport to the right of the school heading", async () => {
   const { reportCardPdfDefinition } = await import("../../src/utils/renderReportCardPdf.js");
   const report = reportCardPdfDefinition({}, { logo: "test-logo-bytes", passport: "test-passport-bytes" });
   const [header, details] = report.content;
-  assert.deepEqual(header.columns[0].stack.map(({ image }) => image), ["test-logo-bytes", "test-passport-bytes"]);
+  assert.equal(header.columns[0].image, "test-logo-bytes");
+  assert.ok(Array.isArray(header.columns[1]));
+  assert.equal(header.columns[2].image, "test-passport-bytes");
+  assert.ok(header.columns[2].width > header.columns[0].width);
   assert.equal(details.columns.length, 2);
   assert.ok(details.columns.every(({ table }) => Boolean(table)));
-  assert.deepEqual(reportCardPdfDefinition({}, { passport: "test-passport-bytes" })
-    .content[0].columns[0].stack.map(({ image }) => image), ["test-passport-bytes"]);
+  assert.equal(reportCardPdfDefinition({}, { passport: "test-passport-bytes" })
+    .content[0].columns.at(-1).image, "test-passport-bytes");
 });
-
-
 test("prepared PDF retains both comments and omits signature lines", async () => {
   const { reportCardPdfDefinition } = await import("../../src/utils/renderReportCardPdf.js");
   const definition = reportCardPdfDefinition({ class_teacher_comment: "Good work.", principal_comment: "Keep it up." });

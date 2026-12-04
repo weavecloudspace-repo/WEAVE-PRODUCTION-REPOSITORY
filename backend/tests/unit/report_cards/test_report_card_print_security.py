@@ -161,8 +161,9 @@ async def test_print_uses_stored_report_snapshot_instead_of_live_class_configura
     assert "Snapshot Teacher" in html
     assert 'src="https://example.invalid/photo.jpg?a=1&amp;b=2"' in html
     assert 'src="https://example.invalid/logo.png"' in html
-    media_column = html.split('<div class="school-media">', 1)[1].split("</div>", 1)[0]
-    assert media_column.index('class="school-logo"') < media_column.index('class="student-photo"')
+    header = html.split('<header class="school-header">', 1)[1].split("</header>", 1)[0]
+    assert header.index('class="school-logo"') < header.index('class="school-heading"')
+    assert header.index('class="school-heading"') < header.index('class="student-photo"')
     student_panel = html.split('<section class="student-panel">', 1)[1].split("</section>", 1)[0]
     assert 'class="student-photo"' not in student_panel
     assert "<th scope='col'>CA 1</th><th scope='col'>Exam</th>" in html

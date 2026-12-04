@@ -1,20 +1,10 @@
 .report-preview-print-only { display: none; }
 .report-preview-marks { min-width: var(--report-marks-width); }
 
-.report-preview-media-column {
-  --report-image-width: clamp(46px, 7vw, 68px);
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-.report-preview-media-column:empty { display: none; }
-
 .report-preview-logo {
-  width: var(--report-image-width);
+  width: clamp(40px, 7vw, 68px);
   aspect-ratio: 1;
+  flex-shrink: 0;
   object-fit: contain;
 }
 
@@ -47,8 +37,9 @@
 .report-preview-detail-row dd { font-weight: 500; }
 
 .report-preview-photo {
-  width: var(--report-image-width);
+  width: clamp(57px, 9vw, 88px);
   aspect-ratio: 4 / 5;
+  flex-shrink: 0;
   object-fit: cover;
   object-position: center;
   border: 1px solid rgb(var(--color-border));
@@ -59,7 +50,6 @@
   .report-preview-detail-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media screen and (max-width: 420px) {
-  .report-preview-status { flex-basis: 100%; }
   .report-preview-detail-row { font-size: 0.8125rem; }
   .report-preview-detail-row dt, .report-preview-detail-row dd { padding: 6px; }
 }
@@ -94,7 +84,8 @@
   .report-preview-document .report-preview-print-only { display: block; }
   .report-preview-document .report-preview-brand-header,
   .report-preview-document .report-preview-identity { break-inside: avoid; }
-  .report-preview-document .report-preview-media-column { --report-image-width: 49px; }
+  .report-preview-document .report-preview-logo { width: 51px; }
+  .report-preview-document .report-preview-photo { width: 68px; }
   .report-preview-document .report-preview-detail-grid { gap: 7pt; }
   .report-preview-document .report-preview-detail-row { font-size: 8pt; }
   .report-preview-document .report-preview-detail-row dt { background: #f3f4f6 !important; print-color-adjust: exact; }
