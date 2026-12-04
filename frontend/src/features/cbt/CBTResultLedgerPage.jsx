@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -16,11 +15,11 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import LoadingState from "../../components/shared/LoadingState";
 import Badge from "../../components/ui/Badge";
+import PageBackAction from "../../components/shared/PageBackAction";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
 import Modal from "../../components/ui/Modal";
@@ -298,7 +297,6 @@ function ErrorNotice({ children }) {
 }
 
 export default function CBTResultLedgerPage({ role = "admin" }) {
-  const navigate = useNavigate();
   const { showError, showSuccess } = useToast();
   const isSuperadmin = role === "superadmin";
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -560,45 +558,37 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
       title={isSuperadmin ? "CBT Result Operations" : "CBT Result Ledger"}
     >
       <div className="space-y-5">
-        <div className="space-y-3">
-          <div className={`flex min-h-9 items-center gap-3 ${isSuperadmin ? "justify-end" : "justify-between"}`}>
-            {!isSuperadmin ? (
-              <button
-                type="button"
-                onClick={() => navigate("/admin/cbt")}
-                className="inline-flex items-center gap-2 text-sm font-semibold text-text-muted transition hover:text-primary"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                CBT Servers
-              </button>
-            ) : null}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={loadBatches}
-              disabled={loading}
-              aria-label="Refresh CBT result imports"
-              className="shrink-0"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-              <span className="hidden sm:inline">Refresh</span>
-            </Button>
-          </div>
-          <div>
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-text-faint">
               <ClipboardCheck className="h-4 w-4" />
               {isSuperadmin ? "Platform operations" : "CBT operations"}
             </div>
-            <h1 className="mt-2 text-[1.65rem] font-semibold tracking-tight text-text">
+            <h2 className="mt-2 text-[1.65rem] font-semibold tracking-tight text-text">
               {isSuperadmin ? "CBT Result Operations" : "CBT Result Ledger"}
-            </h1>
+            </h2>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-text-muted">
               {isSuperadmin
                 ? "Investigate result ingestion across tenants, isolate failed batches, and inspect immutable student-level decisions."
                 : "Track every result batch received from your paired servers and inspect exactly which scores were applied, unchanged, or rejected."}
             </p>
           </div>
-        </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isSuperadmin && (
+              <PageBackAction to="/admin/cbt">Back to CBT Servers</PageBackAction>
+            )}
+            <Button
+              variant="outline"
+              onClick={loadBatches}
+              disabled={loading}
+              aria-label="Refresh CBT result imports"
+              className="min-h-11 shrink-0"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </Button>
+          </div>
+        </header>
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <MetricCard icon={ClipboardCheck} label="Matching batches" value={summary.total} hint="Across all matching pages" />

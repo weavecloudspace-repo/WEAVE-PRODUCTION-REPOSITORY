@@ -4,6 +4,7 @@ import DashboardLayout from "../../components/layout/DashboardLayout";
 import Card from "../../components/ui/Card";
 import Badge from "../../components/ui/Badge";
 import AnalyticsBarChart from "../../components/charts/AnalyticsBarChart";
+import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
 import EmptyState from "../../components/shared/EmptyState";
 import LoadingState from "../../components/shared/LoadingState";
 import StatCard from "../../components/shared/StatCard";
@@ -190,34 +191,26 @@ function ParentResultsPage() {
                 description="Published subject results will appear here when the school releases them."
               />
             ) : (
-              <div className="mobile-scroll-list mt-4 grid gap-3">
-                {childResults.map((result) => (
-                  <div
-                    key={result.id}
-                    className="rounded-[1.1rem] border border-border/70 bg-surface px-4 py-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-text">
-                          {cleanText(result.subject_name, "Subject")}
-                        </p>
-                        <p className="mt-1 text-xs text-text-muted">
-                          Teacher: {cleanText(result.teacher_name)} / Total {cleanText(result.total_score)} /{" "}
-                          {cleanText(result.academic_session_name)} / {cleanText(result.academic_term_name)}
-                        </p>
-                      </div>
-                      <Badge variant="success">{cleanText(result.grade)}</Badge>
-                    </div>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                      {(result.components || []).map((component) => (
-                        <div key={component.assessment_component_id} className="rounded-xl bg-surface-muted/30 px-3 py-2 text-sm">
-                          <p className="truncate text-xs text-text-muted">{component.name}</p>
-                          <p className="mt-1 font-semibold text-text">{component.score ?? "—"} / {component.maximum_score}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+              <div className="mt-4 min-w-0 overflow-hidden rounded-xl border border-border/70">
+                <AssessmentResultTable
+                  caption="Published results by subject and assessment"
+                  lines={childResults}
+                  subject={(result) => (
+                    <>
+                      {cleanText(result.subject_name, "Subject")}
+                      <span className="mt-1 block text-xs font-normal text-text-muted">
+                        {cleanText(result.academic_session_name)} / {cleanText(result.academic_term_name)}
+                      </span>
+                      <span className="mt-1 block text-xs font-normal text-text-muted">
+                        Teacher: {cleanText(result.teacher_name)}
+                      </span>
+                    </>
+                  )}
+                  trailingColumns={[
+                    { label: "Total", render: (result) => cleanText(result.total_score) },
+                    { label: "Grade", render: (result) => <Badge variant="success">{cleanText(result.grade)}</Badge> },
+                  ]}
+                />
               </div>
             )}
           </Card>

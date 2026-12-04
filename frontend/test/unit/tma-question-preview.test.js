@@ -15,6 +15,21 @@ const { code } = await transformWithOxc(
   "QuestionPreview.jsx",
   { jsx: { runtime: "classic" } },
 );
+const backSource = await readFile(
+  new URL("../../src/components/shared/PageBackAction.jsx", import.meta.url),
+  "utf8",
+);
+const { code: backCode } = await transformWithOxc(
+  backSource.slice(backSource.indexOf("function PageBackAction(")),
+  "PageBackAction.jsx",
+  { jsx: { runtime: "classic" } },
+);
+const Link = ({ to, ...props }) => React.createElement("a", { href: to, ...props });
+const PageBackAction = runInNewContext(`${backCode}\nPageBackAction`, {
+  React, Link, ArrowLeft: () => null,
+  cn: (...classes) => classes.filter(Boolean).join(" "),
+});
+
 function render({
   questions = null,
   questionId = "q1",
@@ -29,10 +44,9 @@ function render({
     useState: () => [state[cursor++], () => {}],
     useRef: () => ({ current: null }),
     useEffect: () => {},
-    Link: ({ to, ...props }) =>
-      React.createElement("a", { href: to, ...props }),
+    Link,
+    PageBackAction,
     Button: ({ children }) => React.createElement("button", null, children),
-    ArrowLeft: () => null,
     ChevronLeft: () => null,
     ChevronRight: () => null,
     MathText: ({ children }) => React.createElement("span", null, children),
@@ -68,7 +82,10 @@ test("dedicated preview shows complete options, media, answer key, and scoped na
     assert.match(html, /Answer key: <\/strong>B/);
     assert.ok(html.includes(`href="/${role}/tma/a1/questions/q1"`));
     assert.ok(html.includes(`href="/${role}/tma/a1/questions/q3"`));
-    assert.ok(html.includes(`href="/${role}/tma/a1"`));
+    const header = html.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] || "";
+    assert.ok(header.includes(`href="/${role}/tma/a1"`));
+    assert.match(header, /min-h-11/);
+    assert.match(header, /Back to questions/);
   }
 });
 

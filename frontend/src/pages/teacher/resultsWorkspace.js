@@ -1,3 +1,6 @@
+import { tmaManagedComponentIds } from "../../utils/tmaManagedScores.js";
+import { hybridCbtState } from "../../utils/hybridCbtState.js";
+
 export async function loadAllItems(fetchPage, signal) {
   const items = [];
   const limit = 100;
@@ -20,11 +23,13 @@ export function currentAcademicContext(sessions, terms) {
 }
 
 export function buildManualScores(studentId, components, drafts, result = null) {
+  const managed = tmaManagedComponentIds(result);
   return components.filter((component) => {
+    if (managed.has(component.id)) return false;
     if (component.is_examinable === false) return true;
     if (!component.is_hybrid) return false;
     const part = (result?.components || []).find((item) => item.assessment_component_id === component.id);
-    return part?.cbt_score != null && Number(part.theory_maximum_score) > 0;
+    return hybridCbtState(part) === "split";
   }).map((component) => {
     const raw = drafts[`${studentId}:${component.id}`];
     const score = raw === "" || raw == null ? null : Number(raw);

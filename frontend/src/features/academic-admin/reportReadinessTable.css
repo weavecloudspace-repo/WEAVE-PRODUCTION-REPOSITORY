@@ -1,0 +1,60 @@
+.report-readiness-layout {
+  container: report-readiness / inline-size;
+}
+
+.report-readiness-table {
+  table-layout: fixed;
+}
+
+.report-readiness-table :is(th, td) {
+  padding: 0.65rem clamp(0.4rem, 1.05cqi, 0.8rem);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.report-readiness-card-label {
+  display: none;
+}
+
+@container report-readiness (max-width: 800px) {
+  .report-readiness-table,
+  .report-readiness-table tbody {
+    display: block;
+  }
+
+  .report-readiness-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .report-readiness-table colgroup {
+    display: none;
+  }
+
+  .report-readiness-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem 0.75rem;
+    padding: 0.85rem;
+  }
+
+  .report-readiness-table td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .report-readiness-table :is(.report-readiness-student, .report-readiness-actions) {
+    grid-column: 1 / -1;
+  }
+
+  .report-readiness-card-label {
+    display: block;
+    margin-bottom: 0.2rem;
+  }
+}

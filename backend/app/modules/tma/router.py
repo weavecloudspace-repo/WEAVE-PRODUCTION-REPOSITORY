@@ -14,6 +14,7 @@ from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import (
     get_current_onboarded_student,
     get_current_tenant_member,
+    get_current_tenant_admin,
 )
 from app.core.exceptions import ForbiddenException, ConflictException, NotFoundException
 from app.modules.tma.cache import cached_staff_read
@@ -39,6 +40,7 @@ from app.modules.tma.schemas import (
     TMAAssignmentCreate,
     TMAAssignmentListResponse,
     TMAAssignmentResponse,
+    TMARecordedMarksResponse,
     TMAAssignmentStatusResponse,
     TMAReopenRequest,
     TMAAssignmentUpdate,
@@ -127,6 +129,29 @@ async def authoring_terms(db: DbSession, actor: Author) -> list[TMAAuthoringTerm
     from app.modules.tma.configuration_service import list_authoring_terms
 
     return [TMAAuthoringTerm.model_validate(row) for row in await list_authoring_terms(db, actor)]
+
+
+@author_router.get("/recorded-marks", response_model=TMARecordedMarksResponse)
+async def recorded_marks(
+    db: DbSession,
+    admin: Annotated[TenantAdmin, Depends(get_current_tenant_admin)],
+    academic_session_id: uuid.UUID,
+    academic_term_id: uuid.UUID,
+    assessment_component_id: uuid.UUID,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> TMARecordedMarksResponse:
+    from app.modules.tma.recorded_marks_repository import list_recorded_marks
+
+    return await list_recorded_marks(
+        db,
+        tenant_id=admin.tenant_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        assessment_component_id=assessment_component_id,
+        skip=skip,
+        limit=limit,
+    )
 
 
 @author_router.post(

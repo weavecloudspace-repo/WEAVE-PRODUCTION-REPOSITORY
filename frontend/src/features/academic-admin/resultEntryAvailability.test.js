@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   assignmentsAvailableForEntry,
+  buildAdminComponentScores,
   buildResultSubjectOptions,
   componentScoresForAssignment,
   loadClassTeacherAssignments,
@@ -111,4 +112,16 @@ test("hybrid CBT scores without theory are not considered complete", () => {
     assignmentsAvailableForEntry(assignments, results, "class-a").map(({ id }) => id),
     ["math-assignment", "english-assignment"],
   );
+});
+
+test("admin save omits TMA marks while preserving manual zero and explicit clear", () => {
+  const components = [{ id: "tma" }, { id: "manual-zero" }, { id: "manual-clear" }];
+  const form = {
+    tma_managed: new Set(["tma"]),
+    component_scores: { tma: "", "manual-zero": "0", "manual-clear": "" },
+  };
+  assert.deepEqual(buildAdminComponentScores(components, form), [
+    { assessment_component_id: "manual-zero", score: 0 },
+    { assessment_component_id: "manual-clear", score: null },
+  ]);
 });

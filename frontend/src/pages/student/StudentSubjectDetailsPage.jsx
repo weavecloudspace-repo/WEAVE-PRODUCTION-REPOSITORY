@@ -2,6 +2,7 @@ import { ArrowLeft, BookOpen, ClipboardList, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import DashboardLayout from "../../components/layout/DashboardLayout";
+import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
 import EmptyState from "../../components/shared/EmptyState";
 import LoadingState from "../../components/shared/LoadingState";
 import Badge from "../../components/ui/Badge";
@@ -11,6 +12,7 @@ import { getErrorMessage } from "../../services/api";
 import { invalidateDashboardSessionCache } from "../../services/dashboardSessionCache";
 import { realtimeClient } from "../../services/realtimeClient";
 import { cleanText } from "../../utils/academicDashboard";
+import { formatAssessmentCell } from "../../utils/assessmentMatrix";
 import { cn } from "../../utils/cn";
 import StudentSubjectTma from "../../features/tma/student/StudentSubjectTma";
 import {
@@ -19,6 +21,39 @@ import {
   scoreDisplayValue,
   statusVariant,
 } from "./studentPageUtils";
+
+function renderStudentAssessment(cell) {
+  const { component } = cell;
+  const maximum = Number(cell.maximum);
+  const score = Number(cell.score);
+  const validPercentage =
+    hasValue(cell.score) && hasValue(cell.maximum) &&
+    Number.isFinite(score) && Number.isFinite(maximum) && maximum > 0 &&
+    (!component.is_hybrid || component.is_complete);
+  const showHybridParts = component.is_hybrid && hasValue(component.cbt_score);
+
+  return (
+    <>
+      <span className="whitespace-nowrap font-semibold">{formatAssessmentCell(cell)}</span>
+      {validPercentage ? (
+        <span className="mt-1 block text-xs text-text-muted">{((score / maximum) * 100).toFixed(1)}%</span>
+      ) : null}
+      {showHybridParts ? (
+        <>
+          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+            CBT: {formatAssessmentCell({ score: component.cbt_score, maximum: component.cbt_maximum_score })}
+          </span>
+          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+            Theory: {hasValue(component.theory_score)
+              ? formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })
+              : "Awaiting marks"}
+          </span>
+        </>
+      ) : null}
+      {!hasValue(cell.score) ? <span className="mt-1 block text-xs text-text-muted">Awaiting marks</span> : null}
+    </>
+  );
+}
 
 function StudentSubjectDetailsPage() {
   const { subjectResultId } = useParams();
@@ -195,118 +230,17 @@ function StudentSubjectDetailsPage() {
                   </div>
                   {components.length ? (
                     <>
-                      <div
-                        className="overflow-x-auto"
-                        tabIndex={0}
-                        role="region"
-                        aria-label="Assessment scores"
-                      >
-                        <table className="w-full min-w-[28rem] text-left text-sm">
-                          <caption className="sr-only">
-                            Assessment scores for {result.subject_name}
-                          </caption>
-                          <thead className="bg-surface-muted/30 text-xs text-text-muted">
-                            <tr>
-                              <th scope="col" className="px-5 py-3 font-medium">
-                                Assessment
-                              </th>
-                              <th
-                                scope="col"
-                                className="px-4 py-3 text-right font-medium"
-                              >
-                                Score
-                              </th>
-                              <th
-                                scope="col"
-                                className="px-4 py-3 text-right font-medium"
-                              >
-                                Maximum
-                              </th>
-                              <th
-                                scope="col"
-                                className="px-5 py-3 text-right font-medium"
-                              >
-                                Percentage
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-border/70">
-                            {components.map((component) => {
-                              const score = Number(component.score);
-                              const maximum = Number(component.maximum_score);
-                              const percentage =
-                                hasValue(component.score) &&
-                                hasValue(component.maximum_score) &&
-                                Number.isFinite(score) &&
-                                Number.isFinite(maximum) &&
-                                maximum > 0 &&
-                                (!component.is_hybrid || component.is_complete)
-                                  ? `${((score / maximum) * 100).toFixed(1)}%`
-                                  : "--";
-                              return (
-                                <tr key={component.assessment_component_id}>
-                                  <th
-                                    scope="row"
-                                    className="px-5 py-4 font-medium text-text"
-                                  >
-                                    <span className="block">
-                                      {component.name}
-                                    </span>
-                                    {component.is_hybrid && hasValue(component.cbt_score) && (
-                                      <span className="mt-1 block text-xs font-normal text-text-muted">
-                                        CBT: {scoreDisplayValue(component.cbt_score)} / {scoreDisplayValue(component.cbt_maximum_score)}
-                                      </span>
-                                    )}
-                                    {component.is_hybrid && hasValue(component.cbt_score) && (
-                                      <span className="mt-1 block text-xs font-normal text-text-muted">
-                                        Theory: {hasValue(component.theory_score)
-                                          ? `${scoreDisplayValue(component.theory_score)} / ${scoreDisplayValue(component.theory_maximum_score)}`
-                                          : "Awaiting marks"}
-                                      </span>
-                                    )}
-                                    {!hasValue(component.score) && (
-                                      <span className="mt-1 block text-xs font-normal text-text-muted">
-                                        Awaiting marks
-                                      </span>
-                                    )}
-                                  </th>
-                                  <td className="px-4 py-4 text-right tabular-nums text-text">
-                                    {scoreDisplayValue(component.score)}
-                                  </td>
-                                  <td className="px-4 py-4 text-right tabular-nums text-text-muted">
-                                    {scoreDisplayValue(component.maximum_score)}
-                                  </td>
-                                  <td className="px-5 py-4 text-right tabular-nums text-text-muted">
-                                    {percentage}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                          <tfoot className="border-t border-border bg-surface-muted/30">
-                            <tr>
-                              <th
-                                scope="row"
-                                className="px-5 py-4 font-semibold text-text"
-                              >
-                                Total score
-                              </th>
-                              <td className="px-4 py-4 text-right font-semibold tabular-nums text-text">
-                                {scoreDisplayValue(result.total_score)}
-                              </td>
-                              <td className="px-4 py-4 text-right tabular-nums text-text-muted">
-                                {scoreDisplayValue(result.maximum_score)}
-                              </td>
-                              <td className="px-5 py-4 text-right text-text-muted">
-                                --
-                              </td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
+                      <AssessmentResultTable
+                        lines={[result]}
+                        caption={`Assessment scores for ${result.subject_name}`}
+                        renderCell={renderStudentAssessment}
+                        trailingColumns={[
+                          { label: "Total", render: (item) => formatAssessmentCell({ score: item.total_score, maximum: item.maximum_score }) },
+                        ]}
+                      />
                       <p className="border-t border-border/70 px-5 py-4 text-xs leading-5 text-text-muted">
                         {scoredComponents} of {components.length} assessments
-                        have recorded marks. An unrecorded mark is shown as --.
+                        have recorded marks. An unrecorded mark is shown as —.
                       </p>
                     </>
                   ) : (

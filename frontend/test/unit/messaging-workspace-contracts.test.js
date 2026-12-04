@@ -107,3 +107,10 @@ test("communication navigation uses notices and exposes received notice routes",
   assert.match(studentRoutes, /path="\/student\/notices"/);
   assert.match(parentRoutes, /path="\/parent\/notices"/);
 });
+
+test("mobile conversation navigation focuses the thread, not the back action", async () => {
+  const page = await readSource("src/pages/shared/MessagesPage.jsx");
+  assert.match(page, /mobileChatOpen \? mobileThreadRef.current : mobileCardRef.current/);
+  assert.match(page, /<main\s+ref=\{mobileThreadRef\}\s+tabIndex=\{-1\}/);
+  assert.doesNotMatch(page, /mobileBackRef/);
+});

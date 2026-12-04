@@ -88,6 +88,11 @@ from app.modules.student_academics.schemas import (
     TeacherAssignmentScheduleUpdate,
 )
 from app.modules.student_academics.write_guard import ensure_academic_write_window
+from app.modules.student_academics.tma_score_ownership import (
+    reject_tma_mark_changes,
+    score_row_ids,
+    tma_managed_score_ids,
+)
 from app.modules.students.models import (
     AcademicStatus,
     Student,
@@ -2565,8 +2570,11 @@ class StudentAcademicService:
                 else None
             ),
         )
+        managed_ids = await tma_managed_score_ids(
+            db, result.tenant_id, score_row_ids(component_rows)
+        )
         return StudentAcademicService._assemble_result_response(
-            result, metadata, component_rows, scheme
+            result, metadata, component_rows, scheme, managed_ids
         )
 
     @staticmethod
@@ -2575,10 +2583,15 @@ class StudentAcademicService:
         metadata: ResultResponseMetadata,
         component_rows,
         scheme,
+        managed_ids: set[uuid.UUID] | None = None,
     ) -> StudentSubjectResultResponse:
         """Build a result response without performing database operations."""
+        managed_ids = managed_ids or set()
         components = [
-            component_score_response(component, score) for component, score in component_rows
+            component_score_response(
+                component, score, is_tma_managed=getattr(score, "id", None) in managed_ids
+            )
+            for component, score in component_rows
         ]
         return StudentSubjectResultResponse(
             id=result.id,
@@ -2793,11 +2806,19 @@ class StudentAcademicService:
                 component.id: row for component, row in existing_rows if row is not None
             }
 
+        managed_ids = await tma_managed_score_ids(
+            db, tenant_id, score_row_ids(existing_by_component.items())
+        )
+        reject_tma_mark_changes(existing_by_component, incoming, managed_ids)
         provided = {}
         corrections = []
         for component in components:
             score_input = incoming.get(component.id)
             record = existing_by_component.get(component.id)
+            if record is not None and getattr(record, "id", None) in managed_ids:
+                # Older clients can echo an unchanged score; newer clients omit it.
+                provided[component.id] = record.score
+                continue
             if getattr(component, "is_hybrid", False):
                 # The CBT-sync event establishes allocation; admins cannot invent one.
                 if score_input is None:
@@ -3161,6 +3182,11 @@ class StudentAcademicService:
         component_rows = await StudentAcademicRepository.list_result_component_scores_batch(
             db, tenant_id, rows
         )
+        managed_ids = await tma_managed_score_ids(
+            db,
+            tenant_id,
+            score_row_ids(pair for parts in component_rows.values() for pair in parts),
+        )
         schemes = await AssessmentRepository.get_schemes_by_id(
             db, tenant_id, {row.assessment_scheme_id for row in rows}
         )
@@ -3173,6 +3199,7 @@ class StudentAcademicService:
                 metadata.get(row.id, ResultResponseMetadata()),
                 component_rows.get(row.id, []),
                 schemes.get(row.assessment_scheme_id),
+                managed_ids,
             )
             for row in rows
         ], total

@@ -53,3 +53,6 @@ class MediaStorageBackend(Protocol):
         expires_in_seconds: int = 300,
     ) -> str:
         """Create a temporary URL for private media."""
+
+    async def read_object(self, *, object_key: str, max_bytes: int) -> bytes:
+        """Read at most max_bytes or raise if the stored object is larger."""

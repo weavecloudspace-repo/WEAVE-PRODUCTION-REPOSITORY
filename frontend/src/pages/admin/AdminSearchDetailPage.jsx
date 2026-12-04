@@ -1,6 +1,6 @@
 import { Link, useLocation, useParams } from "react-router-dom";
+import PageBackAction from "../../components/shared/PageBackAction";
 import {
-  ArrowLeft,
   ExternalLink,
   FileSearch,
   GraduationCap,
@@ -67,12 +67,7 @@ function AdminSearchDetailPage() {
       title="Search result"
       description={query ? `Full detail preview for "${query}".` : "Full detail preview for the selected search result."}
       actions={
-        <Link to="/admin/dashboard">
-          <Button variant="outline">
-            <ArrowLeft className="h-4 w-4" />
-            Back to dashboard
-          </Button>
-        </Link>
+        <PageBackAction to="/admin/dashboard">Back to dashboard</PageBackAction>
       }
     >
       {!item ? (

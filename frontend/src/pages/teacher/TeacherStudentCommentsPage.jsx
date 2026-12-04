@@ -1,5 +1,6 @@
-import { CheckCircle2, FilePenLine, RefreshCw, Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import EmptyState from "../../components/shared/EmptyState";
@@ -14,6 +15,10 @@ import { academicService } from "../../services/academicService";
 import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
 import { filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
+
+import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
+
+const PAGE_SIZE = 50;
 
 const asItems = (response) =>
   Array.isArray(response)
@@ -57,11 +62,24 @@ function SelectField({ label, value, options, onChange, placeholder, disabled })
 
 function TeacherStudentCommentsPage() {
   const { showSuccess, showError } = useToast();
+  const [searchParams] = useSearchParams();
+  const { state } = useLocation();
+  const initialScope = useRef({
+    class_id: searchParams.get("class_id"),
+    academic_session_id: searchParams.get("academic_session_id"),
+    academic_term_id: searchParams.get("academic_term_id"),
+  });
+  const rosterRequest = useRef(null);
   const [summary, setSummary] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [terms, setTerms] = useState([]);
   const [templates, setTemplates] = useState([]);
-  const [rows, setRows] = useState([]);
+  const [rosterData, setRosterData] = useState(null);
+  const [markState, setMarkState] = useState(null);
+  const [page, setPage] = useState(() => {
+    const requested = Number(searchParams.get("page"));
+    return Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
+  });
   const [classId, setClassId] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [termId, setTermId] = useState("");
@@ -70,7 +88,7 @@ function TeacherStudentCommentsPage() {
   const [editor, setEditor] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [studentSearch, setStudentSearch] = useState("");
+  const [studentSearch, setStudentSearch] = useState(() => state?.broadsheetSearch || "");
 
   useEffect(() => {
     let active = true;
@@ -84,14 +102,20 @@ function TeacherStudentCommentsPage() {
         setSummary(summaryResponse);
         setSessions(asItems(sessionResponse));
         setTemplates(asItems(templateResponse).filter((item) => item.status === "active"));
-        setClassId(summaryResponse?.classes?.[0]?.class_id || "");
+        const requested = initialScope.current;
+        const classes = summaryResponse?.classes || [];
+        setClassId(
+          classes.find((item) => item.class_id === requested.class_id)?.class_id ||
+            classes[0]?.class_id || "",
+        );
         setSessionId(
-          summaryResponse?.academic_session_id ||
+          asItems(sessionResponse).find((item) => item.id === requested.academic_session_id)?.id ||
+            summaryResponse?.academic_session_id ||
             asItems(sessionResponse).find((item) => item.is_current)?.id ||
             asItems(sessionResponse)[0]?.id ||
             "",
         );
-        setTermId(summaryResponse?.academic_term_id || "");
+        setTermId(requested.academic_term_id || summaryResponse?.academic_term_id || "");
       })
       .catch((requestError) => {
         if (active) setError(parseApiError(requestError, "Failed to load comment workspace.").message);
@@ -131,32 +155,39 @@ function TeacherStudentCommentsPage() {
     };
   }, [sessionId, showError]);
 
-  const loadRoster = async () => {
-    if (!classId || !sessionId || !termId) {
-      setRows([]);
+  const loadRoster = useCallback(async () => {
+    rosterRequest.current?.abort();
+    setRosterData(null);
+    setMarkState(null);
+    if (!classId || !sessionId || !termId || !terms.some((item) => item.id === termId)) {
+      setRosterLoading(false);
       return;
     }
+    const controller = new AbortController();
+    rosterRequest.current = controller;
+    const scope = { class_id: classId, academic_session_id: sessionId, academic_term_id: termId };
     setRosterLoading(true);
     setError("");
     try {
-      const response = await reportCommentService.listTeacherStudentComments({
-        class_id: classId,
-        academic_session_id: sessionId,
-        academic_term_id: termId,
+      const response = await reportCommentService.listTeacherStudentComments(scope, {
+        signal: controller.signal,
       });
-      setRows(asItems(response));
+      if (!controller.signal.aborted) {
+        setRosterData({ key: new URLSearchParams(scope).toString(), rows: asItems(response) });
+      }
     } catch (requestError) {
-      setError(parseApiError(requestError, "Failed to load student comment readiness.").message);
-      setRows([]);
+      if (!controller.signal.aborted) {
+        setError(parseApiError(requestError, "Failed to load student comment readiness.").message);
+      }
     } finally {
-      setRosterLoading(false);
+      if (!controller.signal.aborted) setRosterLoading(false);
     }
-  };
+  }, [classId, sessionId, termId, terms]);
 
   useEffect(() => {
     loadRoster();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classId, sessionId, termId]);
+    return () => rosterRequest.current?.abort();
+  }, [loadRoster]);
 
   const classOptions = useMemo(
     () => (summary?.classes || []).map((item) => ({ value: item.class_id, label: item.class_name })),
@@ -170,9 +201,56 @@ function TeacherStudentCommentsPage() {
     () => terms.map((item) => ({ value: item.id, label: titleCase(item.name) })),
     [terms],
   );
+  const resultScope = new URLSearchParams({
+    class_id: classId,
+    academic_session_id: sessionId,
+    academic_term_id: termId,
+  }).toString();
+  const rows = useMemo(
+    () => rosterData?.key === resultScope ? rosterData.rows : [],
+    [rosterData, resultScope],
+  );
   const filteredRows = useMemo(() => {
     return filterStudentCommentRows(rows, studentSearch);
   }, [rows, studentSearch]);
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visibleRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const studentList = visibleRows.map((row) => row.student_id).join(",");
+  const marksRequestKey = `${resultScope}:${studentList}`;
+  const returnScope = new URLSearchParams(resultScope);
+  if (currentPage > 1) returnScope.set("page", String(currentPage));
+  useEffect(() => {
+    if (!studentList || !classId || !sessionId || !termId) return;
+    const controller = new AbortController();
+    reportCommentService
+      .getTeacherBroadsheet(
+        { class_id: classId, academic_session_id: sessionId, academic_term_id: termId,
+          student_ids: studentList.split(",") },
+        { signal: controller.signal },
+      )
+      .then((value) => {
+        if (!controller.signal.aborted) setMarkState({ key: marksRequestKey, value });
+      })
+      .catch((requestError) => {
+        if (!controller.signal.aborted) {
+          setMarkState({
+            key: marksRequestKey,
+            error: parseApiError(requestError, "Failed to load finalized subject marks.").message,
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [classId, sessionId, termId, studentList, marksRequestKey]);
+
+  const currentMarks = markState?.key === marksRequestKey ? markState : null;
+  const subjectColumns = currentMarks?.value?.subjects || [];
+  const marks = useMemo(
+    () => new Map((currentMarks?.value?.marks || []).map(
+      (mark) => [`${mark.student_id}:${mark.curriculum_subject_id}`, mark],
+    )),
+    [currentMarks],
+  );
   const editorTemplateOptions = useMemo(() => {
     const score = Number(editor?.row?.average);
     if (!Number.isFinite(score)) return [];
@@ -242,22 +320,19 @@ function TeacherStudentCommentsPage() {
 
   if (loading) {
     return (
-      <DashboardLayout role="teacher" title="Student Comments">
+      <DashboardLayout role="teacher" title="Broadsheet">
         <LoadingState label="Loading comment workspace..." />
       </DashboardLayout>
     );
   }
 
   return (
-    <DashboardLayout role="teacher" title="Student Comments">
+    <DashboardLayout
+      role="teacher"
+      title="Broadsheet"
+      description="Review your class’s finalized marks and submit class-teacher comments without leaving the broadsheet."
+    >
       <div className="space-y-5">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-text sm:text-[1.65rem]">Student Comments</h1>
-          <p className="mt-1 text-sm text-text-muted">
-            Review finalized overall performance and submit the class-teacher comment used by report cards.
-          </p>
-        </div>
-
         {error ? <div className="rounded-2xl border border-error/30 bg-error-soft px-4 py-3 text-sm text-error">{error}</div> : null}
 
         {!summary?.class_teacher_class_count ? (
@@ -286,17 +361,17 @@ function TeacherStudentCommentsPage() {
 
             <Card className="p-4 sm:p-5">
               <div className="grid gap-4 lg:grid-cols-3">
-                <SelectField label="Class" value={classId} options={classOptions} onChange={setClassId} />
-                <SelectField label="Academic session" value={sessionId} options={sessionOptions} onChange={setSessionId} />
-                <SelectField label="Academic term" value={termId} options={termOptions} onChange={setTermId} disabled={!sessionId} />
+                <SelectField label="Class" value={classId} options={classOptions} onChange={(value) => { setPage(1); setClassId(value); }} />
+                <SelectField label="Academic session" value={sessionId} options={sessionOptions} onChange={(value) => { setPage(1); setTerms([]); setTermId(""); setSessionId(value); }} />
+                <SelectField label="Academic term" value={termId} options={termOptions} onChange={(value) => { setPage(1); setTermId(value); }} disabled={!sessionId} />
               </div>
             </Card>
 
             <Card className="overflow-hidden">
               <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
-                  <p className="font-semibold text-text">Comment readiness</p>
-                  <p className="text-xs text-text-muted">Comments use the student's weighted overall performance after all expected results are finalized and locked.</p>
+                  <p className="font-semibold text-text">Class results and comments</p>
+                  <p className="text-xs text-text-muted">Subject columns show locked marks on this page. A dash means no locked mark. Comments use weighted performance once all expected results are locked.</p>
                 </div>
                 <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
                   <label className="relative block min-w-0 sm:w-72">
@@ -306,7 +381,7 @@ function TeacherStudentCommentsPage() {
                       type="search"
                       className="input-base w-full pl-9"
                       value={studentSearch}
-                      onChange={(event) => setStudentSearch(event.target.value)}
+                      onChange={(event) => { setPage(1); setStudentSearch(event.target.value); }}
                       placeholder="Search name or admission number"
                     />
                   </label>
@@ -328,35 +403,74 @@ function TeacherStudentCommentsPage() {
                       Showing {filteredRows.length} of {rows.length} students
                     </p>
                   ) : null}
-                  <table className="w-full min-w-[860px] text-sm">
+                  {!currentMarks ? <p role="status" className="px-4 py-2 text-xs text-text-muted">Loading subject marks…</p> : null}
+                  {currentMarks?.error ? <p role="alert" className="px-4 py-2 text-xs text-error">{currentMarks.error}</p> : null}
+                  <table className="w-full text-sm">
                     <thead className="bg-surface-muted/40 text-left text-xs uppercase tracking-wide text-text-muted">
                       <tr>
-                        <th className="px-4 py-3">Student</th>
-                        <th className="px-4 py-3">Academic readiness</th>
-                        <th className="px-4 py-3">Overall performance</th>
-                        <th className="px-4 py-3">Grade</th>
-                        <th className="px-4 py-3">Comment</th>
-                        <th className="px-4 py-3 text-right">Action</th>
+                        <th scope="col" className="px-2 py-2 sm:px-3">Student</th>
+                        <th scope="col" className="px-2 py-2 text-center sm:px-3">Action</th>
+                        {subjectColumns.map((subject) => (
+                          <th key={subject.curriculum_subject_id} scope="col" className="min-w-16 px-2 py-2 sm:px-3 text-center">
+                            {subject.subject_name}
+                          </th>
+                        ))}
+                        <th className="px-2 py-2 sm:px-3">Academic readiness</th>
+                        <th className="px-2 py-2 sm:px-3">Overall performance</th>
+                        <th className="px-2 py-2 sm:px-3">Grade</th>
+                        <th className="px-2 py-2 sm:px-3">Comment</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {filteredRows.map((row) => {
+                      {visibleRows.map((row) => {
                         const canOpen = row.academic_ready || Boolean(row.comment);
                         return (
                           <tr key={row.student_id}>
-                            <td className="px-4 py-3"><p className="font-semibold text-text">{row.student_name || row.admission_number}</p><p className="text-xs text-text-muted">{row.admission_number}</p></td>
-                            <td className="px-4 py-3"><Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge></td>
-                            <td className="px-4 py-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
-                            <td className="px-4 py-3 text-text-soft">{row.overall_grade || "—"}</td>
-                            <td className="px-4 py-3">
-                              <Badge variant={statusVariant(row.comment_status)}>{titleCase(row.comment_status)}</Badge>
-                              {row.comment_status === "needs_review" ? <p className="mt-1 max-w-xs text-xs text-error">Performance or placement context changed after submission. Review and resubmit.</p> : null}
+                            <th scope="row" className="min-w-36 px-2 py-2 sm:px-3 text-left font-normal">
+                              <BroadsheetRosterIdentity
+                                name={row.student_name || row.admission_number}
+                                meta={row.admission_number}
+                                url={currentMarks?.value?.student_photo_urls?.[row.student_id]}
+                                studentId={row.student_id}
+                                classId={classId}
+                                sessionId={sessionId}
+                                termId={termId}
+                              />
+                            </th>
+                            <td className="whitespace-nowrap px-2 py-2 text-center sm:px-3">
+                              <Link
+                                to={`/teacher/student-comments/${row.student_id}/result?${returnScope}`}
+                                state={{ broadsheetSearch: studentSearch }}
+                                aria-label={`View result for ${row.student_name || row.admission_number}`}
+                                className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-semibold text-text hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                              >
+                                <FileText className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" /> View Result
+                              </Link>
                             </td>
-                            <td className="px-4 py-3 text-right">
-                              <Button type="button" size="small" variant="outline" disabled={!canOpen} onClick={() => openEditor(row)}>
-                                <FilePenLine className="h-4 w-4" />
-                                {row.comment ? "Review comment" : row.academic_ready ? "Write comment" : "Waiting for results"}
-                              </Button>
+                            {subjectColumns.map((subject) => {
+                              const mark = marks.get(`${row.student_id}:${subject.curriculum_subject_id}`);
+                              return (
+                                <td key={subject.curriculum_subject_id} className="px-2 py-2 sm:px-3 text-center text-text-soft">
+                                  {mark ? mark.score : <span aria-label="No locked mark">—</span>}
+                                </td>
+                              );
+                            })}
+                            <td className="px-2 py-2 sm:px-3"><Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge></td>
+                            <td className="px-2 py-2 sm:px-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
+                            <td className="px-2 py-2 sm:px-3 text-text-soft">{row.overall_grade || "—"}</td>
+                            <td className="px-2 py-2 sm:px-3">
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant={statusVariant(row.comment_status)}>{titleCase(row.comment_status)}</Badge>
+                                {canOpen && (
+                                  <Button type="button" size="icon" variant="outline"
+                                    aria-label={row.comment ? "Review comment" : "Write comment"}
+                                    title={row.comment ? "Review comment" : "Write comment"}
+                                    onClick={() => openEditor(row)}>
+                                    <FilePenLine className="h-4 w-4" aria-hidden="true" />
+                                  </Button>
+                                )}
+                              </div>
+                              {row.comment_status === "needs_review" ? <p className="mt-1 max-w-xs text-xs text-error">Performance or placement context changed after submission. Review and resubmit.</p> : null}
                             </td>
                           </tr>
                         );
@@ -365,6 +479,15 @@ function TeacherStudentCommentsPage() {
                   </table>
                 </div>
               )}
+              {pageCount > 1 ? (
+                <nav aria-label="Broadsheet pages" className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3">
+                  <span className="text-sm text-text-muted">Page {currentPage} of {pageCount}</span>
+                  <div className="flex gap-2">
+                    <Button type="button" variant="outline" size="small" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+                    <Button type="button" variant="outline" size="small" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
+                  </div>
+                </nav>
+              ) : null}
             </Card>
           </>
         )}

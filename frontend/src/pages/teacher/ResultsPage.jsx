@@ -12,6 +12,8 @@ import { SelectField } from "../../components/academic/AcademicSelectors";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { getErrorMessage } from "../../services/api";
+import { isTmaManaged } from "../../utils/tmaManagedScores.js";
+import { hybridCbtState } from "../../utils/hybridCbtState.js";
 import { buildManualScores, currentAcademicContext, loadAllItems, resultReadiness } from "./resultsWorkspace";
 
 const assignmentLabel = (assignment) =>
@@ -237,22 +239,31 @@ function ResultsPage() {
         const storedScore = part?.score;
         const examinable = component.is_examinable !== false;
         const locked = Boolean(result && result.status !== "draft");
+        if (isTmaManaged(part)) {
+          return (
+            <span className="inline-flex items-center gap-2 text-text-muted">
+              <LockKeyhole aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span>{storedScore ?? "–"} · Graded by TMA</span>
+            </span>
+          );
+        }
         if (component.is_hybrid) {
-          const theoryReady = part?.cbt_score != null && Number(part.theory_maximum_score) > 0;
+          const cbtState = hybridCbtState(part);
+          if (cbtState === "pending") return <span className="text-xs text-text-muted">Awaiting CBT sync</span>;
           return (
             <div className="space-y-1">
               <span className="block text-xs text-text-muted">
-                {part?.cbt_score != null ? `CBT ${part.cbt_score}/${part.cbt_maximum_score}` : "Awaiting CBT sync"}
+                CBT {part.cbt_score}/{part.cbt_maximum_score}
               </span>
-              {Number(part?.theory_maximum_score) === 0 ? (
+              {cbtState === "full" ? (
                 <span className="text-xs text-text-muted">Full CBT · no theory</span>
               ) : (
                 <input
                   aria-label={`${studentName(student)} ${component.name} theory score`}
-                  type="number" min="0" max={part?.theory_maximum_score || 0} step="0.01"
+                  type="number" min="0" max={part.theory_maximum_score} step="0.01"
                   value={draftScores[scoreKey(student.id, component.id)] ?? ""}
-                  disabled={!theoryReady || locked || savingStudentId === student.id}
-                  placeholder={theoryReady ? `Theory / ${part.theory_maximum_score}` : "Locked"}
+                  disabled={locked || savingStudentId === student.id}
+                  placeholder={`Theory / ${part.theory_maximum_score}`}
                   onChange={(event) => updateScore(student.id, component.id, event.target.value)}
                   className="h-9 w-full min-w-24 rounded-lg border border-border bg-background px-2 text-sm text-text disabled:bg-surface-muted disabled:text-text-muted"
                 />

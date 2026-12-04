@@ -132,7 +132,7 @@ const copy = {
   "student-comments": [
     "Support your class at report time",
     "If you are a class teacher, review academic performance and prepare student comments when results are ready.",
-    ["Your class", "Student comments", "Submission status"],
+    ["Class marks", "Student results", "Comment status"],
   ],
   "comment-templates": [
     "Keep useful wording handy",
@@ -185,9 +185,9 @@ export function tourContentForItem(
         ["Your assigned class", "Class roster", "Clear responsibility"],
       ],
       "student-comments": [
-        "Complete student comments",
-        "Review finalized performance and prepare the class-teacher comment used on each student's report card.",
-        ["Comment readiness", "Draft and review", "Final submission"],
+        "Review the class broadsheet",
+        "View locked marks across subjects, open an individual result, and prepare the class-teacher comment for each student.",
+        ["Class marks", "Student results", "Class-teacher comments"],
       ],
       "comment-templates": [
         "Save reusable comment wording",

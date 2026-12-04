@@ -61,6 +61,7 @@ async def test_create_assignment_initializes_exactly_one_revision(monkeypatch) -
     revision_add = AsyncMock()
     monkeypatch.setattr(mod.TMARevisionRepository, "add", revision_add)
     db = AsyncMock()
+    db.scalar.return_value = False
     created = await mod.TMAAssignmentService.create_assignment(
         db,
         actor=admin,
@@ -150,6 +151,9 @@ async def test_activation_publishes_revision_only_after_readiness(monkeypatch) -
     assignment = SimpleNamespace(
         id=_id(),
         tenant_id=admin.tenant_id,
+        academic_session_id=_id(),
+        academic_term_id=_id(),
+        assessment_component_id=_id(),
         status=TMAAssignmentStatus.DRAFT,
         activated_at=None,
         closes_at=datetime.now(timezone.utc) + timedelta(days=3),
@@ -174,6 +178,7 @@ async def test_activation_publishes_revision_only_after_readiness(monkeypatch) -
     monkeypatch.setattr(mod.TMARevisionRepository, "save", AsyncMock())
     monkeypatch.setattr(mod.TMAAssignmentRepository, "save", AsyncMock())
     db = AsyncMock()
+    db.scalar.return_value = False
     assignment.current_revision_number = 1
     result = await mod.TMALifecycleService.activate_assignment(
         db,

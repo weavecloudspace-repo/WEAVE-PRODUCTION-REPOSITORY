@@ -1,7 +1,15 @@
-import { ArrowLeft, ClipboardList, Plus } from "lucide-react";
+import { ArrowLeft, ClipboardList, LockKeyhole, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import {
+  loadAcademicResultPeriods,
+  resolveAcademicResultPeriod,
+  termForSession,
+  termsForSession,
+} from "./academicResultPeriods.js";
+import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
+import { formatAssessmentCell } from "../../utils/assessmentMatrix";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
@@ -11,6 +19,8 @@ import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
 import { curriculumService } from "../../services/curriculumService";
 import { getErrorMessage } from "../../services/api";
+import { isTmaManaged, tmaManagedComponentIds } from "../../utils/tmaManagedScores.js";
+import { hybridCbtState } from "../../utils/hybridCbtState.js";
 import { studentService } from "../../services/studentService";
 import {
   Input,
@@ -20,6 +30,7 @@ import {
 } from "./AcademicWorkspacePrimitives";
 import {
   assignmentsAvailableForEntry,
+  buildAdminComponentScores,
   buildResultSubjectOptions,
   componentScoresForAssignment,
   loadClassTeacherAssignments,
@@ -32,6 +43,7 @@ const BLANK_FORM = {
   teacher_assignment_id: "",
   component_scores: {},
   hybrid_parts: {},
+  tma_managed: new Set(),
   cbt_changes: {},
   correction_reasons: {},
 };
@@ -62,9 +74,6 @@ const assignmentLabel = (item) =>
 
 const readableTerm = (item) =>
   String(item?.display_name || item?.name || "No term").replaceAll("_", " ");
-
-const scoreValue = (value) =>
-  value === "" || value === null || value === undefined ? null : Number(value);
 
 const statusTitle = (status) =>
   ({ submitted: "Submit result", approved: "Approve result", locked: "Lock result" })[
@@ -127,7 +136,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     academic_session_id: searchParams.get("academic_session_id") || "",
     academic_term_id: searchParams.get("academic_term_id") || "",
     status: "",
-    subject_id: "",
+    subject_id: searchParams.get("subject_id") || "",
   }));
   const [form, setForm] = useState(BLANK_FORM);
   const [pendingAction, setPendingAction] = useState(null);
@@ -153,41 +162,30 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     setLoading(true);
     setError("");
     try {
-      const [sessionResponse, termResponse, classResponse, configResponse] =
+      const [{ sessions: nextSessions, terms: nextTerms }, classResponse, configResponse] =
         await Promise.all([
-          academicService.listSessions({ limit: 100 }),
-          academicService.listTerms({ limit: 100 }),
+          loadAcademicResultPeriods(academicService),
           classService.getClasses({ limit: 100, activeOnly: true }),
           academicService.getActiveAssessmentScheme().catch(() => null),
         ]);
 
-      const nextSessions = asItems(sessionResponse);
-      const nextTerms = asItems(termResponse);
       const nextClasses = asItems(classResponse);
-      const currentSession = nextSessions.find((item) => item.is_current) || nextSessions[0] || null;
-      const currentTerm =
-        nextTerms.find(
-          (item) =>
-            item.is_current &&
-            (!currentSession || item.academic_session_id === currentSession.id),
-        ) ||
-        nextTerms.find(
-          (item) => !currentSession || item.academic_session_id === currentSession.id,
-        ) ||
-        null;
+      const { session: currentSession, term: currentTerm } =
+        resolveAcademicResultPeriod(nextSessions, nextTerms);
 
       setSessions(nextSessions);
       setTerms(nextTerms);
       setClasses(nextClasses);
       setAssessmentConfig(configResponse || null);
-      setFilters((current) => ({
-        ...current,
-        class_id: current.class_id || nextClasses[0]?.id || "",
-        academic_session_id:
-          current.academic_session_id || currentSession?.id || nextSessions[0]?.id || "",
-        academic_term_id:
-          current.academic_term_id || currentTerm?.id || nextTerms[0]?.id || "",
-      }));
+      setFilters((current) => {
+        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, current);
+        return {
+          ...current,
+          class_id: current.class_id || nextClasses[0]?.id || "",
+          academic_session_id: session?.id || "",
+          academic_term_id: term?.id || "",
+        };
+      });
       onContextChange?.({ currentSession, currentTerm });
     } catch (requestError) {
       const message = getErrorMessage(requestError, "Could not load results workspace.");
@@ -424,12 +422,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   );
   const termOptions = useMemo(
     () =>
-      terms
-        .filter(
-          (item) =>
-            !filters.academic_session_id ||
-            item.academic_session_id === filters.academic_session_id,
-        )
+      termsForSession(terms, filters.academic_session_id)
         .map((item) => ({ value: item.id, label: readableTerm(item) })),
     [filters.academic_session_id, terms],
   );
@@ -489,6 +482,12 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const totalMaximum = limitsConfigured ? Number(assessmentConfig.total_maximum_score) : null;
 
   const updateFilters = (patch) => {
+    if ("academic_session_id" in patch || "academic_term_id" in patch) {
+      // Do not present the previous period's rows under the newly selected period.
+      resultsRequestVersion.current++;
+      setResults([]);
+      setResultTotal(0);
+    }
     setResultPage(0);
     setFilters((current) => ({ ...current, ...patch }));
     resetForm();
@@ -502,6 +501,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       return false;
     }
     for (const component of assessmentConfig.components) {
+      if (form.tma_managed.has(component.id)) continue;
       const part = form.hybrid_parts?.[component.id];
       const maximum = component.is_hybrid && part ? Number(part.theory_maximum_score) : Number(component.maximum_score);
       const value = form.component_scores?.[component.id];
@@ -543,22 +543,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         teacher_assignment_id: form.teacher_assignment_id,
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
-        component_scores: assessmentConfig.components.map((component) => {
-          if (!component.is_hybrid) return {
-            assessment_component_id: component.id,
-            score: scoreValue(form.component_scores?.[component.id]),
-          };
-          const part = form.hybrid_parts?.[component.id];
-          if (part?.cbt_score == null) return null;
-          const corrected = form.cbt_changes?.[component.id];
-          return {
-            assessment_component_id: component.id,
-            theory_score: scoreValue(form.component_scores?.[component.id]),
-            ...(corrected !== undefined && Number(corrected) !== Number(part.cbt_score)
-              ? { cbt_score: Number(corrected), correction_reason: form.correction_reasons?.[component.id]?.trim() }
-              : {}),
-          };
-        }).filter(Boolean),
+        component_scores: buildAdminComponentScores(assessmentConfig.components, form),
         status: "draft",
       });
       showSuccess(form.result_id ? "Draft result updated." : "Draft result created.");
@@ -591,6 +576,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
           component.is_hybrid ? (component.theory_score ?? "") : (component.score ?? ""),
         ]),
       ),
+      tma_managed: tmaManagedComponentIds(item),
       hybrid_parts: Object.fromEntries(
         (item.components || []).filter((component) => component.is_hybrid && component.cbt_score != null)
           .map((component) => [component.assessment_component_id, component]),
@@ -661,9 +647,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         label="Academic session"
         value={filters.academic_session_id}
         onChange={(value) => {
-          const nextTerm =
-            terms.find((item) => item.academic_session_id === value && item.is_current) ||
-            terms.find((item) => item.academic_session_id === value);
+          const nextTerm = termForSession(terms, value);
           updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
         }}
         options={sessionOptions}
@@ -731,6 +715,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                     teacher_assignment_id: "",
                     component_scores: {},
                     hybrid_parts: {},
+                    tma_managed: new Set(),
                     cbt_changes: {},
                     correction_reasons: {},
                   }));
@@ -751,6 +736,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                     component_scores: prior ? Object.fromEntries((prior.components || []).map((part) => [
                       part.assessment_component_id, part.is_hybrid ? (part.theory_score ?? "") : (part.score ?? ""),
                     ])) : componentScoresForAssignment(entryResults, assignment),
+                    tma_managed: tmaManagedComponentIds(prior),
                     hybrid_parts: prior ? Object.fromEntries((prior.components || [])
                       .filter((part) => part.is_hybrid && part.cbt_score != null)
                       .map((part) => [part.assessment_component_id, part])) : {},
@@ -800,10 +786,19 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {(assessmentConfig?.components || []).map((component) => {
                 const part = form.hybrid_parts?.[component.id];
+                if (form.tma_managed.has(component.id)) return (
+                  <div key={component.id} className="space-y-2 rounded-lg border border-border p-3">
+                    <p className="text-sm font-medium text-text">{component.name} · {form.component_scores?.[component.id] ?? "–"} / {component.maximum_score}</p>
+                    <p className="inline-flex items-center gap-2 text-xs text-text-muted">
+                      <LockKeyhole aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> Graded by TMA
+                    </p>
+                  </div>
+                );
+                const cbtState = hybridCbtState(part);
                 if (component.is_hybrid) return (
                   <div key={component.id} className="space-y-2 rounded-lg border border-border p-3">
                     <p className="text-sm font-medium text-text">{component.name} · Hybrid / {component.maximum_score}</p>
-                    {part?.cbt_score == null ? (
+                    {cbtState === "pending" ? (
                       <p className="text-xs text-text-muted">Awaiting student's CBT score synchronization</p>
                     ) : (
                       <>
@@ -822,7 +817,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                               ...current, correction_reasons: { ...current.correction_reasons, [component.id]: event.target.value },
                             }))} />
                         ) : null}
-                        {Number(part.theory_maximum_score) > 0 ? (
+                        {cbtState === "split" ? (
                           <Input label={`Theory (0–${part.theory_maximum_score})`} type="number"
                             min="0" max={part.theory_maximum_score} step="0.01"
                             value={form.component_scores?.[component.id] ?? ""}
@@ -889,9 +884,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
           label="Academic session"
           value={filters.academic_session_id}
           onChange={(value) => {
-            const nextTerm =
-              terms.find((item) => item.academic_session_id === value && item.is_current) ||
-              terms.find((item) => item.academic_session_id === value);
+            const nextTerm = termForSession(terms, value);
             updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
           }}
           options={sessionOptions}
@@ -995,6 +988,31 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   );
 }
 
+function renderInspectorAssessment(cell) {
+  const { component } = cell;
+  const showHybridParts = component.is_hybrid && component.cbt_score != null;
+  return (
+    <>
+      <span className="whitespace-nowrap font-semibold">{formatAssessmentCell(cell)}</span>
+      {showHybridParts ? (
+        <>
+          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+            CBT: {formatAssessmentCell({ score: component.cbt_score, maximum: component.cbt_maximum_score })}
+          </span>
+          {component.theory_maximum_score > 0 ? (
+            <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+              Theory: {formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })}
+            </span>
+          ) : null}
+        </>
+      ) : null}
+      {isTmaManaged(component) ? (
+        <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">Graded by TMA</span>
+      ) : null}
+    </>
+  );
+}
+
 function ResultInspector({ item, actions }) {
   return (
     <div className="overflow-hidden rounded-xl border border-border/70 bg-surface">
@@ -1010,22 +1028,18 @@ function ResultInspector({ item, actions }) {
       <div className="divide-y divide-border/70">
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Scores</p>
-          <dl className="mt-3 space-y-2 text-sm">
-            {(item.components || []).map((component) => (
-              <div key={component.assessment_component_id || component.name} className="flex justify-between gap-4">
-                <dt className="text-text-muted">{component.name}</dt>
-                <dd className="font-semibold text-text">{component.score ?? "–"}{component.maximum_score != null ? `/${component.maximum_score}` : ""}{component.is_hybrid && component.cbt_score != null ? ` (CBT ${component.cbt_score}/${component.cbt_maximum_score}${component.theory_maximum_score > 0 ? ` · Theory ${component.theory_score ?? "–"}/${component.theory_maximum_score}` : ""})` : ""}</dd>
-              </div>
-            ))}
-            <div className="flex justify-between gap-4 border-t border-border/70 pt-2">
-              <dt className="font-semibold text-text">Total</dt>
-              <dd className="font-semibold text-text">{item.total_score ?? "–"}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-text-muted">Grade</dt>
-              <dd className="font-semibold text-text">{item.grade || "Pending"}</dd>
-            </div>
-          </dl>
+          <div className="mt-3 min-w-0 overflow-hidden rounded-lg border border-border/70">
+            <AssessmentResultTable
+              lines={[item]}
+              caption="Result scores by assessment"
+              subject={(result) => result.subject_name || result.subject_code || "Subject"}
+              renderCell={renderInspectorAssessment}
+              trailingColumns={[
+                { label: "Total", render: (result) => result.total_score ?? "—" },
+                { label: "Grade", render: (result) => result.grade || "Pending" },
+              ]}
+            />
+          </div>
         </section>
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Actions</p>

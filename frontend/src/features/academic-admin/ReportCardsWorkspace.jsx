@@ -5,15 +5,27 @@ import {
   FilePlus2,
   FileText,
   MessageSquareWarning,
+  MoreHorizontal,
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import {
+  loadAcademicResultPeriods,
+  resolveAcademicResultPeriod,
+  termForSession,
+  termsForSession,
+} from "./academicResultPeriods.js";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
+import Dropdown from "../../components/ui/Dropdown";
 import Modal from "../../components/ui/Modal";
+import StudentReadinessConflictsModal from "./StudentReadinessConflictsModal";
+import "./reportReadinessTable.css";
+import ReportCardPreview from "../../components/shared/ReportCardPreview";
+import useReportCardPreview from "../../components/shared/useReportCardPreview";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
@@ -165,7 +177,8 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [principalTemplateId, setPrincipalTemplateId] = useState("");
   const [principalComment, setPrincipalComment] = useState("");
   const [generationSummary, setGenerationSummary] = useState(null);
-  const [previewCard, setPreviewCard] = useState(null);
+  const preview = useReportCardPreview("admin", { enabled: activeTab === "overview" });
+  const previewCard = preview.card;
   const [overrideState, setOverrideState] = useState(null);
   const [principalEditor, setPrincipalEditor] = useState(null);
   const [revisionTarget, setRevisionTarget] = useState(null);
@@ -196,41 +209,29 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     setLoading(true);
     setError("");
     try {
-      const [sessionResponse, termResponse, classResponse, templateResponse] =
+      const [{ sessions: nextSessions, terms: nextTerms }, classResponse, templateResponse] =
         await Promise.all([
-          academicService.listSessions({ limit: 100 }),
-          academicService.listTerms({ limit: 100 }),
+          loadAcademicResultPeriods(academicService),
           classService.getClasses({ limit: 100, activeOnly: false }),
           reportCommentService.listAdminTemplates({ include_archived: false }),
         ]);
-      const nextSessions = asItems(sessionResponse);
-      const nextTerms = asItems(termResponse);
       const nextClasses = asItems(classResponse);
-      const currentSession =
-        nextSessions.find((item) => item.is_current) || nextSessions[0] || null;
-      const currentTerm =
-        nextTerms.find(
-          (item) =>
-            item.is_current &&
-            (!currentSession || item.academic_session_id === currentSession.id),
-        ) ||
-        nextTerms.find(
-          (item) => !currentSession || item.academic_session_id === currentSession.id,
-        ) ||
-        null;
+      const { session: currentSession, term: currentTerm } =
+        resolveAcademicResultPeriod(nextSessions, nextTerms);
 
       setSessions(nextSessions);
       setTerms(nextTerms);
       setClasses(nextClasses);
       setTemplates(asItems(templateResponse).filter((item) => item.status === "active"));
-      setFilters((current) => ({
-        ...current,
-        class_id: current.class_id || nextClasses[0]?.id || "",
-        academic_session_id:
-          current.academic_session_id || currentSession?.id || nextSessions[0]?.id || "",
-        academic_term_id:
-          current.academic_term_id || currentTerm?.id || nextTerms[0]?.id || "",
-      }));
+      setFilters((current) => {
+        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, current);
+        return {
+          ...current,
+          class_id: current.class_id || nextClasses[0]?.id || "",
+          academic_session_id: session?.id || "",
+          academic_term_id: term?.id || "",
+        };
+      });
       onContextChange?.({ currentSession, currentTerm });
     } catch (requestError) {
       const message = getErrorMessage(requestError, "Could not load report-card setup.");
@@ -332,12 +333,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
   const termOptions = useMemo(
     () =>
-      terms
-        .filter(
-          (item) =>
-            !filters.academic_session_id ||
-            item.academic_session_id === filters.academic_session_id,
-        )
+      termsForSession(terms, filters.academic_session_id)
         .map((item) => ({ value: item.id, label: termLabel(item) })),
     [filters.academic_session_id, terms],
   );
@@ -362,6 +358,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
 
   const updateFilters = (patch) => {
+    if ("academic_session_id" in patch || "academic_term_id" in patch) {
+      // Do not present the previous period's rows under the newly selected period.
+      cardRequestVersion.current++;
+      setCards([]);
+      setCardTotal(0);
+    }
     setCardPage(0);
     setReadinessPage(0);
     setSelectedStudentId("");
@@ -458,23 +460,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     }
   };
 
-  const openPreview = async (card) => {
-    setSaving(`preview:${card.id}`);
-    try {
-      setPreviewCard(await reportCardService.getAdminReportCard(card.id));
-    } catch (requestError) {
-      showError(getErrorMessage(requestError, "Could not load report-card preview."));
-    } finally {
-      setSaving("");
-    }
-  };
-
   const publish = async (card) => {
     setSaving(card.id);
     try {
       await reportCardService.publishReportCard(card.id);
       showSuccess("Report card published as the current official version.");
-      setPreviewCard(null);
+      if (preview.cardId === card.id) preview.close();
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not publish report card."));
@@ -493,7 +484,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
           : `Replacement report draft v${replacement?.version || Number(card.version || 1) + 1} created.`,
       );
       setRevisionTarget(null);
-      setPreviewCard(null);
+      if (preview.cardId === card.id) preview.close();
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not create the replacement report draft."));
@@ -545,7 +536,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       });
       showSuccess("Principal comment updated on this draft.");
       setPrincipalEditor(null);
-      if (previewCard?.id === updated?.id) setPreviewCard(updated);
+      preview.updateCard(updated);
       await loadCards();
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not update the principal comment."));
@@ -560,8 +551,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         type="button"
         size="small"
         variant="outline"
-        disabled={saving === `preview:${card.id}`}
-        onClick={() => openPreview(card)}
+        onClick={() => preview.open(card.id)}
       >
         <Eye className="h-4 w-4" /> Preview
       </Button>
@@ -611,6 +601,29 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     </>
   );
 
+  const previewActions = (card) => (
+    <>
+      {card.status === "draft" && (
+        <>
+          <Button type="button" variant="outline" onClick={() => openPrincipalEditor(card)}>Edit principal comment</Button>
+          <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
+            Regenerate draft
+          </Button>
+          {!card.is_outdated && (
+            <Button type="button" variant="success" disabled={saving === card.id} onClick={() => publish(card)}>
+              <CheckCircle2 className="h-4 w-4" /> {saving === card.id ? "Publishing..." : "Publish official version"}
+            </Button>
+          )}
+        </>
+      )}
+      {card.status === "published" && !periodsWithDraft.has(cardPeriodKey(card)) && (
+        <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
+          Create editable revision
+        </Button>
+      )}
+    </>
+  );
+
   const contextSelectors = (
     <div className="grid gap-3 rounded-xl border border-border/70 bg-surface px-4 py-4 sm:grid-cols-3">
       <SelectControl
@@ -624,9 +637,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         label="Academic session"
         value={filters.academic_session_id}
         onChange={(value) => {
-          const nextTerm =
-            terms.find((item) => item.academic_session_id === value && item.is_current) ||
-            terms.find((item) => item.academic_session_id === value);
+          const nextTerm = termForSession(terms, value);
           updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
         }}
         options={sessionOptions}
@@ -654,7 +665,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     </div>
   );
 
-  if (error && !loading) {
+  if (!preview.cardId && error && !loading) {
     return (
       <WorkspacePanel title="Report cards unavailable">
         <p className="text-sm text-error">{error}</p>
@@ -851,86 +862,93 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   return (
     <>
-      <div className="mb-4 grid gap-3 rounded-xl border border-border/70 bg-surface px-4 py-4 sm:grid-cols-2 xl:grid-cols-5">
-        <SelectControl label="Class" value={filters.class_id} onChange={(value) => updateFilters({ class_id: value })} options={classOptions} required />
-        <SelectControl
-          label="Academic session"
-          value={filters.academic_session_id}
-          onChange={(value) => {
-            const nextTerm =
-              terms.find((item) => item.academic_session_id === value && item.is_current) ||
-              terms.find((item) => item.academic_session_id === value);
-            updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
-          }}
-          options={sessionOptions}
-          required
-        />
-        <SelectControl label="Academic term" value={filters.academic_term_id} onChange={(value) => updateFilters({ academic_term_id: value })} options={termOptions} required />
-        <SelectControl
-          label="Lifecycle"
-          value={filters.status}
-          onChange={(value) => updateFilters({ status: value })}
-          options={[
-            { value: "draft", label: "Draft" },
-            { value: "published", label: "Published" },
-            { value: "archived", label: "Archived" },
-          ]}
-          placeholder="All lifecycle states"
-          clearable
-        />
-        <SelectControl
-          label="Record state"
-          value={filters.record_state}
-          onChange={(value) => updateFilters({ record_state: value })}
-          options={[
-            { value: "current", label: "Current" },
-            { value: "outdated", label: "Outdated" },
-          ]}
-          placeholder="Current + outdated"
-          clearable
-        />
-      </div>
+      {preview.cardId ? (
+        <ReportCardPreview role="admin" card={previewCard} loading={preview.loading}
+          error={preview.error} onBack={preview.close}
+          actions={previewCard ? previewActions(previewCard) : null} />
+      ) : (
+        <>
+          <div className="mb-4 grid gap-3 rounded-xl border border-border/70 bg-surface px-4 py-4 sm:grid-cols-2 xl:grid-cols-5">
+            <SelectControl label="Class" value={filters.class_id} onChange={(value) => updateFilters({ class_id: value })} options={classOptions} required />
+            <SelectControl
+              label="Academic session"
+              value={filters.academic_session_id}
+              onChange={(value) => {
+                const nextTerm = termForSession(terms, value);
+                updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
+              }}
+              options={sessionOptions}
+              required
+            />
+            <SelectControl label="Academic term" value={filters.academic_term_id} onChange={(value) => updateFilters({ academic_term_id: value })} options={termOptions} required />
+            <SelectControl
+              label="Lifecycle"
+              value={filters.status}
+              onChange={(value) => updateFilters({ status: value })}
+              options={[
+                { value: "draft", label: "Draft" },
+                { value: "published", label: "Published" },
+                { value: "archived", label: "Archived" },
+              ]}
+              placeholder="All lifecycle states"
+              clearable
+            />
+            <SelectControl
+              label="Record state"
+              value={filters.record_state}
+              onChange={(value) => updateFilters({ record_state: value })}
+              options={[
+                { value: "current", label: "Current" },
+                { value: "outdated", label: "Outdated" },
+              ]}
+              placeholder="Current + outdated"
+              clearable
+            />
+          </div>
 
-      <RecordList
-        title={`Report cards${loading ? "" : ` (${cardTotal})`}`}
-        description="Drafts can be edited, regenerated and published. Published reports stay immutable; create an editable revision when corrections are required."
-        actions={
-          <Button type="button" onClick={() => selectView("generate")}>
-            <FilePlus2 className="h-4 w-4" /> Create report
-          </Button>
-        }
-        items={cards}
-        searchValue={cardSearch}
-        onSearchChange={(value) => { setCardPage(0); setCardSearch(value); }}
-        loading={loading}
-        emptyIcon={FileText}
-        emptyTitle="No report cards found"
-        emptyDescription="No generated report cards match the selected class, period and lifecycle filters."
-        recordLabel="Student report"
-        detailsLabel="Outcome"
-        renderTitle={(card) => card.student_name || card.admission_number || "Student"}
-        renderMeta={(card) => `${card.admission_number || "No admission number"} · Version ${card.version || 1}`}
-        renderDescription={(card) =>
-          `Performance ${formatPercent(card.average_score)} · Position ${
-            card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"
-          }${card.department_name ? ` · ${card.department_name}` : ""}`
-        }
-        renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
-        renderActions={rowActions}
-        renderInspector={(card) => <ReportInspector card={card} actions={rowActions(card)} />}
-      />
+          <RecordList
+            title={`Report cards${loading ? "" : ` (${cardTotal})`}`}
+            description="Drafts can be edited, regenerated and published. Published reports stay immutable; create an editable revision when corrections are required."
+            actions={
+              <Button type="button" onClick={() => selectView("generate")}>
+                <FilePlus2 className="h-4 w-4" /> Create report
+              </Button>
+            }
+            items={cards}
+            searchValue={cardSearch}
+            onSearchChange={(value) => { setCardPage(0); setCardSearch(value); }}
+            loading={loading}
+            emptyIcon={FileText}
+            emptyTitle="No report cards found"
+            emptyDescription="No generated report cards match the selected class, period and lifecycle filters."
+            recordLabel="Student report"
+            detailsLabel="Outcome"
+            renderTitle={(card) => card.student_name || card.admission_number || "Student"}
+            renderMeta={(card) => `${card.admission_number || "No admission number"} · Version ${card.version || 1}`}
+            renderDescription={(card) =>
+              `Performance ${formatPercent(card.average_score)} · Position ${
+                card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"
+              }${card.department_name ? ` · ${card.department_name}` : ""}`
+            }
+            renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
+            renderActions={rowActions}
+            renderInspector={(card) => <ReportInspector card={card} actions={rowActions(card)} />}
+          />
 
-      <div className="mt-4">
-        <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} />
-      </div>
+          <div className="mt-4">
+            <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} />
+          </div>
 
-      <OverrideModal
-        state={overrideState}
-        saving={saving === "override"}
-        onChange={setOverrideState}
-        onClose={() => setOverrideState(null)}
-        onSubmit={submitOverride}
-      />
+          <OverrideModal
+            state={overrideState}
+            saving={saving === "override"}
+            onChange={setOverrideState}
+            onClose={() => setOverrideState(null)}
+            onSubmit={submitOverride}
+          />
+
+        </>
+      )}
 
       <Modal
         open={Boolean(principalEditor)}
@@ -966,39 +984,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             </div>
           </form>
         ) : null}
-      </Modal>
-
-      <Modal
-        open={Boolean(previewCard)}
-        title="Report card preview"
-        description="The preview is rendered from the report snapshot. Passport photographs and signature blocks are intentionally excluded."
-        onClose={() => setPreviewCard(null)}
-        footer={
-          previewCard ? (
-            <div className="flex flex-wrap justify-end gap-2">
-              {previewCard.status === "draft" ? (
-                <Button type="button" variant="outline" onClick={() => openPrincipalEditor(previewCard)}>Edit principal comment</Button>
-              ) : null}
-              {previewCard.status === "draft" ? (
-                <Button type="button" variant="outline" disabled={saving === previewCard.id} onClick={() => setRevisionTarget(previewCard)}>
-                  Regenerate draft
-                </Button>
-              ) : null}
-              {previewCard.status === "published" && !periodsWithDraft.has(cardPeriodKey(previewCard)) ? (
-                <Button type="button" variant="outline" disabled={saving === previewCard.id} onClick={() => setRevisionTarget(previewCard)}>
-                  Create editable revision
-                </Button>
-              ) : null}
-              {previewCard.status === "draft" && !previewCard.is_outdated ? (
-                <Button type="button" variant="success" disabled={saving === previewCard.id} onClick={() => publish(previewCard)}>
-                  <CheckCircle2 className="h-4 w-4" /> {saving === previewCard.id ? "Publishing..." : "Publish official version"}
-                </Button>
-              ) : null}
-            </div>
-          ) : null
-        }
-      >
-        {previewCard ? <ReportSheet card={previewCard} /> : null}
       </Modal>
 
       <Modal
@@ -1088,11 +1073,78 @@ function ReportInspector({ card, actions }) {
   );
 }
 
-function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, onOverride }) {
+function ReadinessCardLabel({ children }) {
+  return <span aria-hidden="true" className="report-readiness-card-label text-xs font-semibold text-text-muted">{children}</span>;
+}
+
+function ReadinessRowMenu({ label, open, onOpenChange, actions }) {
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    // The shared floating menu is measured and positioned before it is visible.
+    const frame = requestAnimationFrame(() =>
+      menuRef.current?.querySelector('[role="menuitem"]')?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  const focusTrigger = () => triggerRef.current?.closest("button")?.focus({ preventScroll: true });
+
+  return (
+    <Dropdown
+      strategy="fixed"
+      align="right"
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={
+        <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0"
+          aria-label={`Readiness actions for ${label}`} aria-haspopup="menu" aria-expanded={open}>
+          <span ref={triggerRef}><MoreHorizontal className="h-5 w-5" aria-hidden="true" /></span>
+        </Button>
+      }
+    >
+      <div ref={menuRef} role="menu" aria-label={`Readiness actions for ${label}`}
+        onKeyDown={(event) => {
+          if (event.key === "Tab") {
+            onOpenChange(false);
+            focusTrigger();
+            return;
+          }
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const choices = [...event.currentTarget.querySelectorAll('[role="menuitem"]')];
+          const current = choices.indexOf(document.activeElement);
+          const next = event.key === "Home" ? 0
+            : event.key === "End" ? choices.length - 1
+              : (current + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+          choices[next]?.focus();
+        }}>
+        {actions.map(({ label: actionLabel, icon: Icon, warning, run }) => (
+          <button key={actionLabel} type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
+            className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-text hover:bg-surface-muted focus-visible:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            onClick={() => {
+              onOpenChange(false);
+              focusTrigger();
+              run();
+            }}>
+            <Icon className={`h-4 w-4 shrink-0 ${warning ? "text-warning" : "text-text-muted"}`} aria-hidden="true" />
+            {actionLabel}
+          </button>
+        ))}
+      </div>
+    </Dropdown>
+  );
+}
+
+export function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, onOverride }) {
+  const [conflictStudentId, setConflictStudentId] = useState(null);
+  const [actionStudentId, setActionStudentId] = useState(null);
+  const conflictStudent = rows.find((item) => item.student_id === conflictStudentId);
   return (
     <WorkspacePanel
       title="Student readiness"
-      description="This table is server-paginated. Search and page changes resolve only the requested student slice."
+      description="Check which students are ready to generate a report. Use the three-dot menu to view conflicts or override a comment."
       actions={
         <Input label="Search" value={query} placeholder="Student or admission number" onChange={(event) => onQuery(event.target.value)} />
       }
@@ -1102,42 +1154,89 @@ function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, on
       ) : rows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-text-muted">No students match this report context.</div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border/70">
-          <table className="w-full min-w-[1060px] text-left text-sm">
-            <thead className="bg-surface-muted/60 text-xs uppercase tracking-wide text-text-muted">
-              <tr>
-                <th className="px-4 py-3">Student</th>
-                <th className="px-4 py-3">Results</th>
-                <th className="px-4 py-3">Teacher comment</th>
-                <th className="px-4 py-3">Performance</th>
-                <th className="px-4 py-3">Grade</th>
-                <th className="px-4 py-3">Principal comment</th>
-                <th className="px-4 py-3">Readiness</th>
-                <th className="px-4 py-3">Report</th>
-                <th className="px-4 py-3 text-right">Action</th>
+        <div className="report-readiness-layout min-w-0 rounded-xl border border-border/70">
+          <table className="report-readiness-table w-full text-left text-sm" role="table" aria-label="Student report readiness">
+            <colgroup>
+              <col className="w-[20%]" />
+              <col className="w-[12%]" />
+              <col className="w-[14%]" />
+              <col className="w-[12%]" />
+              <col className="w-[12%]" />
+              <col className="w-[12%]" />
+              <col className="w-[18%]" />
+            </colgroup>
+            <thead className="bg-surface-muted/60 text-xs uppercase tracking-wide text-text-muted" role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Student</th>
+                <th role="columnheader" scope="col">Results</th>
+                <th role="columnheader" scope="col">Teacher comment</th>
+                <th role="columnheader" scope="col">Performance / grade</th>
+                <th role="columnheader" scope="col">Principal comment</th>
+                <th role="columnheader" scope="col">Report</th>
+                <th role="columnheader" scope="col">Readiness / actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border/70">
+            <tbody className="divide-y divide-border/70" role="rowgroup">
               {rows.map((item) => {
                 const canOverride = ["missing", "needs_review"].includes(item.teacher_comment_status);
                 return (
-                  <tr key={item.student_id}>
-                    <td className="px-4 py-3"><p className="font-semibold text-text">{item.student_name || "Student"}</p><p className="text-xs text-text-muted">{item.admission_number}</p></td>
-                    <td className="px-4 py-3"><StatusBadge value={item.results_readiness} /><p className="mt-1 text-xs text-text-muted">{item.submitted_count}/{item.expected_count} locked</p>{item.missing_subject_names?.length ? <p className="mt-1 max-w-52 text-xs text-error">Missing: {item.missing_subject_names.join(", ")}</p> : null}</td>
-                    <td className="px-4 py-3"><StatusBadge value={item.teacher_comment_status} /></td>
-                    <td className="px-4 py-3 font-semibold text-text">{formatPercent(item.performance_percentage)}</td>
-                    <td className="px-4 py-3 font-semibold text-text">{item.overall_grade || "–"}</td>
-                    <td className="px-4 py-3"><StatusBadge value={item.principal_comment_status} /></td>
-                    <td className="px-4 py-3"><StatusBadge value={item.report_readiness} /></td>
-                    <td className="px-4 py-3">{item.report_card_id ? <div className="flex flex-wrap gap-1.5"><StatusBadge value={item.is_outdated ? "outdated" : item.report_card_status} /><Badge variant="default">v{item.report_card_version || 1}</Badge></div> : <span className="text-text-muted">Not generated</span>}</td>
-                    <td className="px-4 py-3 text-right">
-                      {canOverride ? (
-                        <Button type="button" size="small" variant="outline" onClick={() => onOverride(item)}><MessageSquareWarning className="h-4 w-4" /> Override</Button>
-                      ) : item.report_readiness === "waiting_for_results" ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-warning"><TriangleAlert className="h-4 w-4" /> Resolve results</span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-success"><CheckCircle2 className="h-4 w-4" /> Ready</span>
-                      )}
+                  <tr key={item.student_id} role="row">
+                    <td role="cell" className="report-readiness-student">
+                      <p className="font-semibold text-text">{item.student_name || "Student"}</p>
+                      <p className="text-xs text-text-muted">{item.admission_number}</p>
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Results</ReadinessCardLabel>
+                      <StatusBadge value={item.results_readiness} />
+                      <p className="mt-1 whitespace-nowrap text-xs text-text-muted">{item.submitted_count}/{item.expected_count} locked</p>
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Teacher comment</ReadinessCardLabel>
+                      <StatusBadge value={item.teacher_comment_status} />
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Performance / grade</ReadinessCardLabel>
+                      <p className="font-semibold text-text">{formatPercent(item.performance_percentage)}</p>
+                      {item.overall_grade && <p className="text-xs text-text-muted">Grade {item.overall_grade}</p>}
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Principal comment</ReadinessCardLabel>
+                      <StatusBadge value={item.principal_comment_status} />
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Report</ReadinessCardLabel>
+                      {item.report_card_id ? (
+                        <div className="flex flex-wrap gap-1.5"><StatusBadge value={item.is_outdated ? "outdated" : item.report_card_status} /><Badge variant="default">v{item.report_card_version || 1}</Badge></div>
+                      ) : <span className="text-text-muted">Not generated</span>}
+                    </td>
+                    <td role="cell" className="report-readiness-actions">
+                      <ReadinessCardLabel>Readiness / actions</ReadinessCardLabel>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="min-w-0" title={humanize(item.report_readiness)}>
+                          <StatusBadge value={item.report_readiness} />
+                        </div>
+                        {(item.report_readiness !== "ready" || canOverride) && (
+                          <ReadinessRowMenu
+                            label={studentLabel(item)}
+                            open={actionStudentId === item.student_id}
+                            onOpenChange={(open) => setActionStudentId((current) =>
+                              open ? item.student_id : current === item.student_id ? null : current)}
+                            actions={[
+                              ...(item.report_readiness !== "ready" ? [{
+                                label: "View conflicts",
+                                icon: TriangleAlert,
+                                warning: true,
+                                run: () => setConflictStudentId(item.student_id),
+                              }] : []),
+                              ...(canOverride ? [{
+                                label: "Override",
+                                icon: MessageSquareWarning,
+                                run: () => onOverride(item),
+                              }] : []),
+                            ]}
+                          />
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1147,6 +1246,7 @@ function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, on
         </div>
       )}
       <div className="mt-4"><Pager page={page} total={total} pageSize={READINESS_PAGE_SIZE} onPage={onPage} /></div>
+      <StudentReadinessConflictsModal row={conflictStudent} onClose={() => setConflictStudentId(null)} />
     </WorkspacePanel>
   );
 }
@@ -1172,89 +1272,6 @@ function OverrideModal({ state, saving, onChange, onClose, onSubmit }) {
       ) : null}
     </Modal>
   );
-}
-
-function ReportSheet({ card }) {
-  const className = [card.class_name, card.class_arm].filter(Boolean).join(" ") || "–";
-  return (
-    <article className="mx-auto max-w-5xl overflow-hidden rounded-2xl border border-border bg-white text-slate-900 shadow-sm">
-      <header className="border-b border-slate-200 px-6 py-6 text-center sm:px-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.25em] text-slate-500">Academic performance report</p>
-        <h2 className="mt-2 text-2xl font-bold">{card.school_name || "School Report Card"}</h2>
-        {card.school_address ? <p className="mt-1 text-sm text-slate-500">{card.school_address}</p> : null}
-        <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm text-slate-600">
-          <span>{card.academic_session_name || "Academic session"}</span>
-          <span>•</span>
-          <span>{humanize(card.academic_term_name, "Academic term")}</span>
-          <span>•</span>
-          <span>Version {card.version || 1}</span>
-        </div>
-      </header>
-
-      <section className="grid gap-x-6 gap-y-3 border-b border-slate-200 bg-slate-50 px-6 py-5 text-sm sm:grid-cols-2 lg:grid-cols-4 sm:px-8">
-        <ReportDatum label="Student" value={card.student_name || "–"} />
-        <ReportDatum label="Admission number" value={card.admission_number || "–"} />
-        <ReportDatum label="Class" value={className} />
-        <ReportDatum label="Department" value={card.department_name || "General"} />
-      </section>
-
-      <section className="overflow-x-auto px-6 py-6 sm:px-8">
-        <table className="w-full min-w-[760px] border-collapse text-sm">
-          <thead>
-            <tr className="border-y border-slate-300 bg-slate-100 text-left text-xs uppercase tracking-wide text-slate-600">
-              <th className="px-3 py-3">Subject</th>
-              <th className="px-3 py-3">Assessment</th>
-              <th className="px-3 py-3 text-right">Total</th>
-              <th className="px-3 py-3">Grade</th>
-              <th className="px-3 py-3">Remark</th>
-              <th className="px-3 py-3">Teacher</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {(card.lines || []).map((line) => (
-              <tr key={line.id || line.subject_id}>
-                <td className="px-3 py-3 font-semibold">{line.subject_name}</td>
-                <td className="px-3 py-3 text-slate-600">
-                  {(line.components || []).length
-                    ? (line.components || [])
-                        .map((component) => `${component.name}: ${component.score}/${component.maximum_score}`)
-                        .join(" · ")
-                    : "–"}
-                </td>
-                <td className="px-3 py-3 text-right font-semibold">{line.total_score}</td>
-                <td className="px-3 py-3 font-semibold">{line.grade || "–"}</td>
-                <td className="px-3 py-3 text-slate-600">{line.remark || "–"}</td>
-                <td className="px-3 py-3 text-slate-600">{line.teacher_name || "–"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
-      <section className="grid gap-3 border-y border-slate-200 bg-slate-50 px-6 py-5 sm:grid-cols-3 sm:px-8">
-        <ReportMetric label="Overall performance" value={formatPercent(card.average_score)} />
-        <ReportMetric label="Class position" value={card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"} />
-        <ReportMetric label="Class teacher" value={card.class_teacher_name || "Not assigned"} />
-      </section>
-
-      <section className="grid gap-5 px-6 py-6 sm:grid-cols-2 sm:px-8">
-        <ReportComment label="Class teacher comment" value={card.class_teacher_comment || "No comment recorded."} />
-        <ReportComment label="Principal comment" value={card.principal_comment || "No comment recorded."} />
-      </section>
-    </article>
-  );
-}
-
-function ReportDatum({ label, value }) {
-  return <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 font-semibold text-slate-900">{value}</p></div>;
-}
-
-function ReportMetric({ label, value }) {
-  return <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-center"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 text-lg font-bold text-slate-900">{value}</p></div>;
-}
-
-function ReportComment({ label, value }) {
-  return <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-2 whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700">{value}</p></div>;
 }
 
 export default ReportCardsWorkspace;

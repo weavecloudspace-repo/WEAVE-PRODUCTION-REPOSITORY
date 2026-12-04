@@ -4,7 +4,11 @@ const queryString = (params = {}) => {
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== "") {
-      query.set(key, String(value));
+      if (Array.isArray(value)) {
+        value.forEach((item) => query.append(key, String(item)));
+      } else {
+        query.set(key, String(value));
+      }
     }
   });
   const value = query.toString();
@@ -32,8 +36,16 @@ export const reportCommentService = {
   deleteAdminTemplate: (templateId) =>
     api.delete(`/tenant-admin/academic/comment-templates/${templateId}`),
 
-  listTeacherStudentComments: (params) =>
-    api.get(`/teachers/me/student-comments${queryString(params)}`),
+  listTeacherStudentComments: (params, options) =>
+    api.get(`/teachers/me/student-comments${queryString(params)}`, options),
+  getTeacherBroadsheet: (params, options) =>
+    api.get(`/teachers/me/student-comments/broadsheet${queryString(params)}`, options),
+  getTeacherBroadsheetPassports: (params, options) =>
+    api.get(`/teachers/me/student-comments/broadsheet/passports${queryString(params)}`, {
+      ...options, cache: "no-store",
+    }),
+  getTeacherBroadsheetStudent: (studentId, params, options) =>
+    api.get(`/teachers/me/student-comments/broadsheet/${encodeURIComponent(studentId)}${queryString(params)}`, options),
   saveTeacherCommentDraft: (studentId, payload) =>
     api.put(`/teachers/me/student-comments/${studentId}/draft`, payload),
   submitTeacherComment: (studentId, payload) =>

@@ -22,10 +22,13 @@ from app.modules.student_academics.service import StudentAcademicService
 from app.modules.student_academics.teacher_result_service import TeacherResultService
 from app.modules.students.repository import StudentEnrollmentRepository, StudentRepository
 from app.modules.teachers.models import TeacherMembership
+from app.modules.tenant_admins.models import TenantAdmin
+from app.modules.tma.academic_guard import TMAAcademicGuard
 
 
 @pytest.fixture
 def context(monkeypatch):
+    monkeypatch.setattr(TMAAcademicGuard, "lock", AsyncMock())
     tenant_id = uuid4()
     teacher = TeacherMembership(id=uuid4(), tenant_id=tenant_id)
     session = SimpleNamespace(
@@ -272,3 +275,121 @@ async def test_teacher_cannot_edit_another_teachers_assignment(monkeypatch, cont
             teacher=context.teacher,
             payload=payload,
         )
+
+
+@pytest.mark.parametrize("actor_kind", ["teacher", "admin"])
+@pytest.mark.parametrize("new_score", [None, Decimal("1")])
+@pytest.mark.asyncio
+async def test_results_cannot_clear_or_overwrite_a_tma_zero(
+    monkeypatch, context, actor_kind, new_score
+):
+    mark = SimpleNamespace(id=uuid4(), score=Decimal("0"))
+    existing = SimpleNamespace(status=AcademicResultStatus.DRAFT)
+    monkeypatch.setattr(
+        StudentAcademicRepository, "get_result_by_scope", AsyncMock(return_value=existing)
+    )
+    monkeypatch.setattr(
+        StudentAcademicRepository,
+        "list_result_component_scores",
+        AsyncMock(return_value=[(context.manual_component, mark)]),
+    )
+    service_module = "teacher_result_service" if actor_kind == "teacher" else "service"
+    lookup = AsyncMock(return_value={mark.id})
+    monkeypatch.setattr(
+        f"app.modules.student_academics.{service_module}.tma_managed_score_ids", lookup
+    )
+    write = AsyncMock()
+    monkeypatch.setattr(StudentAcademicRepository, "replace_result_scores", write)
+    db = AsyncMock()
+    payload = StudentSubjectResultUpsert(
+        student_id=context.student.id,
+        teacher_assignment_id=context.assignment.id,
+        academic_session_id=context.session.id,
+        academic_term_id=context.term.id,
+        component_scores=[
+            {"assessment_component_id": context.manual_component.id, "score": new_score}
+        ],
+        status=AcademicResultStatus.DRAFT,
+    )
+    with pytest.raises(ForbiddenException, match="graded by TMA"):
+        if actor_kind == "teacher":
+            await TeacherResultService.upsert_manual_scores(
+                db, teacher=context.teacher, payload=payload
+            )
+        else:
+            await StudentAcademicService.upsert_student_result(
+                db, TenantAdmin(id=uuid4(), tenant_id=context.tenant_id), payload
+            )
+    lookup.assert_awaited_once_with(db, context.tenant_id, {mark.id})
+    write.assert_not_awaited()
+
+
+@pytest.mark.parametrize("actor_kind", ["teacher", "admin"])
+@pytest.mark.parametrize("echo_unchanged", [False, True])
+@pytest.mark.asyncio
+async def test_saving_other_ca_preserves_the_tma_mark(
+    monkeypatch, context, actor_kind, echo_unchanged
+):
+    tma_component = SimpleNamespace(
+        id=uuid4(), name="TMA", maximum_score=Decimal("20"), is_examinable=False
+    )
+    context.manual_component.maximum_score = Decimal("20")
+    monkeypatch.setattr(
+        AssessmentRepository,
+        "list_components",
+        AsyncMock(return_value=[context.exam_component, tma_component, context.manual_component]),
+    )
+    mark = SimpleNamespace(id=uuid4(), score=Decimal("0"))
+    result = SimpleNamespace(
+        id=uuid4(),
+        tenant_id=context.tenant_id,
+        assessment_scheme_id=context.scheme.id,
+        status=AcademicResultStatus.DRAFT,
+    )
+    monkeypatch.setattr(
+        StudentAcademicRepository, "get_result_by_scope", AsyncMock(return_value=result)
+    )
+    monkeypatch.setattr(
+        StudentAcademicRepository,
+        "list_result_component_scores",
+        AsyncMock(return_value=[(tma_component, mark)]),
+    )
+    lookup = AsyncMock(return_value={mark.id})
+    module = "teacher_result_service" if actor_kind == "teacher" else "service"
+    monkeypatch.setattr(f"app.modules.student_academics.{module}.tma_managed_score_ids", lookup)
+    monkeypatch.setattr(StudentAcademicRepository, "upsert_result", AsyncMock(return_value=result))
+    replace = AsyncMock()
+    monkeypatch.setattr(StudentAcademicRepository, "replace_result_scores", replace)
+    monkeypatch.setattr(StudentAcademicService, "_record_academic_lifecycle", AsyncMock())
+    monkeypatch.setattr(
+        StudentAcademicService, "_build_result_response", AsyncMock(return_value=result)
+    )
+    scores = [{"assessment_component_id": context.manual_component.id, "score": 9}]
+    if echo_unchanged:
+        scores.append({"assessment_component_id": tma_component.id, "score": 0})
+    payload = StudentSubjectResultUpsert(
+        student_id=context.student.id,
+        teacher_assignment_id=context.assignment.id,
+        academic_session_id=context.session.id,
+        academic_term_id=context.term.id,
+        component_scores=scores,
+        status=AcademicResultStatus.DRAFT,
+    )
+    db = SimpleNamespace(flush=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock(), info={})
+    if actor_kind == "teacher":
+        await TeacherResultService.upsert_manual_scores(
+            db, teacher=context.teacher, payload=payload
+        )
+    else:
+        await StudentAcademicService.upsert_student_result(
+            db, TenantAdmin(id=uuid4(), tenant_id=context.tenant_id), payload
+        )
+    replace.assert_awaited_once_with(
+        db,
+        result,
+        {
+            tma_component.id: Decimal("0"),
+            context.manual_component.id: Decimal("9"),
+        },
+    )
+    assert result.total_score == Decimal("9")

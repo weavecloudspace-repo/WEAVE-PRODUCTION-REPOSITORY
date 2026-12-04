@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import Button from "./Button";
 import { cn } from "../../utils/cn";
@@ -94,6 +94,8 @@ function Modal({
   showClose = true,
   placement = "responsive",
 }) {
+  const titleId = useId();
+  const descriptionId = useId();
   const panelRef = useRef(null);
   const previouslyFocusedRef = useRef(null);
   const [visualViewportRect, setVisualViewportRect] = useState(
@@ -234,6 +236,8 @@ function Modal({
         data-modal-panel="true"
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
           "flex min-h-0 min-w-0 w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface animate-fadein",
@@ -250,9 +254,9 @@ function Modal({
           className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4"
         >
           <div className="min-w-0">
-            <h2 className="break-words text-lg font-semibold">{title}</h2>
+            <h2 id={titleId} className="break-words text-lg font-semibold">{title}</h2>
             {description && (
-              <p className="mt-1 text-sm text-text-muted">{description}</p>
+              <p id={descriptionId} className="mt-1 text-sm text-text-muted">{description}</p>
             )}
           </div>
           {showClose && onClose && (

@@ -37,7 +37,7 @@ class LocalMediaStorage:
 
         target_path = (self.storage_root / cleaned_key).resolve()
 
-        if not str(target_path).startswith(str(self.storage_root)):
+        if not target_path.is_relative_to(self.storage_root):
             raise ValueError("Invalid object key path.")
 
         return target_path
@@ -106,3 +106,11 @@ class LocalMediaStorage:
         """
 
         return self._build_public_url(object_key)
+
+    async def read_object(self, *, object_key: str, max_bytes: int) -> bytes:
+        target_path = self._get_absolute_path(object_key)
+        async with aiofiles.open(target_path, "rb") as file_obj:
+            data = await file_obj.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ValueError("Stored object exceeds allowed size.")
+        return data

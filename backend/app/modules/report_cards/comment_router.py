@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
+from app.modules.report_cards.broadsheet_service import TeacherBroadsheetService
 from app.modules.report_cards.comment_audit_service import TeacherCommentAuditService
 from app.modules.report_cards.comment_models import CommentTemplateOwnerType
 from app.modules.report_cards.comment_schemas import (
@@ -16,6 +17,9 @@ from app.modules.report_cards.comment_schemas import (
     CommentTemplateListResponse,
     CommentTemplateResponse,
     CommentTemplateUpdate,
+    TeacherBroadsheetPassportsResponse,
+    TeacherBroadsheetResponse,
+    TeacherBroadsheetStudentResult,
     TeacherCommentDashboardSummary,
     TeacherCommentOverrideRequest,
     TeacherCommentOverrideResponse,
@@ -182,6 +186,74 @@ async def list_teacher_student_comments(
         class_id=class_id,
         academic_session_id=academic_session_id,
         academic_term_id=academic_term_id,
+    )
+
+
+@teacher_comment_router.get("/broadsheet", response_model=TeacherBroadsheetResponse)
+async def teacher_broadsheet(
+    db: DbSession,
+    response: Response,
+    current_teacher: CurrentTeacher,
+    student_ids: Annotated[list[UUID], Query(min_length=1, max_length=50)],
+    class_id: UUID = Query(...),
+    academic_session_id: UUID = Query(...),
+    academic_term_id: UUID = Query(...),
+) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await TeacherBroadsheetService.read(
+        db,
+        teacher=current_teacher,
+        class_id=class_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        student_ids=student_ids,
+    )
+
+
+@teacher_comment_router.get(
+    "/broadsheet/passports", response_model=TeacherBroadsheetPassportsResponse
+)
+async def teacher_broadsheet_passports(
+    db: DbSession,
+    response: Response,
+    current_teacher: CurrentTeacher,
+    student_ids: Annotated[list[UUID], Query(min_length=1, max_length=6)],
+    class_id: UUID = Query(...),
+    academic_session_id: UUID = Query(...),
+    academic_term_id: UUID = Query(...),
+) -> TeacherBroadsheetPassportsResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return await TeacherBroadsheetService.read_passports(
+        db,
+        teacher=current_teacher,
+        class_id=class_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        student_ids=student_ids,
+    )
+
+
+@teacher_comment_router.get(
+    "/broadsheet/{student_id}", response_model=TeacherBroadsheetStudentResult
+)
+async def teacher_broadsheet_student(
+    student_id: UUID,
+    db: DbSession,
+    response: Response,
+    current_teacher: CurrentTeacher,
+    class_id: UUID = Query(...),
+    academic_session_id: UUID = Query(...),
+    academic_term_id: UUID = Query(...),
+) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await TeacherBroadsheetService.read(
+        db,
+        teacher=current_teacher,
+        class_id=class_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        student_id=student_id,
     )
 
 

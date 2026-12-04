@@ -25,6 +25,7 @@ import TmaAIComposer from "./TmaAIComposer";
 import TmaQuestionEditor from "./TmaQuestionEditor";
 import TmaQuestionList from "./TmaQuestionList";
 import TmaDeadlinePicker from "./TmaDeadlinePicker";
+import TmaRecordedMarks from "./TmaRecordedMarks";
 import TmaReconciliationPanel from "./TmaReconciliationPanel";
 
 const field =
@@ -58,6 +59,7 @@ function Configuration({
   busy,
   scopeEditable = false,
   isAdmin = false,
+  recordedMarksConflict = null,
 }) {
   const [level, setLevel] = useState(assignment?.academic_level_id || "");
   const [subject, setSubject] = useState(
@@ -182,6 +184,9 @@ function Configuration({
       <p className="text-xs leading-5 text-text-muted">
         Only non-examinable, non-hybrid assessment components are available.
       </p>
+      {recordedMarksConflict?.assessment_component_id === component && (
+        <TmaRecordedMarks context={recordedMarksConflict} isAdmin={isAdmin} />
+      )}
       {isAdmin && assignment?.status !== "closed" && (
         <div className="rounded-xl border border-border bg-surface-muted/40 p-4 space-y-2">
           <Select
@@ -267,6 +272,7 @@ export default function TmaPage({ role }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState(null);
+  const [recordedMarksConflict, setRecordedMarksConflict] = useState(null);
   const [draft, setDraft] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [leaveTarget, setLeaveTarget] = useState(null);
@@ -531,14 +537,22 @@ export default function TmaPage({ role }) {
       controller.abort();
     };
   }, [assignmentId, tab, debouncedSubmissionQuery, participation, classFilter, reportOffset, showError]);
-  const run = async (fn, message = "") => {
+  const run = async (fn, message = "", marksContext = null) => {
+    if (marksContext) setRecordedMarksConflict(null);
     setBusy(true);
     try {
       await fn();
       listCache.current.clear();
       if (message) showSuccess(message);
     } catch (e) {
-      showError(getErrorMessage(e));
+      if (marksContext && e?.response?.data?.code === "TMA_COMPONENT_HAS_RECORDED_MARKS") {
+        setRecordedMarksConflict({
+          ...marksContext,
+          message: getErrorMessage(e, "This component already has recorded marks for this term."),
+        });
+      } else {
+        showError(getErrorMessage(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -1245,7 +1259,7 @@ export default function TmaPage({ role }) {
           title={
             dialog === "create" ? "Create assignment" : "Assignment settings"
           }
-          onClose={() => !busy && setDialog(null)}
+          onClose={() => { if (!busy) { setRecordedMarksConflict(null); setDialog(null); } }}
         >
           {config && (
             <Configuration
@@ -1258,6 +1272,7 @@ export default function TmaPage({ role }) {
               config={config}
               assignment={dialog === "settings" ? assignment : null}
               busy={busy}
+              recordedMarksConflict={recordedMarksConflict}
               onSave={(body) =>
                 run(async () => {
                   if (dialog === "settings") {
@@ -1271,7 +1286,7 @@ export default function TmaPage({ role }) {
                     setDialog(null);
                     navigate(`${base}/${a.id}`);
                   }
-                })
+                }, "", body.assessment_component_id ? body : null)
               }
             />
           )}
@@ -1307,7 +1322,7 @@ export default function TmaPage({ role }) {
               zeroExempt: "Exempt student from missed-deadline zero?",
             }[dialog] || "Confirm"
           }
-          onClose={() => !busy && setDialog(null)}
+          onClose={() => { if (!busy) { setRecordedMarksConflict(null); setDialog(null); } }}
         >
           <div className="space-y-4">
             <p className="text-sm text-text-muted">
@@ -1329,6 +1344,9 @@ export default function TmaPage({ role }) {
                 }[dialog]
               }
             </p>
+            {dialog === "activate" && recordedMarksConflict && (
+              <TmaRecordedMarks context={recordedMarksConflict} isAdmin={role === "admin"} />
+            )}
             {dialog === "reopen" && (
               <label className="grid gap-2 text-sm">
                 New submission deadline
@@ -1421,7 +1439,7 @@ export default function TmaPage({ role }) {
                   }[dialog]);
                   setDialog(null);
                   await load();
-                })
+                }, "", dialog === "activate" ? assignment : null)
               }
             >
               {dialog === "deleteAssignment" ? "Delete assignment permanently" : "Confirm"}

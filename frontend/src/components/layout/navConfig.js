@@ -208,7 +208,7 @@ export const navGroups = {
           requiresClassTeacher: true,
         },
         {
-          label: "Student Comments",
+          label: "Broadsheet",
           to: "/teacher/student-comments",
           icon: ClipboardList,
           requiresClassTeacher: true,

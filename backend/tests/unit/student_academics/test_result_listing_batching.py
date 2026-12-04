@@ -299,3 +299,50 @@ async def test_batch_and_single_response_preserve_hybrid_scores(monkeypatch):
     assert batch.components[0].theory_score == Decimal("15")
     assert batch.components[0].theory_maximum_score == Decimal("20")
     assert batch.components[0].is_complete is True
+
+
+@pytest.mark.parametrize("page_size", [1, 50])
+@pytest.mark.asyncio
+async def test_scored_results_resolve_tma_provenance_once_for_the_whole_page(
+    monkeypatch, page_size
+):
+    actor = TenantAdmin(id=uuid4(), tenant_id=uuid4())
+    rows = [_result(actor.tenant_id) for _ in range(page_size)]
+    component = SimpleNamespace(
+        id=uuid4(),
+        name="CA1",
+        code="CA1",
+        position=1,
+        maximum_score=Decimal("20"),
+        is_hybrid=False,
+    )
+    scores = [SimpleNamespace(id=uuid4(), score=Decimal("0")) for _ in rows]
+    data = {row.id: [(component, score)] for row, score in zip(rows, scores, strict=True)}
+    query_result = MagicMock()
+    query_result.scalars.return_value = [scores[0].id]
+    db = SimpleNamespace(execute=AsyncMock(return_value=query_result))
+    monkeypatch.setattr(
+        StudentAcademicRepository, "list_results", AsyncMock(return_value=(rows, len(rows)))
+    )
+    monkeypatch.setattr(
+        StudentAcademicRepository,
+        "list_result_component_scores_batch",
+        AsyncMock(return_value=data),
+    )
+    monkeypatch.setattr(AssessmentRepository, "get_schemes_by_id", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        StudentAcademicRepository, "get_result_listing_metadata", AsyncMock(return_value={})
+    )
+
+    response, _ = await StudentAcademicService.list_results(db, actor, limit=page_size)
+
+    db.execute.assert_awaited_once()
+    sql = db.execute.await_args.args[0]
+    parameters = list(sql.compile().params.values())
+    assert actor.tenant_id in parameters
+    assert set(next(value for value in parameters if isinstance(value, list))) == {
+        score.id for score in scores
+    }
+    assert "score_reversed_at IS NULL" in str(sql)
+    assert response[0].components[0].is_tma_managed is True
+    assert not any(row.components[0].is_tma_managed for row in response[1:])

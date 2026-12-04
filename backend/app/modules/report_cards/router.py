@@ -18,6 +18,11 @@ from app.modules.report_cards.principal_comment_policy import (
 )
 from app.modules.report_cards.print_service import ReportCardPrintService
 from app.modules.report_cards.repository import ReportCardRepository
+from app.modules.report_cards.report_media import (
+    ReportMediaKind,
+    read_report_media,
+    resolve_report_student_passport_url,
+)
 from app.modules.report_cards.schemas import (
     ReportCardListResponse,
     ReportCardPrincipalCommentUpdate,
@@ -76,6 +81,28 @@ async def _brand_card(
 ) -> ReportCardResponse:
     await _apply_school_branding(db, tenant_id=tenant_id, cards=[card])
     return card
+
+
+async def _brand_detail(
+    db: DbSession, *, tenant_id: UUID, card: ReportCardResponse
+) -> ReportCardResponse:
+    card.student_passport_photo_url = await resolve_report_student_passport_url(
+        db,
+        tenant_id=tenant_id,
+        student_id=card.student_id,
+        existing_url=card.student_passport_photo_url,
+    )
+    return await _brand_card(db, tenant_id=tenant_id, card=card)
+
+
+async def _report_media_response(
+    db: DbSession, *, tenant_id: UUID, student_id: UUID, kind: ReportMediaKind
+) -> Response:
+    result = await read_report_media(db, tenant_id=tenant_id, student_id=student_id, kind=kind)
+    if result is None:
+        raise NotFoundException("Report card image not found.")
+    data, content_type = result
+    return Response(data, media_type=content_type, headers=REPORT_CARD_DATA_HEADERS)
 
 
 tenant_admin_router = APIRouter(
@@ -138,7 +165,7 @@ async def get_report_card(
 ) -> ReportCardResponse:
     _prevent_report_card_cache(response)
     card = await ReportCardService.get(db, current_admin, report_card_id)
-    return await _brand_card(db, tenant_id=current_admin.tenant_id, card=card)
+    return await _brand_detail(db, tenant_id=current_admin.tenant_id, card=card)
 
 
 @tenant_admin_router.post("/{report_card_id}/regenerate", response_model=ReportCardResponse)
@@ -269,7 +296,7 @@ async def get_my_report_card(
 ) -> ReportCardResponse:
     _prevent_report_card_cache(response)
     card = await ReportCardService.get(db, current_student, report_card_id)
-    return await _brand_card(db, tenant_id=current_student.tenant_id, card=card)
+    return await _brand_detail(db, tenant_id=current_student.tenant_id, card=card)
 
 
 @student_router.get("/{report_card_id}/print", response_class=HTMLResponse)
@@ -296,7 +323,7 @@ async def get_child_report_card(
     card = await ReportCardService.get(db, current_parent, report_card_id)
     if card.student_id != student_id:
         raise ForbiddenException("Report card does not belong to this child.")
-    return await _brand_card(db, tenant_id=current_parent.tenant_id, card=card)
+    return await _brand_detail(db, tenant_id=current_parent.tenant_id, card=card)
 
 
 @parent_router.get("/{report_card_id}/print", response_class=HTMLResponse)
@@ -306,10 +333,51 @@ async def print_child_report_card(
     db: DbSession,
     current_parent: CurrentParent,
 ) -> HTMLResponse:
-    card = await ReportCardService.get(db, current_parent, report_card_id)
+    return HTMLResponse(
+        await ReportCardPrintService.render_html(
+            db, current_parent, report_card_id, student_id=student_id
+        ),
+        headers=REPORT_CARD_HTML_HEADERS,
+    )
+
+
+@tenant_admin_router.get("/{report_card_id}/media/{kind}", response_class=Response)
+async def get_tenant_admin_report_card_media(
+    report_card_id: UUID,
+    kind: ReportMediaKind,
+    db: DbSession,
+    current_admin: CurrentTenantAdmin,
+) -> Response:
+    card = await ReportCardService.get_viewable_card(db, current_admin, report_card_id)
+    return await _report_media_response(
+        db, tenant_id=current_admin.tenant_id, student_id=card.student_id, kind=kind
+    )
+
+
+@student_router.get("/{report_card_id}/media/{kind}", response_class=Response)
+async def get_student_report_card_media(
+    report_card_id: UUID,
+    kind: ReportMediaKind,
+    db: DbSession,
+    current_student: CurrentStudent,
+) -> Response:
+    card = await ReportCardService.get_viewable_card(db, current_student, report_card_id)
+    return await _report_media_response(
+        db, tenant_id=current_student.tenant_id, student_id=card.student_id, kind=kind
+    )
+
+
+@parent_router.get("/{report_card_id}/media/{kind}", response_class=Response)
+async def get_parent_report_card_media(
+    student_id: UUID,
+    report_card_id: UUID,
+    kind: ReportMediaKind,
+    db: DbSession,
+    current_parent: CurrentParent,
+) -> Response:
+    card = await ReportCardService.get_viewable_card(db, current_parent, report_card_id)
     if card.student_id != student_id:
         raise ForbiddenException("Report card does not belong to this child.")
-    return HTMLResponse(
-        await ReportCardPrintService.render_html(db, current_parent, report_card_id),
-        headers=REPORT_CARD_HTML_HEADERS,
+    return await _report_media_response(
+        db, tenant_id=current_parent.tenant_id, student_id=card.student_id, kind=kind
     )

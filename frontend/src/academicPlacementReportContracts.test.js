@@ -119,14 +119,29 @@ test("individual principal comment choices are scoped to calculated performance"
   assert.match(workspace, /Use my performance-range default/);
 });
 
-test("teacher navigation and guide expose comments but no score-entry authority", () => {
+test("teacher Broadsheet exposes read-only results and comments but no score-entry authority", () => {
   const routes = readSource("routes", "teacherRoutes.jsx");
   const nav = readSource("components", "layout", "navConfig.js");
   const guide = readSource("features", "guides", "roleGuideConfig.js");
 
   assert.match(routes, /student-comments/);
   assert.match(routes, /comment-templates/);
-  assert.match(nav, /Student Comments/);
+  const broadsheet = readSource("pages", "teacher", "TeacherStudentCommentsPage.jsx");
+  assert.match(nav, /label:\s*"Broadsheet"/);
+  assert.match(routes, /student-comments\/:studentId\/result/);
+  assert.match(broadsheet, /View Result/);
+  assert.doesNotMatch(broadsheet, /min-w-\[860px\]|<br \/>/);
+  const resultAction = broadsheet.split('aria-label={`View result for')[1].split('</td>')[0];
+  assert.doesNotMatch(resultAction, /openEditor/);
+  assert.match(broadsheet, /onClick=\{\(\) => openEditor\(row\)\}/);
+  assert.doesNotMatch(broadsheet, /<h1\b/); // DashboardLayout owns the page title.
+  assert.match(broadsheet, /<BroadsheetRosterIdentity/);
+  const portrait = readSource("pages", "teacher", "BroadsheetStudentPortrait.jsx");
+  assert.match(portrait, /<PersonIdentity/);
+  assert.doesNotMatch(portrait, /setTimeout/); // A slow native image does not need fallback.
+
+  assert.match(broadsheet, /Review comment/);
+  assert.match(broadsheet, /Write comment/);
   assert.match(nav, /My Comment Templates/);
   assert.match(guide, /Complete class-teacher comments/);
   assert.doesNotMatch(routes, /score-entry/);

@@ -18,11 +18,14 @@ from app.core.exceptions import (
 )
 from app.modules.teachers.models import TeacherMembership, TeacherMembershipStatus
 from app.modules.tenant_admins.models import TenantAdmin
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.assessment_repository import AssessmentRepository
 from app.modules.student_academics.models import AcademicSessionStatus, AssessmentSchemeStatus
 from app.modules.student_academics.repository import StudentAcademicRepository
+from app.modules.tma.academic_guard import TMAAcademicGuard
 from app.modules.tma.authorization import TMAAuthor, TMAAuthorizationService
 from app.modules.tma.models import TMAAssignment, TMAAssignmentRevision, TMAAssignmentStatus
+from app.modules.tma.recorded_marks_repository import require_no_recorded_marks
 from app.modules.tma.repository import (
     TMAAssignmentRepository,
     TMAQuestionRepository,
@@ -109,6 +112,10 @@ class TMAAssignmentService:
         if payload.closes_at <= datetime.now(timezone.utc):
             raise BadRequestException("Submission deadline must be in the future.")
         try:
+            # TMA grading takes the lifecycle guard; regular score saves also
+            # share the finalization guard. Creation locks no existing TMA row.
+            await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
+            await TMAAcademicGuard.lock(db, actor.tenant_id)
             await TMAAssignmentService._validate_scope(
                 db,
                 tenant_id=actor.tenant_id,
@@ -147,6 +154,13 @@ class TMAAssignmentService:
                 raise ConflictException(
                     "This level, subject, term and component already have a TMA."
                 )
+            await require_no_recorded_marks(
+                db,
+                tenant_id=actor.tenant_id,
+                academic_session_id=payload.academic_session_id,
+                academic_term_id=payload.academic_term_id,
+                assessment_component_id=payload.assessment_component_id,
+            )
             assignment = TMAAssignment(
                 tenant_id=actor.tenant_id,
                 **payload.model_dump(exclude={"lead_teacher_membership_id"}),
@@ -237,6 +251,15 @@ class TMAAssignmentService:
         assignment_id: uuid.UUID,
         payload: TMAAssignmentUpdate,
     ) -> TMAAssignment:
+        changes = payload.model_dump(exclude_unset=True)
+        scope_changes = {
+            key: value
+            for key, value in changes.items()
+            if key not in {"closes_at", "lead_teacher_membership_id"}
+        }
+        if scope_changes:
+            # The academic guard must precede the assignment row lock.
+            await TMAAcademicGuard.lock(db, actor.tenant_id)
         assignment = await TMAAssignmentRepository.get_by_id(
             db,
             actor.tenant_id,
@@ -250,7 +273,6 @@ class TMAAssignmentService:
             actor=actor,
             assignment=assignment,
         )
-        changes = payload.model_dump(exclude_unset=True)
         if not changes:
             return assignment
 
@@ -278,11 +300,6 @@ class TMAAssignmentService:
         ):
             raise ConflictException("Only draft, active, or closed assignments can be updated.")
 
-        scope_changes = {
-            key: value
-            for key, value in changes.items()
-            if key not in {"closes_at", "lead_teacher_membership_id"}
-        }
         if any(value is None for value in scope_changes.values()):
             raise BadRequestException("Academic configuration fields cannot be null.")
         if assignment.status == TMAAssignmentStatus.CLOSED and any(
@@ -337,6 +354,16 @@ class TMAAssignmentService:
                 curriculum_subject_id=effective.curriculum_subject_id,
                 academic_term_id=effective.academic_term_id,
             )
+            if any(
+                getattr(effective, field) != getattr(assignment, field) for field in scope_changes
+            ):
+                await require_no_recorded_marks(
+                    db,
+                    tenant_id=actor.tenant_id,
+                    academic_session_id=effective.academic_session_id,
+                    academic_term_id=effective.academic_term_id,
+                    assessment_component_id=effective.assessment_component_id,
+                )
 
         lead_id = changes.get(
             "lead_teacher_membership_id", getattr(assignment, "lead_teacher_membership_id", None)

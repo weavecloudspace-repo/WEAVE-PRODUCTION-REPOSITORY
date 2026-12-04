@@ -72,7 +72,7 @@ export const ROLE_GUIDES = {
         label: "Complete class-teacher comments",
         description:
           "If you are the explicit class teacher, review finalized academic performance, save drafts, and submit term comments when results are ready.",
-        actionLabel: "Open student comments",
+        actionLabel: "Open broadsheet",
         to: "/teacher/student-comments",
         icon: FileText,
       },
