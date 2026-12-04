@@ -431,7 +431,13 @@ function TeacherStudentCommentsPage() {
                           <tr key={row.student_id}>
                             <th scope="row" className="min-w-44 px-4 py-3 text-left font-normal">
                               <div className="flex items-center gap-2.5">
-                                <BroadsheetStudentPortrait url={currentMarks?.value?.student_photo_urls?.[row.student_id]} />
+                                <BroadsheetStudentPortrait
+                                  url={currentMarks?.value?.student_photo_urls?.[row.student_id]}
+                                  studentId={row.student_id}
+                                  classId={classId}
+                                  sessionId={sessionId}
+                                  termId={termId}
+                                />
                                 <div className="min-w-0">
                                   <p className="break-words font-semibold text-text">{row.student_name || row.admission_number}</p>
                                   <p className="break-words text-xs text-text-muted">{row.admission_number}</p>

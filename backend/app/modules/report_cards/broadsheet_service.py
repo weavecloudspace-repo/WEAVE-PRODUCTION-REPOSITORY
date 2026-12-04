@@ -1,6 +1,7 @@
 """Read-only, class-teacher-scoped view of finalized result evidence."""
 
 import asyncio
+from base64 import b64encode
 from uuid import UUID
 
 from sqlalchemy import and_, select
@@ -20,12 +21,14 @@ from app.modules.media.models import (
 from app.modules.report_cards.comment_schemas import (
     TeacherBroadsheetComponent,
     TeacherBroadsheetMark,
+    TeacherBroadsheetPassportsResponse,
     TeacherBroadsheetResponse,
     TeacherBroadsheetStudentResult,
     TeacherBroadsheetSubject,
     TeacherBroadsheetSubjectResult,
 )
 from app.modules.report_cards.comment_service import ReportCommentService
+from app.modules.report_cards.report_media import read_report_media_asset
 from app.modules.student_academics.models import (
     AcademicResultStatus,
     AcademicSession,
@@ -73,18 +76,13 @@ async def _sign_student_passports(object_keys: dict[UUID, str]) -> dict[UUID, st
 
 class TeacherBroadsheetService:
     @staticmethod
-    async def read(
+    async def _period(
         db: AsyncSession,
         *,
-        teacher: TeacherMembership,
-        class_id: UUID,
+        tenant_id: UUID,
         academic_session_id: UUID,
         academic_term_id: UUID,
-        student_id: UUID | None = None,
-        student_ids: list[UUID] | None = None,
-    ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
-        await ReportCommentService._require_class_teacher_capability(db, teacher, class_id=class_id)
-        tenant_id = teacher.tenant_id
+    ):
         period = (
             await db.execute(
                 select(
@@ -102,9 +100,13 @@ class TeacherBroadsheetService:
         if period is None:
             raise NotFoundException("Academic term not found in this session.")
 
-        # Repeat the live class/tenant authorization on the query that returns marks.
-        # Do not use cached readiness or a supplied student ID as proof of access.
-        scoped_students = (
+        return period
+
+    @staticmethod
+    def _scope_students(*, teacher: TeacherMembership, class_id: UUID, academic_session_id: UUID):
+        # Repeat live class/tenant authorization on the query returning student data.
+        tenant_id = teacher.tenant_id
+        return (
             select(
                 Student.id.label("student_id"),
                 Student.first_name,
@@ -133,6 +135,87 @@ class TeacherBroadsheetService:
                 ArmLabel.tenant_id == tenant_id,
             )
         )
+
+    @staticmethod
+    def _current_passport_predicates(tenant_id: UUID):
+        return (
+            MediaAsset.tenant_id == tenant_id,
+            MediaAsset.owner_type == MediaOwnerType.STUDENT,
+            MediaAsset.purpose == MediaPurpose.STUDENT_PASSPORT,
+            MediaAsset.visibility == MediaVisibility.PRIVATE,
+            MediaAsset.status == MediaStatus.ACTIVE,
+            MediaAsset.is_current.is_(True),
+            MediaAsset.deleted_at.is_(None),
+        )
+
+    @staticmethod
+    async def read_passports(
+        db: AsyncSession,
+        *,
+        teacher: TeacherMembership,
+        class_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+        student_ids: list[UUID],
+    ) -> TeacherBroadsheetPassportsResponse:
+        """Fetch authorized image bytes in a small batch when direct storage links fail."""
+        await ReportCommentService._require_class_teacher_capability(db, teacher, class_id=class_id)
+        await TeacherBroadsheetService._period(
+            db,
+            tenant_id=teacher.tenant_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        roster = (
+            TeacherBroadsheetService._scope_students(
+                teacher=teacher, class_id=class_id, academic_session_id=academic_session_id
+            )
+            .where(Student.id.in_(student_ids))
+            .subquery()
+        )
+        assets = (
+            await db.scalars(
+                select(MediaAsset)
+                .join(roster, roster.c.student_id == MediaAsset.owner_id)
+                .where(*TeacherBroadsheetService._current_passport_predicates(teacher.tenant_id))
+                .distinct(MediaAsset.owner_id)
+                .order_by(MediaAsset.owner_id, MediaAsset.created_at.desc(), MediaAsset.id.desc())
+            )
+        ).all()
+        images = await asyncio.gather(
+            *(read_report_media_asset(asset, kind="passport") for asset in assets)
+        )
+        urls: dict[UUID, str] = {}
+        for asset, image in zip(assets, images, strict=True):
+            if image is not None:
+                data, content_type = image
+                urls[asset.owner_id] = (
+                    f"data:{content_type};base64,{b64encode(data).decode('ascii')}"
+                )
+        return TeacherBroadsheetPassportsResponse(portrait_data_urls=urls)
+
+    @staticmethod
+    async def read(
+        db: AsyncSession,
+        *,
+        teacher: TeacherMembership,
+        class_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+        student_id: UUID | None = None,
+        student_ids: list[UUID] | None = None,
+    ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
+        await ReportCommentService._require_class_teacher_capability(db, teacher, class_id=class_id)
+        tenant_id = teacher.tenant_id
+        period = await TeacherBroadsheetService._period(
+            db,
+            tenant_id=tenant_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        scoped_students = TeacherBroadsheetService._scope_students(
+            teacher=teacher, class_id=class_id, academic_session_id=academic_session_id
+        )
         if student_id is not None:
             scoped_students = scoped_students.where(Student.id == student_id)
 
@@ -145,15 +228,7 @@ class TeacherBroadsheetService:
         passports = (
             select(MediaAsset.owner_id, MediaAsset.object_key)
             .join(roster, roster.c.student_id == MediaAsset.owner_id)
-            .where(
-                MediaAsset.tenant_id == tenant_id,
-                MediaAsset.owner_type == MediaOwnerType.STUDENT,
-                MediaAsset.purpose == MediaPurpose.STUDENT_PASSPORT,
-                MediaAsset.visibility == MediaVisibility.PRIVATE,
-                MediaAsset.status == MediaStatus.ACTIVE,
-                MediaAsset.is_current.is_(True),
-                MediaAsset.deleted_at.is_(None),
-            )
+            .where(*TeacherBroadsheetService._current_passport_predicates(tenant_id))
             .distinct(MediaAsset.owner_id)
             .order_by(MediaAsset.owner_id, MediaAsset.created_at.desc(), MediaAsset.id.desc())
             .subquery()

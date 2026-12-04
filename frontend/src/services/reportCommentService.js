@@ -40,6 +40,10 @@ export const reportCommentService = {
     api.get(`/teachers/me/student-comments${queryString(params)}`, options),
   getTeacherBroadsheet: (params, options) =>
     api.get(`/teachers/me/student-comments/broadsheet${queryString(params)}`, options),
+  getTeacherBroadsheetPassports: (params, options) =>
+    api.get(`/teachers/me/student-comments/broadsheet/passports${queryString(params)}`, {
+      ...options, cache: "no-store",
+    }),
   getTeacherBroadsheetStudent: (studentId, params, options) =>
     api.get(`/teachers/me/student-comments/broadsheet/${encodeURIComponent(studentId)}${queryString(params)}`, options),
   saveTeacherCommentDraft: (studentId, payload) =>

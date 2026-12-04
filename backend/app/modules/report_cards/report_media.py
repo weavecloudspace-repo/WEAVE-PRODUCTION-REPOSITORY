@@ -94,6 +94,13 @@ async def read_report_media(
 ) -> tuple[bytes, str] | None:
     """Read bounded raster bytes from the current owned object; never request a stored URL."""
     asset = await _get_report_media(db, tenant_id=tenant_id, student_id=student_id, kind=kind)
+    return await read_report_media_asset(asset, kind=kind)
+
+
+async def read_report_media_asset(
+    asset: MediaAsset | None, *, kind: ReportMediaKind
+) -> tuple[bytes, str] | None:
+    """Read an asset selected by an already-authorized, owner-scoped query."""
     limit = min(
         settings.MEDIA_MAX_LOGO_SIZE_BYTES
         if kind == "logo"

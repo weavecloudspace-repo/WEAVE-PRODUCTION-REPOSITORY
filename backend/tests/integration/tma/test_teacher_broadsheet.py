@@ -194,7 +194,32 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
                 root, params={**scope, "student_ids": [str(population[0])] * 51}
             )
             assert response.status_code == 422
+            read = AsyncMock(return_value=(b"test photo", "image/jpeg"))
+            monkeypatch.setattr(broadsheet_service, "read_report_media_asset", read)
+            sql.clear()
+            fallback = await client.get(
+                f"{root}/passports",
+                params={**scope, "student_ids": [str(population[i]) for i in (0, 1, 3, 9)]},
+            )
+            assert fallback.status_code == 200, fallback.text
+            assert fallback.headers["cache-control"] == "private, no-store"
+            assert fallback.json()["portrait_data_urls"] == {
+                str(population[i]): "data:image/jpeg;base64,dGVzdCBwaG90bw==" for i in (0, 1)
+            }
+            assert read.await_count == 2
+            assert sql == ["SELECT", "SELECT", "SELECT"]
+            assert (
+                await client.get(
+                    f"{root}/passports",
+                    params={**scope, "student_ids": [str(item) for item in population[:7]]},
+                )
+            ).status_code == 422
             actor = w.teachers[1]  # Subject assignments alone do not grant class-wide results.
             assert (await client.get(f"{root}/{population[0]}", params=scope)).status_code == 403
+            assert (
+                await client.get(
+                    f"{root}/passports", params={**scope, "student_ids": [str(population[0])]}
+                )
+            ).status_code == 403
     finally:
         event.remove(test_engine.sync_engine, "before_cursor_execute", count_queries)

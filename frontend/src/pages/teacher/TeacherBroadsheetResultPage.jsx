@@ -74,7 +74,14 @@ export default function TeacherBroadsheetResultPage() {
         {result && !loading && !error ? (
           <>
             <header className="flex min-w-0 items-center gap-4 rounded-xl border border-border bg-surface p-4 sm:gap-5 sm:p-5">
-              <BroadsheetStudentPortrait url={result.passport_photo_url} large />
+              <BroadsheetStudentPortrait
+                url={result.passport_photo_url}
+                studentId={studentId}
+                classId={classId}
+                sessionId={sessionId}
+                termId={termId}
+                large
+              />
               <div className="min-w-0">
                 <h2 className="break-words text-xl font-semibold text-text sm:text-2xl">{result.student_name}</h2>
                 <p className="mt-1 break-words text-sm text-text-muted">

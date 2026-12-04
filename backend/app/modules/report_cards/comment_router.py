@@ -17,6 +17,7 @@ from app.modules.report_cards.comment_schemas import (
     CommentTemplateListResponse,
     CommentTemplateResponse,
     CommentTemplateUpdate,
+    TeacherBroadsheetPassportsResponse,
     TeacherBroadsheetResponse,
     TeacherBroadsheetStudentResult,
     TeacherCommentDashboardSummary,
@@ -200,6 +201,30 @@ async def teacher_broadsheet(
 ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
     response.headers["Cache-Control"] = "private, no-store"
     return await TeacherBroadsheetService.read(
+        db,
+        teacher=current_teacher,
+        class_id=class_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        student_ids=student_ids,
+    )
+
+
+@teacher_comment_router.get(
+    "/broadsheet/passports", response_model=TeacherBroadsheetPassportsResponse
+)
+async def teacher_broadsheet_passports(
+    db: DbSession,
+    response: Response,
+    current_teacher: CurrentTeacher,
+    student_ids: Annotated[list[UUID], Query(min_length=1, max_length=6)],
+    class_id: UUID = Query(...),
+    academic_session_id: UUID = Query(...),
+    academic_term_id: UUID = Query(...),
+) -> TeacherBroadsheetPassportsResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return await TeacherBroadsheetService.read_passports(
         db,
         teacher=current_teacher,
         class_id=class_id,

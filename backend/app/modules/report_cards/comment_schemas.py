@@ -191,6 +191,10 @@ class TeacherBroadsheetMark(BaseModel):
     grade: str | None
 
 
+class TeacherBroadsheetPassportsResponse(OutputBase):
+    portrait_data_urls: dict[uuid.UUID, str] = Field(default_factory=dict)
+
+
 class TeacherBroadsheetResponse(BaseModel):
     subjects: list[TeacherBroadsheetSubject]
     marks: list[TeacherBroadsheetMark]
