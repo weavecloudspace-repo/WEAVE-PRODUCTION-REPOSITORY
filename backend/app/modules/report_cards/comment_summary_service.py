@@ -7,11 +7,11 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
-from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.comment_schemas import (
     TeacherCommentClassScope,
     TeacherCommentDashboardSummary,
 )
+from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.student_academics.models import AcademicSession, AcademicTerm
 from app.modules.teachers.models import TeacherMembership
 
@@ -79,26 +79,25 @@ class TeacherCommentSummaryService:
             )
 
         requiring = drafts = submitted = needs_review = total_ready = 0
-        for scope in scopes:
-            roster = await ReportCommentService.list_teacher_students(
-                db,
-                teacher=teacher,
-                class_id=scope.class_id,
-                academic_session_id=session.id,
-                academic_term_id=term.id,
-            )
-            for row in roster.items:
-                if row.academic_ready:
-                    total_ready += 1
-                status = str(row.comment_status or "").lower()
-                if status == "draft":
-                    drafts += 1
-                elif status == "submitted":
-                    submitted += 1
-                elif status == "needs_review":
-                    needs_review += 1
-                if row.academic_ready and status != "submitted":
-                    requiring += 1
+        states = await ReportCommentService.load_teacher_comment_states(
+            db,
+            teacher=teacher,
+            class_ids={scope.class_id for scope in scopes},
+            academic_session_id=session.id,
+            academic_term_id=term.id,
+        )
+        for state in states:
+            if state.ready:
+                total_ready += 1
+            status = state.status
+            if status == "draft":
+                drafts += 1
+            elif status == "submitted":
+                submitted += 1
+            elif status == "needs_review":
+                needs_review += 1
+            if state.ready and status != "submitted":
+                requiring += 1
 
         completion = (
             (Decimal(submitted) / Decimal(total_ready) * Decimal("100"))

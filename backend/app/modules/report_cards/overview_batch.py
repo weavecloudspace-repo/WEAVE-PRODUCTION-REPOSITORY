@@ -1,7 +1,7 @@
 """Page-wide reads for the administrative readiness overview.
 
 Single-student generation and comment workflows retain their existing authority.
-Only the read orchestration of the overview is batched.
+The batch result derivation is also shared with class-teacher reads.
 """
 
 from __future__ import annotations
@@ -375,6 +375,52 @@ async def _teacher_statuses(
     return statuses
 
 
+async def resolve_result_readiness_batch(
+    db: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    student_ids: set[uuid.UUID],
+    academic_session_id: uuid.UUID,
+    academic_term_id: uuid.UUID,
+    enrollments: dict[uuid.UUID, StudentEnrollment],
+) -> tuple[dict[uuid.UUID, StudentResultReadiness], list[GradingScale]]:
+    """Share readiness derivation and existing Redis keys across overview and teacher reads."""
+    if not student_ids:
+        return {}, []
+    cache_context = {
+        "tenant_id": tenant_id,
+        "academic_session_id": academic_session_id,
+        "academic_term_id": academic_term_id,
+    }
+    cached = await ReportReadinessCache.get_many(student_ids=student_ids, **cache_context)
+    snapshots: dict[uuid.UUID, StudentResultReadiness] = {}
+    for student_id, payload in cached.items():
+        try:
+            snapshots[student_id] = ReportReadinessService.snapshot_from_cache(payload)
+        except (ValueError, TypeError, ArithmeticError):
+            continue
+    scales = list(
+        (
+            await db.execute(select(GradingScale).where(GradingScale.tenant_id == tenant_id))
+        ).scalars()
+    )
+    cold = await _cold_snapshots(
+        db,
+        tenant_id,
+        academic_session_id,
+        academic_term_id,
+        student_ids - snapshots.keys(),
+        enrollments,
+        scales,
+    )
+    await ReportReadinessCache.set_many(
+        {key: ReportReadinessService.snapshot_payload(value) for key, value in cold.items()},
+        **cache_context,
+    )
+    snapshots.update(cold)
+    return snapshots, scales
+
+
 class ReportOverviewBatch:
     @staticmethod
     async def resolve(
@@ -388,38 +434,15 @@ class ReportOverviewBatch:
         if not student_ids:
             return {}
         tenant_id = actor.tenant_id
-        cache_context = {
-            "tenant_id": tenant_id,
-            "academic_session_id": academic_session_id,
-            "academic_term_id": academic_term_id,
-        }
-        cached = await ReportReadinessCache.get_many(student_ids=student_ids, **cache_context)
-        snapshots: dict[uuid.UUID, StudentResultReadiness] = {}
-        for student_id, payload in cached.items():
-            try:
-                snapshots[student_id] = ReportReadinessService.snapshot_from_cache(payload)
-            except (ValueError, TypeError, ArithmeticError):
-                continue
         enrollments = await _enrollments(db, tenant_id, student_ids, academic_session_id)
-        scales = list(
-            (
-                await db.execute(select(GradingScale).where(GradingScale.tenant_id == tenant_id))
-            ).scalars()
-        )
-        cold = await _cold_snapshots(
+        snapshots, scales = await resolve_result_readiness_batch(
             db,
-            tenant_id,
-            academic_session_id,
-            academic_term_id,
-            student_ids - snapshots.keys(),
-            enrollments,
-            scales,
+            tenant_id=tenant_id,
+            student_ids=student_ids,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            enrollments=enrollments,
         )
-        await ReportReadinessCache.set_many(
-            {key: ReportReadinessService.snapshot_payload(value) for key, value in cold.items()},
-            **cache_context,
-        )
-        snapshots.update(cold)
         statuses = await _teacher_statuses(
             db, tenant_id, academic_session_id, academic_term_id, snapshots, enrollments, scales
         )
