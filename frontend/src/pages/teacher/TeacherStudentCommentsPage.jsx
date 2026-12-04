@@ -16,6 +16,8 @@ import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
 import { filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
 
+import BroadsheetStudentPortrait from "./BroadsheetStudentPortrait";
+
 const PAGE_SIZE = 50;
 
 const asItems = (response) =>
@@ -427,7 +429,15 @@ function TeacherStudentCommentsPage() {
                         const canOpen = row.academic_ready || Boolean(row.comment);
                         return (
                           <tr key={row.student_id}>
-                            <td className="px-4 py-3"><p className="font-semibold text-text">{row.student_name || row.admission_number}</p><p className="text-xs text-text-muted">{row.admission_number}</p></td>
+                            <th scope="row" className="min-w-44 px-4 py-3 text-left font-normal">
+                              <div className="flex items-center gap-2.5">
+                                <BroadsheetStudentPortrait url={currentMarks?.value?.student_photo_urls?.[row.student_id]} />
+                                <div className="min-w-0">
+                                  <p className="break-words font-semibold text-text">{row.student_name || row.admission_number}</p>
+                                  <p className="break-words text-xs text-text-muted">{row.admission_number}</p>
+                                </div>
+                              </div>
+                            </th>
                             {subjectColumns.map((subject) => {
                               const mark = marks.get(`${row.student_id}:${subject.curriculum_subject_id}`);
                               return (

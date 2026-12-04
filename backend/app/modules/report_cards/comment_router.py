@@ -191,12 +191,14 @@ async def list_teacher_student_comments(
 @teacher_comment_router.get("/broadsheet", response_model=TeacherBroadsheetResponse)
 async def teacher_broadsheet(
     db: DbSession,
+    response: Response,
     current_teacher: CurrentTeacher,
     student_ids: Annotated[list[UUID], Query(min_length=1, max_length=50)],
     class_id: UUID = Query(...),
     academic_session_id: UUID = Query(...),
     academic_term_id: UUID = Query(...),
 ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
+    response.headers["Cache-Control"] = "private, no-store"
     return await TeacherBroadsheetService.read(
         db,
         teacher=current_teacher,
@@ -213,11 +215,13 @@ async def teacher_broadsheet(
 async def teacher_broadsheet_student(
     student_id: UUID,
     db: DbSession,
+    response: Response,
     current_teacher: CurrentTeacher,
     class_id: UUID = Query(...),
     academic_session_id: UUID = Query(...),
     academic_term_id: UUID = Query(...),
 ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
+    response.headers["Cache-Control"] = "private, no-store"
     return await TeacherBroadsheetService.read(
         db,
         teacher=current_teacher,

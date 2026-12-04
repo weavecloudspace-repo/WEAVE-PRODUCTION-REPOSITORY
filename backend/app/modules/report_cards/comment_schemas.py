@@ -194,6 +194,7 @@ class TeacherBroadsheetMark(BaseModel):
 class TeacherBroadsheetResponse(BaseModel):
     subjects: list[TeacherBroadsheetSubject]
     marks: list[TeacherBroadsheetMark]
+    student_photo_urls: dict[uuid.UUID, str] = Field(default_factory=dict)
 
 
 class TeacherBroadsheetComponent(BaseModel):
@@ -211,6 +212,7 @@ class TeacherBroadsheetSubjectResult(TeacherBroadsheetSubject):
 
 class TeacherBroadsheetStudentResult(BaseModel):
     student_name: str
+    passport_photo_url: str | None = None
     admission_number: str
     class_name: str
     academic_session_name: str

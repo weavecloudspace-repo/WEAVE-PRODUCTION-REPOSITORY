@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, call
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -11,6 +13,14 @@ from sqlalchemy import event
 from app.core.dependencies.db import get_db
 from app.core.dependencies.route_guards import get_current_teacher
 from app.core.exception_handlers import register_exception_handlers
+from app.modules.media.models import (
+    MediaAsset,
+    MediaOwnerType,
+    MediaPurpose,
+    MediaStatus,
+    MediaVisibility,
+)
+from app.modules.report_cards import broadsheet_service
 from app.modules.report_cards.comment_router import teacher_comment_router
 from app.modules.student_academics.models import (
     AcademicResultStatus,
@@ -21,7 +31,7 @@ from app.modules.student_academics.models import (
 
 
 @pytest.mark.asyncio
-async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_engine):
+async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_engine, monkeypatch):
     w = tma_world
     w.rooms[0].teacher_membership_id = w.teachers[0].id
     w.rooms[1].teacher_membership_id = None
@@ -72,7 +82,36 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
                 score=Decimal("0"),
             )
         )
+
+    def portrait(student_id, object_key, *, current=True, purpose=MediaPurpose.STUDENT_PASSPORT):
+        return MediaAsset(
+            tenant_id=w.tenant.id,
+            owner_type=MediaOwnerType.STUDENT,
+            owner_id=student_id,
+            purpose=purpose,
+            visibility=MediaVisibility.PRIVATE,
+            status=MediaStatus.ACTIVE if current else MediaStatus.REPLACED,
+            bucket="synthetic",
+            object_key=object_key,
+            content_type="image/jpeg",
+            size_bytes=10,
+            is_current=current,
+        )
+
+    await w.add(portrait(population[0], "fixture/current"))
+    await w.add(portrait(population[0], "fixture/replaced", current=False))
+    await w.add(portrait(population[1], "fixture/no-marks"))
+    await w.add(portrait(population[3], "fixture/wrong-purpose", purpose=MediaPurpose.SCHOOL_LOGO))
+    await w.add(portrait(population[9], "fixture/wrong-class"))
     await w.db.flush()
+
+    async def signed_url(*, object_key, expires_in_seconds):
+        return f"https://media.invalid/{object_key.rsplit('/', 1)[-1]}?ttl={expires_in_seconds}"
+
+    sign = AsyncMock(side_effect=signed_url)
+    monkeypatch.setattr(
+        broadsheet_service, "get_media_storage", lambda: SimpleNamespace(create_signed_url=sign)
+    )
 
     app = FastAPI()
     register_exception_handlers(app)
@@ -103,6 +142,7 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             for batch in [population[:1], population]:
                 sql.clear()
+                sign.reset_mock()
                 response = await client.get(
                     root, params={**scope, "student_ids": [str(item) for item in batch]}
                 )
@@ -114,7 +154,18 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
                 assert {item["student_id"] for item in body["marks"]} == expected
                 assert all(Decimal(item["score"]) == 0 for item in body["marks"])
                 assert body["subjects"][0]["subject_id"] == str(w.subject.id)
-                assert sql == ["SELECT"] * 3
+                assert response.headers["cache-control"] == "private, no-store"
+                urls = {str(population[0]): "https://media.invalid/current?ttl=300"}
+                expected_calls = [call(object_key="fixture/current", expires_in_seconds=300)]
+                if population[1] in batch:
+                    urls[str(population[1])] = "https://media.invalid/no-marks?ttl=300"
+                    expected_calls.append(
+                        call(object_key="fixture/no-marks", expires_in_seconds=300)
+                    )
+                assert body["student_photo_urls"] == urls
+                assert sign.await_count == len(expected_calls)
+                sign.assert_has_awaits(expected_calls, any_order=True)
+                assert sql == ["SELECT", "SELECT", "WITH"]
 
             sql.clear()
             response = await client.get(f"{root}/{population[0]}", params=scope)
@@ -122,11 +173,16 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
             subject = response.json()["results"][0]
             assert Decimal(subject["score"]) == 0
             assert Decimal(subject["components"][0]["score"]) == 0
-            assert sql == ["SELECT"] * 3
+            assert response.json()["passport_photo_url"] == "https://media.invalid/current?ttl=300"
+            assert response.headers["cache-control"] == "private, no-store"
+            assert sql == ["SELECT", "SELECT", "WITH"]
             for index in [1, 2]:
                 response = await client.get(f"{root}/{population[index]}", params=scope)
                 assert response.status_code == 200, response.text
                 assert response.json()["results"] == []
+                assert response.json()["passport_photo_url"] == (
+                    "https://media.invalid/no-marks?ttl=300" if index == 1 else None
+                )
             response = await client.get(f"{root}/{population[-1]}", params=scope)
             assert response.status_code == 404
             response = await client.get(
