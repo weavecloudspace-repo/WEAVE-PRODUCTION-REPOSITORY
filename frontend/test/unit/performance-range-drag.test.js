@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  parseRangeEntry,
   resolveRangeDrag,
   startRangeDrag,
   updateRangeBound,
@@ -50,4 +51,19 @@ test("keyboard, numerical and pointer commits share the same inclusive bound log
   assert.deepEqual(updateRangeBound("maximum", "-1", 20, 80), { minimum: 20, maximum: 20 });
   assert.deepEqual(updateRangeBound("minimum", "0", 20, 80), { minimum: 0, maximum: 80 });
   assert.deepEqual(updateRangeBound("maximum", "100", 20, 80), { minimum: 20, maximum: 100 });
+});
+
+test("manual range entry can be cleared and retyped without committing an invalid prefix", () => {
+  assert.equal(parseRangeEntry("", 60, 100), null);
+  assert.equal(parseRangeEntry("9", 60, 100), null);
+  assert.equal(parseRangeEntry("95", 60, 100), 95);
+  assert.equal(parseRangeEntry("9.5", 0, 100), null);
+  assert.equal(parseRangeEntry("101", 60, 100), null);
+});
+
+test("manual range entry accepts equal bounds and both inclusive endpoints", () => {
+  assert.equal(parseRangeEntry("0", 0, 60), 0);
+  assert.equal(parseRangeEntry("60", 0, 60), 60);
+  assert.equal(parseRangeEntry("60", 60, 100), 60);
+  assert.equal(parseRangeEntry("100", 60, 100), 100);
 });

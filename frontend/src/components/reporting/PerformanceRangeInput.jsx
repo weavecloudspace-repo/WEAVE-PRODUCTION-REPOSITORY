@@ -1,5 +1,11 @@
-import { useRef } from "react";
-import { clampScore, resolveRangeDrag, startRangeDrag, updateRangeBound } from "./performanceRangeDrag.js";
+import { useRef, useState } from "react";
+import {
+  clampScore,
+  parseRangeEntry,
+  resolveRangeDrag,
+  startRangeDrag,
+  updateRangeBound,
+} from "./performanceRangeDrag.js";
 
 function PerformanceRangeInput({ minimum, maximum, onChange, disabled = false }) {
   const min = clampScore(minimum);
@@ -8,11 +14,37 @@ function PerformanceRangeInput({ minimum, maximum, onChange, disabled = false })
   const minimumRef = useRef(null);
   const maximumRef = useRef(null);
   const dragRef = useRef(null);
+  const [draft, setDraft] = useState(null);
 
   const updateBound = (handle, value) => {
     if (disabled) return;
     const next = updateRangeBound(handle, value, min, max);
     if (next.minimum !== min || next.maximum !== max) onChange(next);
+  };
+
+  const editNumber = (handle, raw) => {
+    setDraft({ handle, raw });
+    const lower = handle === "minimum" ? 0 : min;
+    const upper = handle === "minimum" ? max : 100;
+    const value = parseRangeEntry(raw, lower, upper);
+    if (value !== null) updateBound(handle, value);
+  };
+
+  const numberProps = (handle, value, lower, upper) => {
+    const raw = draft?.handle === handle ? draft.raw : String(value);
+    return {
+      type: "number",
+      inputMode: "numeric",
+      min: lower,
+      max: upper,
+      step: 1,
+      required: true,
+      value: raw,
+      disabled,
+      "aria-invalid": raw !== "" && parseRangeEntry(raw, lower, upper) === null ? true : undefined,
+      onChange: (event) => editNumber(handle, event.currentTarget.value),
+      onBlur: () => setDraft((current) => current?.handle === handle ? null : current),
+    };
   };
 
   const focusHandle = (handle) => {
@@ -114,31 +146,13 @@ function PerformanceRangeInput({ minimum, maximum, onChange, disabled = false })
           <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-text-muted">
             Minimum %
           </span>
-          <input
-            type="number"
-            min="0"
-            max={max}
-            step="1"
-            value={min}
-            disabled={disabled}
-            className="input-base"
-            onChange={(event) => updateBound("minimum", event.target.value)}
-          />
+          <input className="input-base" {...numberProps("minimum", min, 0, max)} />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-text-muted">
             Maximum %
           </span>
-          <input
-            type="number"
-            min={min}
-            max="100"
-            step="1"
-            value={max}
-            disabled={disabled}
-            className="input-base"
-            onChange={(event) => updateBound("maximum", event.target.value)}
-          />
+          <input className="input-base" {...numberProps("maximum", max, min, 100)} />
         </label>
       </div>
     </div>

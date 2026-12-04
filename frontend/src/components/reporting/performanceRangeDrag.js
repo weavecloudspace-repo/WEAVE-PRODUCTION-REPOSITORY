@@ -48,3 +48,10 @@ export function updateRangeBound(handle, value, minimum, maximum) {
     ? { minimum: Math.min(next, maximum), maximum }
     : { minimum, maximum: Math.max(next, minimum) };
 }
+
+// A partial or invalid edit is not a new committed percentage.
+export function parseRangeEntry(raw, lower, upper) {
+  if (raw.trim() === "") return null;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= lower && value <= upper ? value : null;
+}
