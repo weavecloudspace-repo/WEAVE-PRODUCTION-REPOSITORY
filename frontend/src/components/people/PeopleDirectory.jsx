@@ -88,6 +88,8 @@ export function PersonIdentity({
   name,
   meta,
   avatarSrc,
+  onAvatarLoad,
+  onAvatarError,
   icon: Icon = UserRound,
   size = "default",
 }) {
@@ -112,7 +114,11 @@ export function PersonIdentity({
             src={avatarSrc}
             alt=""
             className="h-full w-full object-cover object-center"
-            onError={() => setImageFailed(true)}
+            onLoad={onAvatarLoad}
+            onError={() => {
+              setImageFailed(true);
+              onAvatarError?.();
+            }}
           />
         ) : (
           <Icon

@@ -9,7 +9,7 @@ test("people directory renders real photos with a neutral icon fallback", async 
 
   assert.match(source, /avatarSrc && !imageFailed/);
   assert.match(source, /object-cover object-center/);
-  assert.match(source, /onError=\{\(\) => setImageFailed\(true\)\}/);
+  assert.match(source, /onError=\{\(\) => \{\s*setImageFailed\(true\);\s*onAvatarError\?\.\(\);/);
   assert.match(source, /h-\[1\.125rem\] w-\[1\.125rem\]/);
   assert.doesNotMatch(source, /fallbackInitials|const initials/);
 });

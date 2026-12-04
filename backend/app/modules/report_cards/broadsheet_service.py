@@ -2,6 +2,7 @@
 
 import asyncio
 from base64 import b64encode
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import and_, select
@@ -44,6 +45,22 @@ from app.modules.teachers.models import TeacherMembership
 
 logger = get_logger(__name__)
 _PASSPORT_URL_EXPIRY_SECONDS = 300
+
+
+def _directory_passport_url(value: str | None) -> str | None:
+    """Return the existing browser URL used by the student directory."""
+    url = (value or "").strip()
+    if not url or "\\" in url or any(ord(char) <= 32 or ord(char) == 127 for char in url):
+        return None
+    if url.startswith("/") and not url.startswith("//"):
+        return url
+    try:
+        parts = urlsplit(url)
+        if parts.scheme in {"http", "https"} and parts.hostname and parts.username is None:
+            return url
+    except ValueError:
+        pass
+    return None
 
 
 async def _sign_student_passports(object_keys: dict[UUID, str]) -> dict[UUID, str]:
@@ -112,6 +129,7 @@ class TeacherBroadsheetService:
                 Student.first_name,
                 Student.last_name,
                 Student.admission_number,
+                Student.passport_photo_url,
                 AcademicLevel.name.label("level_name"),
                 ArmLabel.label.label("arm_label"),
             )
@@ -266,6 +284,7 @@ class TeacherBroadsheetService:
                 await db.execute(
                     select(
                         roster.c.student_id,
+                        roster.c.passport_photo_url,
                         passports.c.object_key,
                         results.c.subject_id,
                         results.c.curriculum_subject_id,
@@ -292,11 +311,21 @@ class TeacherBroadsheetService:
                 for row in rows
                 if row.curriculum_subject_id is not None
             }
+            directory_urls = {
+                row.student_id: url
+                for row in rows
+                if (url := _directory_passport_url(row.passport_photo_url)) is not None
+            }
+            signed_urls = await _sign_student_passports(
+                {
+                    row.student_id: row.object_key
+                    for row in rows
+                    if row.student_id not in directory_urls and row.object_key is not None
+                }
+            )
             return TeacherBroadsheetResponse(
                 subjects=list(subjects.values()),
-                student_photo_urls=await _sign_student_passports(
-                    {row.student_id: row.object_key for row in rows if row.object_key is not None}
-                ),
+                student_photo_urls={**signed_urls, **directory_urls},
                 marks=[
                     TeacherBroadsheetMark(
                         student_id=row.student_id,
@@ -367,11 +396,13 @@ class TeacherBroadsheetService:
                         maximum_score=row.maximum_score,
                     )
                 )
-        passport_urls = await _sign_student_passports(
-            {student_id: student.object_key} if student.object_key is not None else {}
-        )
+        passport_url = _directory_passport_url(student.passport_photo_url)
+        if passport_url is None and student.object_key is not None:
+            passport_url = (await _sign_student_passports({student_id: student.object_key})).get(
+                student_id
+            )
         return TeacherBroadsheetStudentResult(
-            passport_photo_url=passport_urls.get(student_id),
+            passport_photo_url=passport_url,
             student_name=" ".join(part for part in (student.first_name, student.last_name) if part)
             or student.admission_number,
             admission_number=student.admission_number,

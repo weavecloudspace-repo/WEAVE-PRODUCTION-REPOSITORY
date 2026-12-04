@@ -40,7 +40,14 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
     population = []
     for index in range(10):
         room = int(index == 9)
-        student, enrollment = await w.student(room)
+        # The admin directory uses the persisted, renderable URL. Prefer it to
+        # signing the same photo; never return the other classroom's URL.
+        directory_urls = {
+            4: "https://directory-media.invalid/student-photo.webp",
+            5: "javascript:invalid",
+            9: "https://directory-media.invalid/other-class.webp",
+        }
+        student, enrollment = await w.student(room, passport_photo_url=directory_urls.get(index))
         population.append(student.id)
         # One student has no row, and the other classroom has a locked zero too.
         if index == 1:
@@ -101,6 +108,7 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
     await w.add(portrait(population[0], "fixture/current"))
     await w.add(portrait(population[0], "fixture/replaced", current=False))
     await w.add(portrait(population[1], "fixture/no-marks"))
+    await w.add(portrait(population[4], "fixture/directory-photo"))
     await w.add(portrait(population[3], "fixture/wrong-purpose", purpose=MediaPurpose.SCHOOL_LOGO))
     await w.add(portrait(population[9], "fixture/wrong-class"))
     await w.db.flush()
@@ -162,6 +170,8 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
                     expected_calls.append(
                         call(object_key="fixture/no-marks", expires_in_seconds=300)
                     )
+                if population[4] in batch:
+                    urls[str(population[4])] = "https://directory-media.invalid/student-photo.webp"
                 assert body["student_photo_urls"] == urls
                 assert sign.await_count == len(expected_calls)
                 sign.assert_has_awaits(expected_calls, any_order=True)
@@ -176,6 +186,11 @@ async def test_broadsheet_scope_locked_marks_and_query_bounds(tma_world, test_en
             assert response.json()["passport_photo_url"] == "https://media.invalid/current?ttl=300"
             assert response.headers["cache-control"] == "private, no-store"
             assert sql == ["SELECT", "SELECT", "WITH"]
+            directory_photo = await client.get(f"{root}/{population[4]}", params=scope)
+            assert directory_photo.status_code == 200, directory_photo.text
+            assert directory_photo.json()["passport_photo_url"] == (
+                "https://directory-media.invalid/student-photo.webp"
+            )
             for index in [1, 2]:
                 response = await client.get(f"{root}/{population[index]}", params=scope)
                 assert response.status_code == 200, response.text

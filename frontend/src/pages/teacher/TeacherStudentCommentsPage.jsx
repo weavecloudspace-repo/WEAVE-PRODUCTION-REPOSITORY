@@ -16,7 +16,7 @@ import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
 import { filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
 
-import BroadsheetStudentPortrait from "./BroadsheetStudentPortrait";
+import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
 
 const PAGE_SIZE = 50;
 
@@ -327,15 +327,12 @@ function TeacherStudentCommentsPage() {
   }
 
   return (
-    <DashboardLayout role="teacher" title="Broadsheet">
+    <DashboardLayout
+      role="teacher"
+      title="Broadsheet"
+      description="Review your class’s finalized marks and submit class-teacher comments without leaving the broadsheet."
+    >
       <div className="space-y-5">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-text sm:text-[1.65rem]">Broadsheet</h1>
-          <p className="mt-1 text-sm text-text-muted">
-            Review your class’s finalized marks and submit class-teacher comments without leaving the broadsheet.
-          </p>
-        </div>
-
         {error ? <div className="rounded-2xl border border-error/30 bg-error-soft px-4 py-3 text-sm text-error">{error}</div> : null}
 
         {!summary?.class_teacher_class_count ? (
@@ -430,19 +427,15 @@ function TeacherStudentCommentsPage() {
                         return (
                           <tr key={row.student_id}>
                             <th scope="row" className="min-w-44 px-4 py-3 text-left font-normal">
-                              <div className="flex items-center gap-2.5">
-                                <BroadsheetStudentPortrait
-                                  url={currentMarks?.value?.student_photo_urls?.[row.student_id]}
-                                  studentId={row.student_id}
-                                  classId={classId}
-                                  sessionId={sessionId}
-                                  termId={termId}
-                                />
-                                <div className="min-w-0">
-                                  <p className="break-words font-semibold text-text">{row.student_name || row.admission_number}</p>
-                                  <p className="break-words text-xs text-text-muted">{row.admission_number}</p>
-                                </div>
-                              </div>
+                              <BroadsheetRosterIdentity
+                                name={row.student_name || row.admission_number}
+                                meta={row.admission_number}
+                                url={currentMarks?.value?.student_photo_urls?.[row.student_id]}
+                                studentId={row.student_id}
+                                classId={classId}
+                                sessionId={sessionId}
+                                termId={termId}
+                              />
                             </th>
                             {subjectColumns.map((subject) => {
                               const mark = marks.get(`${row.student_id}:${subject.curriculum_subject_id}`);

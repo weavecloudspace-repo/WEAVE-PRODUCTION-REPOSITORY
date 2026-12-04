@@ -80,7 +80,6 @@ export default function TeacherBroadsheetResultPage() {
                 classId={classId}
                 sessionId={sessionId}
                 termId={termId}
-                large
               />
               <div className="min-w-0">
                 <h2 className="break-words text-xl font-semibold text-text sm:text-2xl">{result.student_name}</h2>
