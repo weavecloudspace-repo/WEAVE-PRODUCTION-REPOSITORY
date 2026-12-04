@@ -14,6 +14,8 @@ import { useSearchParams } from "react-router-dom";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
+import ReportCardPreview from "../../components/shared/ReportCardPreview";
+import useReportCardPreview from "../../components/shared/useReportCardPreview";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
@@ -165,7 +167,8 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [principalTemplateId, setPrincipalTemplateId] = useState("");
   const [principalComment, setPrincipalComment] = useState("");
   const [generationSummary, setGenerationSummary] = useState(null);
-  const [previewCard, setPreviewCard] = useState(null);
+  const preview = useReportCardPreview("admin", { enabled: activeTab === "overview" });
+  const previewCard = preview.card;
   const [overrideState, setOverrideState] = useState(null);
   const [principalEditor, setPrincipalEditor] = useState(null);
   const [revisionTarget, setRevisionTarget] = useState(null);
@@ -458,23 +461,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     }
   };
 
-  const openPreview = async (card) => {
-    setSaving(`preview:${card.id}`);
-    try {
-      setPreviewCard(await reportCardService.getAdminReportCard(card.id));
-    } catch (requestError) {
-      showError(getErrorMessage(requestError, "Could not load report-card preview."));
-    } finally {
-      setSaving("");
-    }
-  };
-
   const publish = async (card) => {
     setSaving(card.id);
     try {
       await reportCardService.publishReportCard(card.id);
       showSuccess("Report card published as the current official version.");
-      setPreviewCard(null);
+      if (preview.cardId === card.id) preview.close();
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not publish report card."));
@@ -493,7 +485,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
           : `Replacement report draft v${replacement?.version || Number(card.version || 1) + 1} created.`,
       );
       setRevisionTarget(null);
-      setPreviewCard(null);
+      if (preview.cardId === card.id) preview.close();
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not create the replacement report draft."));
@@ -545,7 +537,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       });
       showSuccess("Principal comment updated on this draft.");
       setPrincipalEditor(null);
-      if (previewCard?.id === updated?.id) setPreviewCard(updated);
+      preview.updateCard(updated);
       await loadCards();
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not update the principal comment."));
@@ -560,8 +552,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         type="button"
         size="small"
         variant="outline"
-        disabled={saving === `preview:${card.id}`}
-        onClick={() => openPreview(card)}
+        onClick={() => preview.open(card.id)}
       >
         <Eye className="h-4 w-4" /> Preview
       </Button>
@@ -611,6 +602,29 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     </>
   );
 
+  const previewActions = (card) => (
+    <>
+      {card.status === "draft" && (
+        <>
+          <Button type="button" variant="outline" onClick={() => openPrincipalEditor(card)}>Edit principal comment</Button>
+          <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
+            Regenerate draft
+          </Button>
+          {!card.is_outdated && (
+            <Button type="button" variant="success" disabled={saving === card.id} onClick={() => publish(card)}>
+              <CheckCircle2 className="h-4 w-4" /> {saving === card.id ? "Publishing..." : "Publish official version"}
+            </Button>
+          )}
+        </>
+      )}
+      {card.status === "published" && !periodsWithDraft.has(cardPeriodKey(card)) && (
+        <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
+          Create editable revision
+        </Button>
+      )}
+    </>
+  );
+
   const contextSelectors = (
     <div className="grid gap-3 rounded-xl border border-border/70 bg-surface px-4 py-4 sm:grid-cols-3">
       <SelectControl
@@ -654,7 +668,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     </div>
   );
 
-  if (error && !loading) {
+  if (!preview.cardId && error && !loading) {
     return (
       <WorkspacePanel title="Report cards unavailable">
         <p className="text-sm text-error">{error}</p>
@@ -851,86 +865,95 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   return (
     <>
-      <div className="mb-4 grid gap-3 rounded-xl border border-border/70 bg-surface px-4 py-4 sm:grid-cols-2 xl:grid-cols-5">
-        <SelectControl label="Class" value={filters.class_id} onChange={(value) => updateFilters({ class_id: value })} options={classOptions} required />
-        <SelectControl
-          label="Academic session"
-          value={filters.academic_session_id}
-          onChange={(value) => {
-            const nextTerm =
-              terms.find((item) => item.academic_session_id === value && item.is_current) ||
-              terms.find((item) => item.academic_session_id === value);
-            updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
-          }}
-          options={sessionOptions}
-          required
-        />
-        <SelectControl label="Academic term" value={filters.academic_term_id} onChange={(value) => updateFilters({ academic_term_id: value })} options={termOptions} required />
-        <SelectControl
-          label="Lifecycle"
-          value={filters.status}
-          onChange={(value) => updateFilters({ status: value })}
-          options={[
-            { value: "draft", label: "Draft" },
-            { value: "published", label: "Published" },
-            { value: "archived", label: "Archived" },
-          ]}
-          placeholder="All lifecycle states"
-          clearable
-        />
-        <SelectControl
-          label="Record state"
-          value={filters.record_state}
-          onChange={(value) => updateFilters({ record_state: value })}
-          options={[
-            { value: "current", label: "Current" },
-            { value: "outdated", label: "Outdated" },
-          ]}
-          placeholder="Current + outdated"
-          clearable
-        />
-      </div>
+      {preview.cardId ? (
+        <ReportCardPreview role="admin" card={previewCard} loading={preview.loading}
+          error={preview.error} onBack={preview.close}
+          actions={previewCard ? previewActions(previewCard) : null} />
+      ) : (
+        <>
+          <div className="mb-4 grid gap-3 rounded-xl border border-border/70 bg-surface px-4 py-4 sm:grid-cols-2 xl:grid-cols-5">
+            <SelectControl label="Class" value={filters.class_id} onChange={(value) => updateFilters({ class_id: value })} options={classOptions} required />
+            <SelectControl
+              label="Academic session"
+              value={filters.academic_session_id}
+              onChange={(value) => {
+                const nextTerm =
+                  terms.find((item) => item.academic_session_id === value && item.is_current) ||
+                  terms.find((item) => item.academic_session_id === value);
+                updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
+              }}
+              options={sessionOptions}
+              required
+            />
+            <SelectControl label="Academic term" value={filters.academic_term_id} onChange={(value) => updateFilters({ academic_term_id: value })} options={termOptions} required />
+            <SelectControl
+              label="Lifecycle"
+              value={filters.status}
+              onChange={(value) => updateFilters({ status: value })}
+              options={[
+                { value: "draft", label: "Draft" },
+                { value: "published", label: "Published" },
+                { value: "archived", label: "Archived" },
+              ]}
+              placeholder="All lifecycle states"
+              clearable
+            />
+            <SelectControl
+              label="Record state"
+              value={filters.record_state}
+              onChange={(value) => updateFilters({ record_state: value })}
+              options={[
+                { value: "current", label: "Current" },
+                { value: "outdated", label: "Outdated" },
+              ]}
+              placeholder="Current + outdated"
+              clearable
+            />
+          </div>
 
-      <RecordList
-        title={`Report cards${loading ? "" : ` (${cardTotal})`}`}
-        description="Drafts can be edited, regenerated and published. Published reports stay immutable; create an editable revision when corrections are required."
-        actions={
-          <Button type="button" onClick={() => selectView("generate")}>
-            <FilePlus2 className="h-4 w-4" /> Create report
-          </Button>
-        }
-        items={cards}
-        searchValue={cardSearch}
-        onSearchChange={(value) => { setCardPage(0); setCardSearch(value); }}
-        loading={loading}
-        emptyIcon={FileText}
-        emptyTitle="No report cards found"
-        emptyDescription="No generated report cards match the selected class, period and lifecycle filters."
-        recordLabel="Student report"
-        detailsLabel="Outcome"
-        renderTitle={(card) => card.student_name || card.admission_number || "Student"}
-        renderMeta={(card) => `${card.admission_number || "No admission number"} · Version ${card.version || 1}`}
-        renderDescription={(card) =>
-          `Performance ${formatPercent(card.average_score)} · Position ${
-            card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"
-          }${card.department_name ? ` · ${card.department_name}` : ""}`
-        }
-        renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
-        renderActions={rowActions}
-        renderInspector={(card) => <ReportInspector card={card} actions={rowActions(card)} />}
-      />
+          <RecordList
+            title={`Report cards${loading ? "" : ` (${cardTotal})`}`}
+            description="Drafts can be edited, regenerated and published. Published reports stay immutable; create an editable revision when corrections are required."
+            actions={
+              <Button type="button" onClick={() => selectView("generate")}>
+                <FilePlus2 className="h-4 w-4" /> Create report
+              </Button>
+            }
+            items={cards}
+            searchValue={cardSearch}
+            onSearchChange={(value) => { setCardPage(0); setCardSearch(value); }}
+            loading={loading}
+            emptyIcon={FileText}
+            emptyTitle="No report cards found"
+            emptyDescription="No generated report cards match the selected class, period and lifecycle filters."
+            recordLabel="Student report"
+            detailsLabel="Outcome"
+            renderTitle={(card) => card.student_name || card.admission_number || "Student"}
+            renderMeta={(card) => `${card.admission_number || "No admission number"} · Version ${card.version || 1}`}
+            renderDescription={(card) =>
+              `Performance ${formatPercent(card.average_score)} · Position ${
+                card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"
+              }${card.department_name ? ` · ${card.department_name}` : ""}`
+            }
+            renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
+            renderActions={rowActions}
+            renderInspector={(card) => <ReportInspector card={card} actions={rowActions(card)} />}
+          />
 
-      <div className="mt-4">
-        <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} />
-      </div>
+          <div className="mt-4">
+            <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} />
+          </div>
 
-      <OverrideModal
-        state={overrideState}
-        saving={saving === "override"}
-        onChange={setOverrideState}
-        onClose={() => setOverrideState(null)}
-        onSubmit={submitOverride}
-      />
+          <OverrideModal
+            state={overrideState}
+            saving={saving === "override"}
+            onChange={setOverrideState}
+            onClose={() => setOverrideState(null)}
+            onSubmit={submitOverride}
+          />
+
+        </>
+      )}
 
       <Modal
         open={Boolean(principalEditor)}
@@ -966,39 +989,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             </div>
           </form>
         ) : null}
-      </Modal>
-
-      <Modal
-        open={Boolean(previewCard)}
-        title="Report card preview"
-        description="The preview is rendered from the report snapshot. Passport photographs and signature blocks are intentionally excluded."
-        onClose={() => setPreviewCard(null)}
-        footer={
-          previewCard ? (
-            <div className="flex flex-wrap justify-end gap-2">
-              {previewCard.status === "draft" ? (
-                <Button type="button" variant="outline" onClick={() => openPrincipalEditor(previewCard)}>Edit principal comment</Button>
-              ) : null}
-              {previewCard.status === "draft" ? (
-                <Button type="button" variant="outline" disabled={saving === previewCard.id} onClick={() => setRevisionTarget(previewCard)}>
-                  Regenerate draft
-                </Button>
-              ) : null}
-              {previewCard.status === "published" && !periodsWithDraft.has(cardPeriodKey(previewCard)) ? (
-                <Button type="button" variant="outline" disabled={saving === previewCard.id} onClick={() => setRevisionTarget(previewCard)}>
-                  Create editable revision
-                </Button>
-              ) : null}
-              {previewCard.status === "draft" && !previewCard.is_outdated ? (
-                <Button type="button" variant="success" disabled={saving === previewCard.id} onClick={() => publish(previewCard)}>
-                  <CheckCircle2 className="h-4 w-4" /> {saving === previewCard.id ? "Publishing..." : "Publish official version"}
-                </Button>
-              ) : null}
-            </div>
-          ) : null
-        }
-      >
-        {previewCard ? <ReportSheet card={previewCard} /> : null}
       </Modal>
 
       <Modal
@@ -1172,89 +1162,6 @@ function OverrideModal({ state, saving, onChange, onClose, onSubmit }) {
       ) : null}
     </Modal>
   );
-}
-
-function ReportSheet({ card }) {
-  const className = [card.class_name, card.class_arm].filter(Boolean).join(" ") || "–";
-  return (
-    <article className="mx-auto max-w-5xl overflow-hidden rounded-2xl border border-border bg-white text-slate-900 shadow-sm">
-      <header className="border-b border-slate-200 px-6 py-6 text-center sm:px-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.25em] text-slate-500">Academic performance report</p>
-        <h2 className="mt-2 text-2xl font-bold">{card.school_name || "School Report Card"}</h2>
-        {card.school_address ? <p className="mt-1 text-sm text-slate-500">{card.school_address}</p> : null}
-        <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm text-slate-600">
-          <span>{card.academic_session_name || "Academic session"}</span>
-          <span>•</span>
-          <span>{humanize(card.academic_term_name, "Academic term")}</span>
-          <span>•</span>
-          <span>Version {card.version || 1}</span>
-        </div>
-      </header>
-
-      <section className="grid gap-x-6 gap-y-3 border-b border-slate-200 bg-slate-50 px-6 py-5 text-sm sm:grid-cols-2 lg:grid-cols-4 sm:px-8">
-        <ReportDatum label="Student" value={card.student_name || "–"} />
-        <ReportDatum label="Admission number" value={card.admission_number || "–"} />
-        <ReportDatum label="Class" value={className} />
-        <ReportDatum label="Department" value={card.department_name || "General"} />
-      </section>
-
-      <section className="overflow-x-auto px-6 py-6 sm:px-8">
-        <table className="w-full min-w-[760px] border-collapse text-sm">
-          <thead>
-            <tr className="border-y border-slate-300 bg-slate-100 text-left text-xs uppercase tracking-wide text-slate-600">
-              <th className="px-3 py-3">Subject</th>
-              <th className="px-3 py-3">Assessment</th>
-              <th className="px-3 py-3 text-right">Total</th>
-              <th className="px-3 py-3">Grade</th>
-              <th className="px-3 py-3">Remark</th>
-              <th className="px-3 py-3">Teacher</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {(card.lines || []).map((line) => (
-              <tr key={line.id || line.subject_id}>
-                <td className="px-3 py-3 font-semibold">{line.subject_name}</td>
-                <td className="px-3 py-3 text-slate-600">
-                  {(line.components || []).length
-                    ? (line.components || [])
-                        .map((component) => `${component.name}: ${component.score}/${component.maximum_score}`)
-                        .join(" · ")
-                    : "–"}
-                </td>
-                <td className="px-3 py-3 text-right font-semibold">{line.total_score}</td>
-                <td className="px-3 py-3 font-semibold">{line.grade || "–"}</td>
-                <td className="px-3 py-3 text-slate-600">{line.remark || "–"}</td>
-                <td className="px-3 py-3 text-slate-600">{line.teacher_name || "–"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
-      <section className="grid gap-3 border-y border-slate-200 bg-slate-50 px-6 py-5 sm:grid-cols-3 sm:px-8">
-        <ReportMetric label="Overall performance" value={formatPercent(card.average_score)} />
-        <ReportMetric label="Class position" value={card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"} />
-        <ReportMetric label="Class teacher" value={card.class_teacher_name || "Not assigned"} />
-      </section>
-
-      <section className="grid gap-5 px-6 py-6 sm:grid-cols-2 sm:px-8">
-        <ReportComment label="Class teacher comment" value={card.class_teacher_comment || "No comment recorded."} />
-        <ReportComment label="Principal comment" value={card.principal_comment || "No comment recorded."} />
-      </section>
-    </article>
-  );
-}
-
-function ReportDatum({ label, value }) {
-  return <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 font-semibold text-slate-900">{value}</p></div>;
-}
-
-function ReportMetric({ label, value }) {
-  return <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-center"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 text-lg font-bold text-slate-900">{value}</p></div>;
-}
-
-function ReportComment({ label, value }) {
-  return <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-2 whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700">{value}</p></div>;
 }
 
 export default ReportCardsWorkspace;

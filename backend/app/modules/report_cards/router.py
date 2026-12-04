@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import HTMLResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import (
@@ -13,6 +14,7 @@ from app.core.dependencies.route_guards import (
 from app.core.exceptions import ForbiddenException, NotFoundException
 from app.modules.parents.models import Parent
 from app.modules.report_cards.models import ReportCardStatus
+from app.modules.report_cards.pdf_service import render_report_card_pdf
 from app.modules.report_cards.principal_comment_policy import (
     require_admin_template_for_performance,
 )
@@ -76,6 +78,28 @@ async def _brand_card(
 ) -> ReportCardResponse:
     await _apply_school_branding(db, tenant_id=tenant_id, cards=[card])
     return card
+
+
+async def _report_card_pdf_response(
+    db: DbSession,
+    *,
+    tenant_id: UUID,
+    card: ReportCardResponse,
+) -> Response:
+    await _brand_card(db, tenant_id=tenant_id, card=card)
+    return Response(
+        await run_in_threadpool(render_report_card_pdf, card),
+        media_type="application/pdf",
+        headers={
+            **REPORT_CARD_DATA_HEADERS,
+            "Content-Disposition": f'attachment; filename="report-card-{card.id}.pdf"',
+        },
+    )
+
+
+REPORT_CARD_PDF_RESPONSES = {
+    200: {"content": {"application/pdf": {}}, "description": "Download report card PDF"},
+}
 
 
 tenant_admin_router = APIRouter(
@@ -196,6 +220,18 @@ async def publish_report_card(
     return await _brand_card(db, tenant_id=current_admin.tenant_id, card=card)
 
 
+@tenant_admin_router.get(
+    "/{report_card_id}/pdf", response_class=Response, responses=REPORT_CARD_PDF_RESPONSES
+)
+async def download_report_card_pdf(
+    report_card_id: UUID,
+    db: DbSession,
+    current_admin: CurrentTenantAdmin,
+) -> Response:
+    card = await ReportCardService.get(db, current_admin, report_card_id)
+    return await _report_card_pdf_response(db, tenant_id=current_admin.tenant_id, card=card)
+
+
 @tenant_admin_router.get("/{report_card_id}/print", response_class=HTMLResponse)
 async def print_report_card(
     report_card_id: UUID,
@@ -272,6 +308,18 @@ async def get_my_report_card(
     return await _brand_card(db, tenant_id=current_student.tenant_id, card=card)
 
 
+@student_router.get(
+    "/{report_card_id}/pdf", response_class=Response, responses=REPORT_CARD_PDF_RESPONSES
+)
+async def download_my_report_card_pdf(
+    report_card_id: UUID,
+    db: DbSession,
+    current_student: CurrentStudent,
+) -> Response:
+    card = await ReportCardService.get(db, current_student, report_card_id)
+    return await _report_card_pdf_response(db, tenant_id=current_student.tenant_id, card=card)
+
+
 @student_router.get("/{report_card_id}/print", response_class=HTMLResponse)
 async def print_my_report_card(
     report_card_id: UUID,
@@ -297,6 +345,21 @@ async def get_child_report_card(
     if card.student_id != student_id:
         raise ForbiddenException("Report card does not belong to this child.")
     return await _brand_card(db, tenant_id=current_parent.tenant_id, card=card)
+
+
+@parent_router.get(
+    "/{report_card_id}/pdf", response_class=Response, responses=REPORT_CARD_PDF_RESPONSES
+)
+async def download_child_report_card_pdf(
+    student_id: UUID,
+    report_card_id: UUID,
+    db: DbSession,
+    current_parent: CurrentParent,
+) -> Response:
+    card = await ReportCardService.get(db, current_parent, report_card_id)
+    if card.student_id != student_id:
+        raise ForbiddenException("Report card does not belong to this child.")
+    return await _report_card_pdf_response(db, tenant_id=current_parent.tenant_id, card=card)
 
 
 @parent_router.get("/{report_card_id}/print", response_class=HTMLResponse)

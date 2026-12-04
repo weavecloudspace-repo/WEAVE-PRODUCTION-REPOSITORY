@@ -38,6 +38,10 @@ export const reportCardService = {
     );
     return rememberRecord(reportCardsById, response);
   },
+  downloadAdminReportCardPdf: (reportCardId, requestOptions) =>
+    api.getBlob(`/tenant-admin/academic/report-cards/${reportCardId}/pdf`, {
+      ...requestOptions, cache: "no-store",
+    }),
   getClassOverview: (params) =>
     api.get(`/tenant-admin/academic/report-cards/overview${queryString(params)}`),
   generateReportCard: async (payload) => {
@@ -77,11 +81,19 @@ export const reportCardService = {
       `/students/me/academic/report-cards/${reportCardId}`,
       requestOptions,
     ),
+  downloadMyReportCardPdf: (reportCardId, requestOptions) =>
+    api.getBlob(`/students/me/academic/report-cards/${reportCardId}/pdf`, {
+      ...requestOptions, cache: "no-store",
+    }),
   listChildReportCards: (studentId, params = {}, requestOptions) =>
     api.get(
       `/parents/me/children/${studentId}/academic/report-cards${queryString(params)}`,
       requestOptions,
     ),
+  downloadChildReportCardPdf: (studentId, reportCardId, requestOptions) =>
+    api.getBlob(`/parents/me/children/${studentId}/academic/report-cards/${reportCardId}/pdf`, {
+      ...requestOptions, cache: "no-store",
+    }),
   getChildReportCard: (studentId, reportCardId, requestOptions) =>
     api.get(
       `/parents/me/children/${studentId}/academic/report-cards/${reportCardId}`,

@@ -58,6 +58,7 @@ function AcademicWorkflowShell({
     const next = new URLSearchParams(searchParams);
     next.set("view", tabId);
     next.delete("tab");
+    if (workflow === "report-cards") next.delete("preview");
     setSearchParams(next, { replace: true });
   };
 

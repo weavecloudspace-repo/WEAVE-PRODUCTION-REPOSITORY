@@ -31,9 +31,9 @@ test("student, teacher and parent directory identities use shared avatar URL res
 });
 
 test("printed report cards use the student passport or a blank structured photo area", async () => {
-  const source = await read("../../src/components/shared/ReportCardPrintSheet.jsx");
+  const source = await read("../../src/components/shared/ReportCardPreview.jsx");
 
-  assert.match(source, /const studentPhoto = card\.student_passport_photo_url/);
+  assert.match(source, /const studentPhoto = role !== "admin" \? card\?\.student_passport_photo_url/);
   assert.match(source, /studentPhoto \? \(/);
   assert.match(source, /alt="Student passport"/);
   assert.match(source, /aria-label="Student photo not provided"/);

@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { reportCardPreviewParams } from "../../src/components/shared/reportCardPreviewParams.js";
+
+const read = (path) => readFile(new URL(`../../src/${path}`, import.meta.url), "utf8");
+
+test("opening and closing a report preserves the list session, term and filters", () => {
+  const list = new URLSearchParams("view=overview&class_id=grade-6&academic_term_id=second");
+  const preview = reportCardPreviewParams(list, "report");
+  assert.equal(preview.get("preview"), "report");
+  assert.equal(list.has("preview"), false);
+  assert.equal(reportCardPreviewParams(preview).toString(), list.toString());
+});
+
+test("parent preview pins the child scope without leaking it into other reports", () => {
+  const first = reportCardPreviewParams("view=overview", "report-1", "child-A");
+  assert.equal(first.get("preview_child"), "child-A");
+  const next = reportCardPreviewParams(first, "report-2", "child-B");
+  assert.equal(next.get("preview_child"), "child-B");
+  assert.equal(reportCardPreviewParams(next, "report-3").has("preview_child"), false);
+});
+
+test("all role workspaces use the full-page preview rather than the old hidden print sheet", async () => {
+  const files = await Promise.all([
+    read("pages/student/StudentReportCardsPage.jsx"),
+    read("pages/parent/ParentReportCardsPage.jsx"),
+    read("features/academic-admin/ReportCardsWorkspace.jsx"),
+  ]);
+  for (const [i, role] of ["student", "parent", "admin"].entries()) {
+    assert.match(files[i], new RegExp(`useReportCardPreview\\("${role}"`));
+    assert.match(files[i], /<ReportCardPreview /);
+    assert.doesNotMatch(files[i], /ReportCardPrintSheet|open=\{Boolean\(previewCard\)\}/);
+  }
+  assert.match(files[2], /Publish official version/);
+  assert.match(files[2], /Create editable revision/);
+  assert.match(files[2], /Edit principal comment/);
+});
+
+test("report detail reads are role-scoped and family previews require published cards", async () => {
+  const source = await read("components/shared/useReportCardPreview.js");
+  assert.match(source, /getChildReportCard\(childId, cardId, options\)/);
+  assert.match(source, /getMyReportCard\(cardId, options\)/);
+  assert.match(source, /getAdminReportCard\(cardId, options\)/);
+  assert.match(source, /role !== "admin" && String\(card.status\).toLowerCase\(\) !== "published"/);
+  assert.match(source, /controller.abort\(\)/);
+});
+
+test("preview has stacked mobile subjects and a non-clipping print table", async () => {
+  const [page, css] = await Promise.all([
+    read("components/shared/ReportCardPreview.jsx"),
+    read("components/shared/reportCardPreview.css"),
+  ]);
+  assert.match(page, /report-preview-subject-list.*lg:hidden/);
+  assert.match(page, /report-preview-subject-table hidden lg:block/);
+  assert.match(css, /thead \{ display: table-header-group; \}/);
+  assert.match(css, /tr \{ break-inside: avoid; \}/);
+  assert.doesNotMatch(css, /position: absolute/);
+});
