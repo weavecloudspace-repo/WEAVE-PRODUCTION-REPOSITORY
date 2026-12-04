@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
 from app.modules.parents.models import Parent
-from app.modules.report_cards.schemas import ReportCardResponse
+from app.modules.report_cards.schemas import ReportCardResponse, ReportCardSubjectComponentResponse
 from app.modules.report_cards.service import ReportCardService
 from app.modules.students.models import Student
 from app.modules.tenant_admins.models import TenantAdmin
@@ -75,26 +75,34 @@ class ReportCardPrintService:
             else f"{str(settings.FRONTEND_APP_URL).rstrip('/')}/icons/weave-email-icon.png"
         )
 
-        component_headers = card.lines[0].components if card.lines else []
+        components_by_id: dict[uuid.UUID, ReportCardSubjectComponentResponse] = {}
+        for line in card.lines:
+            for part in line.components:
+                components_by_id.setdefault(part.assessment_component_id, part)
+        component_headers = sorted(components_by_id.values(), key=lambda part: part.position)
         component_heading_cells = "".join(
-            f"<th>{ReportCardPrintService._text(component.name)}</th>"
+            f"<th scope='col'>{ReportCardPrintService._text(component.name)}</th>"
             for component in component_headers
         )
-        rows = "".join(
-            "<tr>"
-            f"<td class='subject'>{ReportCardPrintService._text(line.subject_name)}</td>"
-            f"<td>{ReportCardPrintService._text(line.subject_code, '')}</td>"
-            + "".join(
-                f"<td>{ReportCardPrintService._score(next((item.score for item in line.components if item.assessment_component_id == header.assessment_component_id), None))}</td>"
+        rows = []
+        for line in card.lines:
+            marks = {item.assessment_component_id: item.score for item in line.components}
+            component_cells = "".join(
+                f"<td>{ReportCardPrintService._score(marks.get(header.assessment_component_id))}</td>"
                 for header in component_headers
             )
-            + f"<td class='total'>{ReportCardPrintService._score(line.total_score)}</td>"
-            f"<td>{ReportCardPrintService._text(line.grade)}</td>"
-            f"<td class='remark'>{ReportCardPrintService._text(line.remark, '')}</td>"
-            f"<td class='teacher'>{ReportCardPrintService._text(line.teacher_name, '')}</td>"
-            "</tr>"
-            for line in card.lines
-        )
+            rows.append(
+                "<tr>"
+                f"<td class='subject'>{ReportCardPrintService._text(line.subject_name)}</td>"
+                f"<td>{ReportCardPrintService._text(line.subject_code, '')}</td>"
+                f"{component_cells}"
+                f"<td class='total'>{ReportCardPrintService._score(line.total_score)}</td>"
+                f"<td>{ReportCardPrintService._text(line.grade)}</td>"
+                f"<td class='remark'>{ReportCardPrintService._text(line.remark, '')}</td>"
+                f"<td class='teacher'>{ReportCardPrintService._text(line.teacher_name, '')}</td>"
+                "</tr>"
+            )
+        rendered_rows = "".join(rows)
 
         teacher_comment = ReportCardPrintService._text(
             card.class_teacher_comment,
@@ -206,7 +214,7 @@ class ReportCardPrintService:
         <thead>
           <tr><th>Subject</th><th>Code</th>{component_heading_cells}<th>Total</th><th>Grade</th><th>Remark</th><th>Teacher</th></tr>
         </thead>
-        <tbody>{rows}</tbody>
+        <tbody>{rendered_rows}</tbody>
       </table>
 
       <section class="comments">

@@ -82,6 +82,25 @@ async def test_print_uses_stored_report_snapshot_instead_of_live_class_configura
     now = datetime.now(timezone.utc)
     actor = SimpleNamespace(id=uuid4(), tenant_id=tenant_id)
     db = SimpleNamespace()
+    test_component_id = uuid4()
+    exam_component_id = uuid4()
+
+    def mark(component_id, name, position, score):
+        return SimpleNamespace(
+            assessment_component_id=component_id, name=name, position=position, score=Decimal(score)
+        )
+
+    def line(subject, score, parts):
+        return SimpleNamespace(
+            subject_name=subject,
+            subject_code=None,
+            teacher_name=None,
+            grade="A",
+            remark=None,
+            total_score=Decimal(score),
+            components=parts,
+        )
+
     snapshot = SimpleNamespace(
         id=card_id,
         tenant_id=tenant_id,
@@ -103,7 +122,17 @@ async def test_print_uses_stored_report_snapshot_instead_of_live_class_configura
         version=2,
         status=ReportCardStatus.PUBLISHED,
         published_at=now,
-        lines=[],
+        lines=[
+            line("Mathematics", "50", [mark(exam_component_id, "Exam", 2, "50")]),
+            line(
+                "English",
+                "40",
+                [
+                    mark(test_component_id, "CA 1", 1, "0"),
+                    mark(exam_component_id, "Exam", 2, "40"),
+                ],
+            ),
+        ],
     )
     tenant = SimpleNamespace(
         school_name="Snapshot School",
@@ -132,4 +161,7 @@ async def test_print_uses_stored_report_snapshot_instead_of_live_class_configura
     assert "2026/2027" in html
     assert "Snapshot Teacher" in html
     assert "photo.jpg" not in html
+    assert "<th scope='col'>CA 1</th><th scope='col'>Exam</th>" in html
+    assert "Mathematics</td><td></td><td>—</td><td>50</td>" in html
+    assert "English</td><td></td><td>0</td><td>40</td>" in html
     ReportCardService.get.assert_awaited_once_with(db, actor, card_id)
