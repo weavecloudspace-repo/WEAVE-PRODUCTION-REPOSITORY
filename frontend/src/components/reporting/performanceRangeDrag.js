@@ -50,8 +50,17 @@ export function updateRangeBound(handle, value, minimum, maximum) {
 }
 
 // A partial or invalid edit is not a new committed percentage.
-export function parseRangeEntry(raw, lower, upper) {
+export function parseRangeEntry(raw) {
   if (raw.trim() === "") return null;
   const value = Number(raw);
-  return Number.isInteger(value) && value >= lower && value <= upper ? value : null;
+  return Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
+}
+
+export function rangeFromNumberEntry(handle, raw, original) {
+  const value = parseRangeEntry(raw);
+  if (value === null) return original;
+  if (handle === "minimum") {
+    return { minimum: value, maximum: Math.max(original.maximum, value) };
+  }
+  return { minimum: Math.min(original.minimum, value), maximum: value };
 }

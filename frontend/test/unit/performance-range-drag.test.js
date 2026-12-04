@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   parseRangeEntry,
+  rangeFromNumberEntry,
   resolveRangeDrag,
   startRangeDrag,
   updateRangeBound,
@@ -53,17 +54,26 @@ test("keyboard, numerical and pointer commits share the same inclusive bound log
   assert.deepEqual(updateRangeBound("maximum", "100", 20, 80), { minimum: 20, maximum: 100 });
 });
 
-test("manual range entry can be cleared and retyped without committing an invalid prefix", () => {
-  assert.equal(parseRangeEntry("", 60, 100), null);
-  assert.equal(parseRangeEntry("9", 60, 100), null);
-  assert.equal(parseRangeEntry("95", 60, 100), 95);
-  assert.equal(parseRangeEntry("9.5", 0, 100), null);
-  assert.equal(parseRangeEntry("101", 60, 100), null);
+test("manual whole-percent entry rejects incomplete or out-of-bounds input", () => {
+  for (const raw of ["", " ", "abc", "-1", "9.5", "101"]) {
+    assert.equal(parseRangeEntry(raw), null);
+  }
+  for (const raw of ["0", "54", "100"]) {
+    assert.equal(parseRangeEntry(raw), Number(raw));
+  }
 });
 
-test("manual range entry accepts equal bounds and both inclusive endpoints", () => {
-  assert.equal(parseRangeEntry("0", 0, 60), 0);
-  assert.equal(parseRangeEntry("60", 0, 60), 60);
-  assert.equal(parseRangeEntry("60", 60, 100), 60);
-  assert.equal(parseRangeEntry("100", 60, 100), 100);
+test("crossing the other thumb moves both to the edited value", () => {
+  const original = { minimum: 60, maximum: 70 };
+  assert.deepEqual(rangeFromNumberEntry("minimum", "8", original), { minimum: 8, maximum: 70 });
+  assert.deepEqual(rangeFromNumberEntry("minimum", "80", original), { minimum: 80, maximum: 80 });
+  assert.deepEqual(rangeFromNumberEntry("maximum", "40", original), { minimum: 40, maximum: 40 });
+});
+
+test("a typed prefix does not change the opposite thumb of the finished range", () => {
+  const original = { minimum: 80, maximum: 80 };
+  assert.deepEqual(rangeFromNumberEntry("maximum", "9", original), { minimum: 9, maximum: 9 });
+  assert.deepEqual(rangeFromNumberEntry("maximum", "95", original), { minimum: 80, maximum: 95 });
+  assert.equal(rangeFromNumberEntry("maximum", "", original), original);
+  assert.equal(rangeFromNumberEntry("maximum", "101", original), original);
 });
