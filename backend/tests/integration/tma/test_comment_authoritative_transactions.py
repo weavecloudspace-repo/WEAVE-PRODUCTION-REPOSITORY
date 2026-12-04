@@ -1,0 +1,225 @@
+"""Verify comment snapshots against authoritative academic writes on PostgreSQL."""
+
+import asyncio
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import BadRequestException
+from app.modules.report_cards.cache import ReportReadinessCache
+from app.modules.report_cards.comment_models import StudentTermTeacherComment, TeacherCommentStatus
+from app.modules.report_cards.comment_schemas import TeacherCommentWrite
+from app.modules.report_cards.comment_service import ReportCommentService
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
+from app.modules.student_academics.curriculum_v2_schemas import CurriculumSubjectCreate
+from app.modules.student_academics.elective_service import ElectiveAwareCurriculumService
+from app.modules.student_academics.models import (
+    AcademicResultStatus,
+    GradingScale,
+    StudentAssessmentScore,
+    StudentSubjectResult,
+)
+from app.modules.student_academics.service import StudentAcademicService
+from app.modules.subjects.models import Subject
+
+
+async def seed_locked(w):
+    teacher = w.teachers[0]
+    w.rooms[0].teacher_membership_id = teacher.id
+    student, enrollment = await w.student()
+    grade = await w.add(GradingScale(tenant_id=w.tenant.id, min_score=70, max_score=100, grade="A"))
+    await w.add(
+        GradingScale(tenant_id=w.tenant.id, min_score=0, max_score=Decimal("69.99"), grade="B")
+    )
+    now = datetime.now(timezone.utc)
+    result = await w.add(
+        StudentSubjectResult(
+            tenant_id=w.tenant.id,
+            student_id=student.id,
+            class_id=w.rooms[0].id,
+            subject_id=w.subject.id,
+            teacher_membership_id=teacher.id,
+            curriculum_subject_id=w.cs.id,
+            teacher_assignment_id=w.teaching[0].id,
+            student_enrollment_id=enrollment.id,
+            academic_session_id=w.session.id,
+            academic_term_id=w.term.id,
+            grading_scale_id=grade.id,
+            assessment_scheme_id=w.scheme.id,
+            grade="A",
+            total_score=Decimal("15"),
+            status=AcademicResultStatus.LOCKED,
+            recorded_by_actor_type="teacher",
+            recorded_by_actor_id=teacher.id,
+            submitted_at=now,
+            submitted_by_actor_type="teacher",
+            submitted_by_actor_id=teacher.id,
+            approved_at=now,
+            approved_by_admin_id=w.admin.id,
+            locked_at=now,
+            locked_by_admin_id=w.admin.id,
+        )
+    )
+    await w.add(
+        StudentAssessmentScore(
+            tenant_id=w.tenant.id,
+            student_subject_result_id=result.id,
+            assessment_component_id=w.component.id,
+            score=Decimal("15"),
+        )
+    )
+    return student, enrollment, grade
+
+
+def payload(w):
+    return TeacherCommentWrite(
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+        comment_text="Academic evidence checked.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_grading_mutation_is_targeted_without_a_dashboard_read(tma_world, monkeypatch):
+    w = tma_world
+    student, _, grade = await seed_locked(w)
+    fake_cache = AsyncMock(side_effect=AssertionError("Writes must not use Redis readiness"))
+    monkeypatch.setattr(ReportReadinessCache, "get", fake_cache)
+    await ReportCommentService.save_teacher_comment(
+        w.db,
+        teacher=w.teachers[0],
+        student_id=student.id,
+        payload=payload(w),
+        submit=True,
+    )
+    other, other_enrollment = await w.student()
+    kept = await w.add(
+        StudentTermTeacherComment(
+            tenant_id=w.tenant.id,
+            student_id=other.id,
+            student_enrollment_id=other_enrollment.id,
+            class_id=w.rooms[0].id,
+            academic_session_id=w.session.id,
+            academic_term_id=w.term.id,
+            teacher_membership_id=w.teachers[0].id,
+            average_snapshot=Decimal("60"),
+            grade_snapshot="B",
+            comment_text="Unaffected range",
+            status=TeacherCommentStatus.SUBMITTED,
+            submitted_at=datetime.now(timezone.utc),
+        )
+    )
+    await StudentAcademicService.deactivate_grading_scale(w.db, w.tenant.id, grade.id)
+    changed = (
+        await w.db.execute(
+            select(StudentTermTeacherComment).where(
+                StudentTermTeacherComment.student_id == student.id
+            )
+        )
+    ).scalar_one()
+    assert changed.status == TeacherCommentStatus.NEEDS_REVIEW
+    assert kept.status == TeacherCommentStatus.SUBMITTED
+    fake_cache.assert_not_awaited()
+
+
+@pytest.mark.parametrize("rollback", [False, True])
+@pytest.mark.asyncio
+async def test_concurrent_curriculum_change_and_comment_submission(
+    tma_committed_world, test_engine, monkeypatch, rollback
+):
+    w = tma_committed_world
+    student, _, _ = await seed_locked(w)
+    new_subject = await w.add(
+        Subject(
+            tenant_id=w.tenant.id,
+            name="History",
+            normalized_name="history",
+            code="HISTORY",
+            normalized_code="history",
+        )
+    )
+    await w.db.commit()
+    fake_cache = AsyncMock(side_effect=AssertionError("Submission read stale Redis"))
+    monkeypatch.setattr(ReportReadinessCache, "get", fake_cache)
+    started = asyncio.Event()
+
+    async def submit():
+        async with AsyncSession(test_engine, expire_on_commit=False) as db:
+            started.set()
+            return await ReportCommentService.save_teacher_comment(
+                db,
+                teacher=w.teachers[0],
+                student_id=student.id,
+                payload=payload(w),
+                submit=True,
+            )
+
+    try:
+        async with AsyncSession(test_engine, expire_on_commit=False) as writer:
+            await acquire_academic_lifecycle_lock(writer, tenant_id=w.tenant.id)
+            task = asyncio.create_task(submit())
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(task), 0.1)
+
+                if rollback:
+                    await writer.rollback()
+                    assert (
+                        await asyncio.wait_for(task, 3)
+                    ).status == TeacherCommentStatus.SUBMITTED.value
+                else:
+                    await ElectiveAwareCurriculumService.add_subject(
+                        writer,
+                        w.tenant.id,
+                        w.level.id,
+                        CurriculumSubjectCreate(subject_id=new_subject.id, is_elective=False),
+                    )
+                    with pytest.raises(
+                        BadRequestException, match="all expected results are locked"
+                    ):
+                        await asyncio.wait_for(task, 3)
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+    finally:
+        for model in (
+            StudentTermTeacherComment,
+            StudentAssessmentScore,
+            StudentSubjectResult,
+            GradingScale,
+        ):
+            await w.db.execute(delete(model).where(model.tenant_id == w.tenant.id))
+        await w.db.commit()
+    fake_cache.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mandatory_subject_change_reconciles_an_already_submitted_comment(tma_world):
+    w = tma_world
+    student, _, _ = await seed_locked(w)
+    saved = await ReportCommentService.save_teacher_comment(
+        w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
+    )
+    new_subject = await w.add(
+        Subject(
+            tenant_id=w.tenant.id,
+            name="History",
+            normalized_name="history",
+            code="HISTORY",
+            normalized_code="history",
+        )
+    )
+    await ElectiveAwareCurriculumService.add_subject(
+        w.db,
+        w.tenant.id,
+        w.level.id,
+        CurriculumSubjectCreate(subject_id=new_subject.id, is_elective=False),
+    )
+    state = await w.db.get(StudentTermTeacherComment, saved.id, populate_existing=True)
+    assert state.status == TeacherCommentStatus.NEEDS_REVIEW

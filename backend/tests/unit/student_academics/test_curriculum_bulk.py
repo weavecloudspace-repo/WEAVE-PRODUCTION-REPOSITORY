@@ -134,3 +134,10 @@ def test_bulk_payload_rejects_duplicate_membership():
         CurriculumSubjectsBulkCreate(
             subjects=[{"subject_id": subject_id}, {"subject_id": subject_id}]
         )
+
+
+@pytest.fixture(autouse=True)
+def isolate_comment_reconciliation(monkeypatch):
+    from app.modules.report_cards import comment_reconciliation
+
+    monkeypatch.setattr(comment_reconciliation, "reconcile_current_curriculum_change", AsyncMock())

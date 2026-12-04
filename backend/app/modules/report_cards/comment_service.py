@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import TypeVar
+
+from sqlalchemy import select, tuple_, update
+from sqlalchemy.exc import MultipleResultsFound
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.exceptions import (
     BadRequestException,
@@ -55,9 +60,6 @@ from app.modules.students.repository import StudentEnrollmentRepository
 from app.modules.teachers.models import TeacherMembership
 from app.modules.tenant_admins.models import TenantAdmin
 from app.modules.tma.academic_guard import TMAAcademicGuard
-from sqlalchemy import select, update
-from sqlalchemy.exc import MultipleResultsFound
-from sqlalchemy.ext.asyncio import AsyncSession
 
 _Template = TypeVar("_Template", CommentTemplate, CommentTemplateResponse)
 
@@ -76,6 +78,18 @@ class TeacherCommentReadState:
             self.snapshot.complete
             and self.snapshot.performance_percentage is not None
             and self.grade is not None
+        )
+
+    @property
+    def stale_submission(self) -> bool:
+        return (
+            self.comment is not None
+            and self.comment.status == TeacherCommentStatus.SUBMITTED
+            and (
+                not self.ready
+                or self.snapshot.performance_percentage != self.comment.average_snapshot
+                or self.grade != self.comment.grade_snapshot
+            )
         )
 
     @property
@@ -852,24 +866,112 @@ class ReportCommentService:
                 comment=comment,
                 student=row[1] if include_student else None,
             )
-            if (
-                comment is not None
-                and comment.status == TeacherCommentStatus.SUBMITTED
-                and (
-                    not state.ready
-                    or snapshot.performance_percentage != comment.average_snapshot
-                    or grade != comment.grade_snapshot
-                )
-            ):
-                stale.append(comment)
+            if state.stale_submission:
+                stale.append(len(states))
             states.append(state)
 
-        # The request-scoped transaction commits reconciliation only if the
-        # entire response succeeds. Do not commit during a batched read.
         if stale:
-            for comment in stale:
-                comment.status = TeacherCommentStatus.NEEDS_REVIEW
+            # Cached evidence can flag a candidate, but cannot change a stored
+            # academic status. Leave the ordinary (no-candidate) read lock-free.
+            await acquire_academic_lifecycle_lock(db, tenant_id=tenant_id)
+            await TMAAcademicGuard.lock(db, tenant_id)
+            from app.modules.report_cards.overview_batch import _enrollments
+
+            contexts = {
+                index: (enrollment.student_id, enrollment.id, enrollment.class_id)
+                for index in stale
+                for enrollment in (states[index].enrollment,)
+            }
+            student_ids = {student_id for student_id, _, _ in contexts.values()}
+            current_enrollments = await _enrollments(
+                db, tenant_id, student_ids, academic_session_id
+            )
+            authorized = set(
+                (
+                    await db.execute(
+                        select(ClassRoom.id).where(
+                            ClassRoom.tenant_id == tenant_id,
+                            ClassRoom.id.in_({class_id for _, _, class_id in contexts.values()}),
+                            ClassRoom.teacher_membership_id == teacher.id,
+                            ClassRoom.is_active.is_(True),
+                            ClassRoom.archived_at.is_(None),
+                        )
+                    )
+                ).scalars()
+            )
+            same_context = [
+                index
+                for index, (student_id, enrollment_id, class_id) in contexts.items()
+                if class_id in authorized
+                and (current := current_enrollments.get(student_id)) is not None
+                and current.id == enrollment_id
+                and current.class_id == class_id
+            ]
+            fresh, fresh_scales = await resolve_result_readiness_batch(
+                db,
+                tenant_id=tenant_id,
+                student_ids={states[index].enrollment.student_id for index in same_context},
+                enrollments=current_enrollments,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+                use_cache=False,
+            )
+            fresh_grades = {scale.id: scale.grade for scale in fresh_scales}
+            confirmed = []
+            for index in same_context:
+                state = states[index]
+                snapshot = fresh[state.enrollment.student_id]
+                grade = (
+                    fresh_grades.get(snapshot.grading_scale_id)
+                    if (
+                        snapshot.complete
+                        and snapshot.performance_percentage is not None
+                        and snapshot.grading_scale_id
+                    )
+                    else None
+                )
+                revised = replace(state, snapshot=snapshot, grade=grade)
+                states[index] = revised
+                if revised.stale_submission and revised.comment is not None:
+                    confirmed.append(revised.comment)
+
+            await ReportCommentService._mark_confirmed_stale(
+                db, tenant_id=tenant_id, comments=confirmed
+            )
         return states
+
+    @staticmethod
+    async def _mark_confirmed_stale(
+        db: AsyncSession,
+        *,
+        tenant_id: uuid.UUID,
+        comments: list[StudentTermTeacherComment],
+    ) -> None:
+        if not comments:
+            return
+        model = StudentTermTeacherComment
+        # An older GET must not downgrade a newer resubmission. Compare the
+        # loaded version and let the request transaction own commit/rollback.
+        updated = (
+            await db.execute(
+                update(model)
+                .where(
+                    model.tenant_id == tenant_id,
+                    model.status == TeacherCommentStatus.SUBMITTED,
+                    tuple_(model.id, model.updated_at).in_(
+                        [(comment.id, comment.updated_at) for comment in comments]
+                    ),
+                )
+                .values(status=TeacherCommentStatus.NEEDS_REVIEW)
+                .returning(model.id, model.updated_at)
+                .execution_options(synchronize_session=False)
+            )
+        ).all()
+        updated_by_id = dict(updated)
+        for comment in comments:
+            if comment.id in updated_by_id:
+                set_committed_value(comment, "status", TeacherCommentStatus.NEEDS_REVIEW)
+                set_committed_value(comment, "updated_at", updated_by_id[comment.id])
 
     @staticmethod
     async def list_teacher_students(

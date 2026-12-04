@@ -394,3 +394,10 @@ async def test_used_curriculum_subject_can_never_be_hard_deleted() -> None:
     assert exc_info.value.payload == {"dependency_counts": {"teacher_assignment_audits_total": 1}}
     delete.assert_not_awaited()
     db.commit.assert_not_awaited()
+
+
+@pytest.fixture(autouse=True)
+def isolate_comment_reconciliation(monkeypatch):
+    from app.modules.report_cards import comment_reconciliation
+
+    monkeypatch.setattr(comment_reconciliation, "reconcile_current_curriculum_change", AsyncMock())

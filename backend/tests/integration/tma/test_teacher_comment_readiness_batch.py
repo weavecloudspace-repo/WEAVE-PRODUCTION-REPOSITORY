@@ -79,7 +79,7 @@ async def test_comment_reads_preserve_readiness_across_two_classes(
                     academic_session_id=w.session.id,
                     academic_term_id=w.term.id,
                     teacher_membership_id=teacher.id,
-                    average_snapshot=Decimal("74"),
+                    average_snapshot=Decimal("75"),
                     grade_snapshot="A",
                     comment_text="Needs re-review after a score change.",
                     status=TeacherCommentStatus.SUBMITTED,
@@ -114,9 +114,9 @@ async def test_comment_reads_preserve_readiness_across_two_classes(
         cold = await TeacherCommentSummaryService.build(w.db, teacher=teacher)
         cold_count = statements.count("SELECT")
         assert cold.class_teacher_class_count == 2
-        assert cold.students_requiring_comments == size
-        assert cold.needs_review_comments == 1
-        assert first_comment.status == TeacherCommentStatus.NEEDS_REVIEW
+        assert cold.students_requiring_comments == size - 1
+        assert cold.needs_review_comments == 0
+        assert first_comment.status == TeacherCommentStatus.SUBMITTED
         assert cold_count <= 18
         assert len(cache) == size
 
@@ -139,5 +139,20 @@ async def test_comment_reads_preserve_readiness_across_two_classes(
             row.average == Decimal("75") and row.overall_grade == "A" for row in roster.items
         )
         assert statements == ["SELECT"] * 5
+
+        # Simulate stale Redis repopulation after invalidation. It must not
+        # invalidate a current submission or hide the fresh grade in this read.
+        cache[first_comment.student_id]["performance_percentage"] = "74"
+        corrected = await TeacherCommentSummaryService.build(w.db, teacher=teacher)
+        assert corrected.model_dump() == cold.model_dump()
+        assert first_comment.status == TeacherCommentStatus.SUBMITTED
+
+        # A genuine stale submission still reconciles within the transaction.
+        first_comment.average_snapshot = Decimal("73")
+        await w.db.flush()
+        reviewed = await TeacherCommentSummaryService.build(w.db, teacher=teacher)
+        assert reviewed.needs_review_comments == 1
+        assert first_comment.status == TeacherCommentStatus.NEEDS_REVIEW
+
     finally:
         event.remove(test_engine.sync_engine, "before_cursor_execute", count_queries)

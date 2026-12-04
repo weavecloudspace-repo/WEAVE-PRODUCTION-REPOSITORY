@@ -780,6 +780,14 @@ class ElectiveAwareCurriculumService:
                 curriculum=curriculum,
                 academic_level_department_ids=payload.academic_level_department_ids,
             )
+            if not row.is_elective:
+                from app.modules.report_cards.comment_reconciliation import (
+                    reconcile_current_curriculum_change,
+                )
+
+                await reconcile_current_curriculum_change(
+                    db, tenant_id=tenant_id, level_id=level_id
+                )
             await db.commit()
             await db.refresh(row)
         except IntegrityError as exc:
@@ -879,6 +887,14 @@ class ElectiveAwareCurriculumService:
                     acting_admin_id=None,
                     transition_boundary=date.today(),
                 )
+        if semantic_change or scope_changed:
+            from app.modules.report_cards.comment_reconciliation import (
+                reconcile_current_curriculum_change,
+            )
+
+            await reconcile_current_curriculum_change(
+                db, tenant_id=tenant_id, level_id=curriculum.academic_level_id
+            )
         await db.commit()
         await db.refresh(row)
         response = await AcademicCurriculumService._curriculum_subject_response(db, row, subject)

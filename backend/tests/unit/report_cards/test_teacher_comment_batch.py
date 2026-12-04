@@ -53,7 +53,7 @@ async def test_warm_summary_uses_a_fixed_query_budget_across_two_classes(monkeyp
         student_enrollment_id=enrollments[0].id,
         status=TeacherCommentStatus.SUBMITTED,
         grade_snapshot="A",
-        average_snapshot=Decimal("60"),
+        average_snapshot=Decimal("70"),
     )
     hits = {
         item.student_id: {
@@ -83,9 +83,9 @@ async def test_warm_summary_uses_a_fixed_query_budget_across_two_classes(monkeyp
     )
     result = await TeacherCommentSummaryService.build(db, teacher=teacher)
     assert result.class_teacher_class_count == 2
-    assert result.students_requiring_comments == size
-    assert result.needs_review_comments == 1
-    assert stale.status == TeacherCommentStatus.NEEDS_REVIEW
+    assert result.students_requiring_comments == size - 1
+    assert result.needs_review_comments == 0
+    assert stale.status == TeacherCommentStatus.SUBMITTED
     assert db.execute.await_count == 6
     db.commit.assert_not_awaited()  # final persistence belongs to the request transaction
     assert get_many.await_args.kwargs["student_ids"] == set(hits)

@@ -63,12 +63,14 @@ async def _enrollments(
         return {}
     rows = (
         await db.execute(
-            select(StudentEnrollment).where(
+            select(StudentEnrollment)
+            .where(
                 StudentEnrollment.tenant_id == tenant_id,
                 StudentEnrollment.student_id.in_(student_ids),
                 StudentEnrollment.academic_session_id == session_id,
                 StudentEnrollment.is_current.is_(True),
             )
+            .execution_options(populate_existing=True)
         )
     ).scalars()
     output: dict[uuid.UUID, StudentEnrollment] = {}
@@ -86,6 +88,8 @@ async def _expected_curricula(
     session_id: uuid.UUID,
     term_id: uuid.UUID,
     enrollments: dict[uuid.UUID, StudentEnrollment],
+    *,
+    skip_unresolvable: bool = False,
 ) -> dict[uuid.UUID, list[ResolvedCurriculumSubject]]:
     term = await CurriculumResolutionService._term(
         db, tenant_id=tenant_id, academic_term_id=term_id
@@ -105,7 +109,7 @@ async def _expected_curricula(
         tenant_id=tenant_id,
         class_ids=set(class_by_student.values()),
         academic_term_id=term_id,
-        skip_unresolvable=False,
+        skip_unresolvable=skip_unresolvable,
     )
     electives = {
         item.curriculum_subject_id
@@ -150,11 +154,19 @@ async def _cold_snapshots(
     student_ids: set[uuid.UUID],
     enrollments: dict[uuid.UUID, StudentEnrollment],
     scales: list[GradingScale],
+    *,
+    skip_unresolvable: bool = False,
 ) -> dict[uuid.UUID, StudentResultReadiness]:
     if not student_ids:
         return {}
     expected = await _expected_curricula(
-        db, tenant_id, student_ids, session_id, term_id, enrollments
+        db,
+        tenant_id,
+        student_ids,
+        session_id,
+        term_id,
+        enrollments,
+        **({"skip_unresolvable": True} if skip_unresolvable else {}),
     )
     with_subjects = {student_id for student_id, subjects in expected.items() if subjects}
     by_student: dict[uuid.UUID, list[StudentSubjectResult]] = {}
@@ -383,6 +395,8 @@ async def resolve_result_readiness_batch(
     academic_session_id: uuid.UUID,
     academic_term_id: uuid.UUID,
     enrollments: dict[uuid.UUID, StudentEnrollment],
+    use_cache: bool = True,
+    skip_unresolvable: bool = False,
 ) -> tuple[dict[uuid.UUID, StudentResultReadiness], list[GradingScale]]:
     """Share readiness derivation and existing Redis keys across overview and teacher reads."""
     if not student_ids:
@@ -392,7 +406,11 @@ async def resolve_result_readiness_batch(
         "academic_session_id": academic_session_id,
         "academic_term_id": academic_term_id,
     }
-    cached = await ReportReadinessCache.get_many(student_ids=student_ids, **cache_context)
+    cached = (
+        await ReportReadinessCache.get_many(student_ids=student_ids, **cache_context)
+        if use_cache
+        else {}
+    )
     snapshots: dict[uuid.UUID, StudentResultReadiness] = {}
     for student_id, payload in cached.items():
         try:
@@ -412,11 +430,13 @@ async def resolve_result_readiness_batch(
         student_ids - snapshots.keys(),
         enrollments,
         scales,
+        **({"skip_unresolvable": True} if skip_unresolvable else {}),
     )
-    await ReportReadinessCache.set_many(
-        {key: ReportReadinessService.snapshot_payload(value) for key, value in cold.items()},
-        **cache_context,
-    )
+    if use_cache:
+        await ReportReadinessCache.set_many(
+            {key: ReportReadinessService.snapshot_payload(value) for key, value in cold.items()},
+            **cache_context,
+        )
     snapshots.update(cold)
     return snapshots, scales
 

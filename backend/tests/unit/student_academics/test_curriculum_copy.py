@@ -231,3 +231,10 @@ def test_copy_route_requires_authenticated_tenant_admin():
     assert any(
         dependency.call is get_current_tenant_admin for dependency in route.dependant.dependencies
     )
+
+
+@pytest.fixture(autouse=True)
+def isolate_comment_reconciliation(monkeypatch):
+    from app.modules.report_cards import comment_reconciliation
+
+    monkeypatch.setattr(comment_reconciliation, "reconcile_current_curriculum_change", AsyncMock())
