@@ -742,7 +742,7 @@ class StudentPlacementService:
             reason=payload.reason,
             acting_admin_id=actor.id,
         )
-        await StudentPlacementService._create_segment(
+        destination = await StudentPlacementService._create_segment(
             db,
             tenant_id=tenant_id,
             student_id=student.id,
@@ -754,6 +754,26 @@ class StudentPlacementService:
             reason=payload.reason,
             acting_admin_id=actor.id,
         )
+        if payload.effective_date > date.today():
+            await StudentAcademicRepository.add_academic_lifecycle_audit(
+                db,
+                AcademicLifecycleAudit(
+                    tenant_id=tenant_id,
+                    entity_type="student_enrollment",
+                    entity_id=destination.id,
+                    action="result_continuity_scheduled",
+                    acting_admin_id=actor.id,
+                    reason=payload.reason,
+                    metadata_json={
+                        "student_id": str(student.id),
+                        "academic_session_id": str(current.academic_session_id),
+                        "source_level_id": str(current.academic_level_id),
+                    },
+                ),
+            )
+            await db.commit()
+            return await StudentService.get_student_profile(db, actor, student.id)
+
         await StudentPlacementService._invalidate_derived_context(
             db,
             tenant_id=tenant_id,

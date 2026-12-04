@@ -332,7 +332,10 @@ async def test_same_level_reassignment_creates_new_segment_and_invalidates_deriv
 
 
 @pytest.mark.asyncio
-async def test_cross_level_reassignment_creates_level_reassigned_segment(monkeypatch, actor, db):
+@pytest.mark.parametrize("future", [False, True])
+async def test_cross_level_reassignment_creates_level_reassigned_segment(
+    monkeypatch, actor, db, future
+):
     session_id = uuid4()
     old_level_id = uuid4()
     new_level_id = uuid4()
@@ -346,7 +349,7 @@ async def test_cross_level_reassignment_creates_level_reassigned_segment(monkeyp
         started_on=date.today() - timedelta(days=30),
     )
     target_class = SimpleNamespace(id=uuid4(), academic_level_id=new_level_id)
-    effective_date = date.today() - timedelta(days=1)
+    effective_date = date.today() + timedelta(days=1 if future else -1)
 
     monkeypatch.setattr(
         "app.modules.students.placement_service.ensure_academic_write_window",
@@ -368,7 +371,14 @@ async def test_cross_level_reassignment_creates_level_reassigned_segment(monkeyp
     create_segment = AsyncMock(return_value=SimpleNamespace(id=uuid4()))
     monkeypatch.setattr(StudentPlacementService, "_close_segment", close_segment)
     monkeypatch.setattr(StudentPlacementService, "_create_segment", create_segment)
-    monkeypatch.setattr(StudentPlacementService, "_invalidate_derived_context", AsyncMock())
+    invalidate = AsyncMock()
+    monkeypatch.setattr(StudentPlacementService, "_invalidate_derived_context", invalidate)
+    schedule = AsyncMock()
+    monkeypatch.setattr(
+        "app.modules.students.placement_service."
+        "StudentAcademicRepository.add_academic_lifecycle_audit",
+        schedule,
+    )
     monkeypatch.setattr(
         StudentService,
         "get_student_profile",
@@ -392,6 +402,17 @@ async def test_cross_level_reassignment_creates_level_reassigned_segment(monkeyp
     assert create_segment.await_args.kwargs["outcome"] == StudentEnrollmentOutcome.LEVEL_REASSIGNED
     assert create_segment.await_args.kwargs["academic_level_id"] == new_level_id
     assert create_segment.await_args.kwargs["class_id"] == target_class.id
+    if future:
+        db.commit.assert_awaited_once()
+        invalidate.assert_not_awaited()
+        schedule.assert_awaited_once()
+        marker = schedule.await_args.args[1]
+        assert marker.action == "result_continuity_scheduled"
+        assert marker.entity_id == create_segment.return_value.id
+        assert marker.metadata_json["source_level_id"] == str(old_level_id)
+    else:
+        invalidate.assert_awaited_once()
+        schedule.assert_not_awaited()
 
 
 def test_class_placement_contract_rejects_duplicate_student_ids():
