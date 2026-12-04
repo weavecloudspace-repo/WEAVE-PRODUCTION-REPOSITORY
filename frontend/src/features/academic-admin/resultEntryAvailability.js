@@ -65,3 +65,25 @@ export const buildResultSubjectOptions = (classSubjects, recordedSubjects) => {
   }
   return [...byId.values()].sort((a, b) => a.label.localeCompare(b.label));
 };
+
+const scoreValue = (value) =>
+  value === "" || value == null ? null : Number(value);
+
+export const buildAdminComponentScores = (components, form) =>
+  components.flatMap((component) => {
+    if (form.tma_managed.has(component.id)) return [];
+    const score = scoreValue(form.component_scores?.[component.id]);
+    if (!component.is_hybrid) {
+      return [{ assessment_component_id: component.id, score }];
+    }
+    const part = form.hybrid_parts?.[component.id];
+    if (part?.cbt_score == null) return [];
+    const corrected = form.cbt_changes?.[component.id];
+    return [{
+      assessment_component_id: component.id,
+      theory_score: score,
+      ...(corrected !== undefined && Number(corrected) !== Number(part.cbt_score)
+        ? { cbt_score: Number(corrected), correction_reason: form.correction_reasons?.[component.id]?.trim() }
+        : {}),
+    }];
+  });

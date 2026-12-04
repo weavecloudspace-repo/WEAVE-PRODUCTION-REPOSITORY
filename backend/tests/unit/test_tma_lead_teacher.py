@@ -129,6 +129,7 @@ async def test_admin_can_create_assignment_and_delegate_to_eligible_lead(monkeyp
     monkeypatch.setattr(mod.TMAAssignmentRepository, "add", create)
     monkeypatch.setattr(mod.TMARevisionRepository, "add", AsyncMock())
     db = AsyncMock()
+    db.scalar.return_value = False
     record = await mod.TMAAssignmentService.create_assignment(db, actor=owner, payload=payload)
     assert record.lead_teacher_membership_id == chosen
     check.assert_awaited_once_with(
@@ -162,8 +163,10 @@ async def test_teacher_created_assignment_automatically_delegates_to_creator(mon
 
     monkeypatch.setattr(mod.TMAAssignmentRepository, "add", create)
     monkeypatch.setattr(mod.TMARevisionRepository, "add", AsyncMock())
+    db = AsyncMock()
+    db.scalar.return_value = False
     record = await mod.TMAAssignmentService.create_assignment(
-        AsyncMock(), actor=creator, payload=scope_payload()
+        db, actor=creator, payload=scope_payload()
     )
     assert record.lead_teacher_membership_id == creator.id
     validate.assert_not_awaited()

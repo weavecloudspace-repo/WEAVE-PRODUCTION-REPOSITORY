@@ -1,3 +1,4 @@
+import { tmaManagedComponentIds } from "../../utils/tmaManagedScores.js";
 import { hybridCbtState } from "../../utils/hybridCbtState.js";
 
 export async function loadAllItems(fetchPage, signal) {
@@ -22,7 +23,9 @@ export function currentAcademicContext(sessions, terms) {
 }
 
 export function buildManualScores(studentId, components, drafts, result = null) {
+  const managed = tmaManagedComponentIds(result);
   return components.filter((component) => {
+    if (managed.has(component.id)) return false;
     if (component.is_examinable === false) return true;
     if (!component.is_hybrid) return false;
     const part = (result?.components || []).find((item) => item.assessment_component_id === component.id);

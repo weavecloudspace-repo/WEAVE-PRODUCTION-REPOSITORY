@@ -46,7 +46,10 @@ def component_theory_maximum(
 
 
 def component_score_response(
-    component: AssessmentComponent, record: StudentAssessmentScore | None
+    component: AssessmentComponent,
+    record: StudentAssessmentScore | None,
+    *,
+    is_tma_managed: bool = False,
 ) -> AssessmentComponentScoreResponse:
     return AssessmentComponentScoreResponse(
         assessment_component_id=component.id,
@@ -55,6 +58,7 @@ def component_score_response(
         position=component.position,
         maximum_score=component.maximum_score,
         score=record.score if record is not None else None,
+        is_tma_managed=is_tma_managed,
         is_hybrid=getattr(component, "is_hybrid", False),
         cbt_score=record.cbt_score
         if record is not None and getattr(component, "is_hybrid", False)

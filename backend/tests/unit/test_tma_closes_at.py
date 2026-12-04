@@ -149,6 +149,7 @@ async def test_create_includes_closes_at_but_not_in_uniqueness_lookup(monkeypatc
     monkeypatch.setattr(mod.TMAAssignmentRepository, "add", add)
     monkeypatch.setattr(mod.TMARevisionRepository, "add", AsyncMock())
     db = AsyncMock()
+    db.scalar.return_value = False
     created = await mod.TMAAssignmentService.create_assignment(db, actor=actor, payload=payload)
     assert created.closes_at == date
     assert "closes_at" not in lookup.await_args.kwargs

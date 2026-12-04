@@ -43,3 +43,17 @@ test("only a confirmed split allows a theory score in the teacher payload", () =
     { assessment_component_id: "exam", theory_score: 17 },
   ]);
 });
+
+test("teacher save omits a TMA-managed zero without dropping other manual marks", () => {
+  const other = { id: "ca2", name: "CA2", maximum_score: 10, is_examinable: false };
+  const result = { components: [
+    { assessment_component_id: "ca1", score: 0, is_tma_managed: true },
+    { assessment_component_id: "ca2", score: 2, is_tma_managed: false },
+  ] };
+  for (const attemptedEdit of ["", "9"]) {
+    assert.deepEqual(
+      buildManualScores("student", [manual, other], { "student:ca1": attemptedEdit, "student:ca2": "4" }, result),
+      [{ assessment_component_id: "ca2", score: 4 }],
+    );
+  }
+});

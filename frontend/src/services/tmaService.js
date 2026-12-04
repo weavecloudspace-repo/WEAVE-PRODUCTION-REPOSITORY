@@ -7,6 +7,11 @@ const read = (endpoint, options = {}) =>
 export const tmaService = {
   configuration: () => read("/tma/configuration"),
   terms: () => read("/tma/terms"),
+  recordedMarks: (params, options = {}) =>
+    tmaReadRequest(
+      (signal) => api.get(`/tma/recorded-marks?${new URLSearchParams(params)}`, { signal }),
+      options,
+    ),
   list: (offset = 0, termId = null, filters = {}, options = {}) => {
     const params = new URLSearchParams({ offset: String(offset), limit: "24" });
     if (termId) params.set("academic_term_id", termId);

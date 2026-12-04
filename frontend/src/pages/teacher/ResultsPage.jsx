@@ -12,6 +12,7 @@ import { SelectField } from "../../components/academic/AcademicSelectors";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { getErrorMessage } from "../../services/api";
+import { isTmaManaged } from "../../utils/tmaManagedScores.js";
 import { hybridCbtState } from "../../utils/hybridCbtState.js";
 import { buildManualScores, currentAcademicContext, loadAllItems, resultReadiness } from "./resultsWorkspace";
 
@@ -238,6 +239,14 @@ function ResultsPage() {
         const storedScore = part?.score;
         const examinable = component.is_examinable !== false;
         const locked = Boolean(result && result.status !== "draft");
+        if (isTmaManaged(part)) {
+          return (
+            <span className="inline-flex items-center gap-2 text-text-muted">
+              <LockKeyhole aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span>{storedScore ?? "–"} · Graded by TMA</span>
+            </span>
+          );
+        }
         if (component.is_hybrid) {
           const cbtState = hybridCbtState(part);
           if (cbtState === "pending") return <span className="text-xs text-text-muted">Awaiting CBT sync</span>;

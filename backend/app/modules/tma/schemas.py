@@ -120,6 +120,29 @@ class TMAReopenRequest(TMAInput):
     closes_at: AwareDatetime
 
 
+class TMARecordedMark(TMAOutput):
+    score_id: uuid.UUID
+    result_id: uuid.UUID
+    student_id: uuid.UUID
+    student_name: str
+    admission_number: str
+    class_id: uuid.UUID
+    class_name: str
+    subject_id: uuid.UUID
+    subject_name: str
+    score: Decimal
+    maximum_score: Decimal
+    is_tma_owned: bool
+    status: str
+
+
+class TMARecordedMarksResponse(TMAOutput):
+    items: list[TMARecordedMark]
+    total: int
+    skip: int
+    limit: int
+
+
 class TMAAssignmentResponse(TMAOutput):
     id: uuid.UUID
     academic_level_id: uuid.UUID

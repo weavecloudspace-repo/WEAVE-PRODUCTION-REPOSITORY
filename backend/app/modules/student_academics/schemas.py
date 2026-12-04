@@ -419,6 +419,7 @@ class AssessmentComponentScoreResponse(OutputBase):
     position: int
     maximum_score: Decimal
     score: Decimal | None = None
+    is_tma_managed: bool = False
     is_hybrid: bool = False
     cbt_score: Decimal | None = None
     cbt_maximum_score: Decimal | None = None

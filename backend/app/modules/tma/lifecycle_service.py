@@ -20,6 +20,7 @@ from app.modules.tma.academic_guard import TMAAcademicGuard
 from app.modules.tma.assignment_service import TMAAssignmentService
 from app.modules.tma.authorization import TMAAuthor, TMAAuthorizationService
 from app.modules.tma.models import TMAAssignment, TMAAssignmentStatus
+from app.modules.tma.recorded_marks_repository import require_no_recorded_marks
 from app.modules.tma.repository import (
     TMAAssignmentRepository,
     TMAQuestionRepository,
@@ -248,6 +249,13 @@ class TMALifecycleService:
         errors = await TMALifecycleService._readiness_errors(db, assignment)
         if errors:
             raise ConflictException("TMA is not ready: " + "; ".join(errors))
+        await require_no_recorded_marks(
+            db,
+            tenant_id=actor.tenant_id,
+            academic_session_id=assignment.academic_session_id,
+            academic_term_id=assignment.academic_term_id,
+            assessment_component_id=assignment.assessment_component_id,
+        )
         await TMAAcademicGuard.require_draft_results(db, assignment)
         revision = await TMARevisionRepository.get_by_number(
             db,

@@ -40,8 +40,14 @@ from app.modules.student_academics.schemas import (
 )
 from app.modules.student_academics.service import StudentAcademicService
 from app.modules.student_academics.write_guard import ensure_academic_write_window
+from app.modules.student_academics.tma_score_ownership import (
+    reject_tma_mark_changes,
+    score_row_ids,
+    tma_managed_score_ids,
+)
 from app.modules.students.repository import StudentEnrollmentRepository, StudentRepository
 from app.modules.teachers.models import TeacherMembership
+from app.modules.tma.academic_guard import TMAAcademicGuard
 
 
 class TeacherResultService:
@@ -57,6 +63,7 @@ class TeacherResultService:
     ) -> StudentSubjectResultResponse:
         tenant_id = teacher.tenant_id
         await ensure_academic_write_window(db, tenant_id=tenant_id)
+        await TMAAcademicGuard.lock(db, tenant_id)
 
         if payload.status != AcademicResultStatus.DRAFT:
             raise ForbiddenException(
@@ -188,8 +195,18 @@ class TeacherResultService:
                 component_id: score.score for component_id, score in existing_by_component.items()
             }
 
+        managed_ids = await tma_managed_score_ids(
+            db, tenant_id, score_row_ids(existing_by_component.items())
+        )
+        reject_tma_mark_changes(
+            existing_by_component,
+            {item.assessment_component_id: item for item in payload.component_scores},
+            managed_ids,
+        )
         for score_input in payload.component_scores:
             component = component_by_id[score_input.assessment_component_id]
+            if getattr(existing_by_component.get(component.id), "id", None) in managed_ids:
+                continue
             if getattr(component, "is_hybrid", False):
                 if score_input.cbt_score is not None or score_input.score is not None:
                     raise ForbiddenException(

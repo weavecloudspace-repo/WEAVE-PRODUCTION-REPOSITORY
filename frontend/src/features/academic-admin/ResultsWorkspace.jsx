@@ -1,4 +1,4 @@
-import { ArrowLeft, ClipboardList, Plus } from "lucide-react";
+import { ArrowLeft, ClipboardList, LockKeyhole, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -11,6 +11,7 @@ import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
 import { curriculumService } from "../../services/curriculumService";
 import { getErrorMessage } from "../../services/api";
+import { isTmaManaged, tmaManagedComponentIds } from "../../utils/tmaManagedScores.js";
 import { hybridCbtState } from "../../utils/hybridCbtState.js";
 import { studentService } from "../../services/studentService";
 import {
@@ -21,6 +22,7 @@ import {
 } from "./AcademicWorkspacePrimitives";
 import {
   assignmentsAvailableForEntry,
+  buildAdminComponentScores,
   buildResultSubjectOptions,
   componentScoresForAssignment,
   loadClassTeacherAssignments,
@@ -33,6 +35,7 @@ const BLANK_FORM = {
   teacher_assignment_id: "",
   component_scores: {},
   hybrid_parts: {},
+  tma_managed: new Set(),
   cbt_changes: {},
   correction_reasons: {},
 };
@@ -63,9 +66,6 @@ const assignmentLabel = (item) =>
 
 const readableTerm = (item) =>
   String(item?.display_name || item?.name || "No term").replaceAll("_", " ");
-
-const scoreValue = (value) =>
-  value === "" || value === null || value === undefined ? null : Number(value);
 
 const statusTitle = (status) =>
   ({ submitted: "Submit result", approved: "Approve result", locked: "Lock result" })[
@@ -128,7 +128,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     academic_session_id: searchParams.get("academic_session_id") || "",
     academic_term_id: searchParams.get("academic_term_id") || "",
     status: "",
-    subject_id: "",
+    subject_id: searchParams.get("subject_id") || "",
   }));
   const [form, setForm] = useState(BLANK_FORM);
   const [pendingAction, setPendingAction] = useState(null);
@@ -503,6 +503,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       return false;
     }
     for (const component of assessmentConfig.components) {
+      if (form.tma_managed.has(component.id)) continue;
       const part = form.hybrid_parts?.[component.id];
       const maximum = component.is_hybrid && part ? Number(part.theory_maximum_score) : Number(component.maximum_score);
       const value = form.component_scores?.[component.id];
@@ -544,22 +545,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         teacher_assignment_id: form.teacher_assignment_id,
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
-        component_scores: assessmentConfig.components.map((component) => {
-          if (!component.is_hybrid) return {
-            assessment_component_id: component.id,
-            score: scoreValue(form.component_scores?.[component.id]),
-          };
-          const part = form.hybrid_parts?.[component.id];
-          if (part?.cbt_score == null) return null;
-          const corrected = form.cbt_changes?.[component.id];
-          return {
-            assessment_component_id: component.id,
-            theory_score: scoreValue(form.component_scores?.[component.id]),
-            ...(corrected !== undefined && Number(corrected) !== Number(part.cbt_score)
-              ? { cbt_score: Number(corrected), correction_reason: form.correction_reasons?.[component.id]?.trim() }
-              : {}),
-          };
-        }).filter(Boolean),
+        component_scores: buildAdminComponentScores(assessmentConfig.components, form),
         status: "draft",
       });
       showSuccess(form.result_id ? "Draft result updated." : "Draft result created.");
@@ -592,6 +578,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
           component.is_hybrid ? (component.theory_score ?? "") : (component.score ?? ""),
         ]),
       ),
+      tma_managed: tmaManagedComponentIds(item),
       hybrid_parts: Object.fromEntries(
         (item.components || []).filter((component) => component.is_hybrid && component.cbt_score != null)
           .map((component) => [component.assessment_component_id, component]),
@@ -732,6 +719,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                     teacher_assignment_id: "",
                     component_scores: {},
                     hybrid_parts: {},
+                    tma_managed: new Set(),
                     cbt_changes: {},
                     correction_reasons: {},
                   }));
@@ -752,6 +740,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                     component_scores: prior ? Object.fromEntries((prior.components || []).map((part) => [
                       part.assessment_component_id, part.is_hybrid ? (part.theory_score ?? "") : (part.score ?? ""),
                     ])) : componentScoresForAssignment(entryResults, assignment),
+                    tma_managed: tmaManagedComponentIds(prior),
                     hybrid_parts: prior ? Object.fromEntries((prior.components || [])
                       .filter((part) => part.is_hybrid && part.cbt_score != null)
                       .map((part) => [part.assessment_component_id, part])) : {},
@@ -801,6 +790,14 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {(assessmentConfig?.components || []).map((component) => {
                 const part = form.hybrid_parts?.[component.id];
+                if (form.tma_managed.has(component.id)) return (
+                  <div key={component.id} className="space-y-2 rounded-lg border border-border p-3">
+                    <p className="text-sm font-medium text-text">{component.name} · {form.component_scores?.[component.id] ?? "–"} / {component.maximum_score}</p>
+                    <p className="inline-flex items-center gap-2 text-xs text-text-muted">
+                      <LockKeyhole aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> Graded by TMA
+                    </p>
+                  </div>
+                );
                 const cbtState = hybridCbtState(part);
                 if (component.is_hybrid) return (
                   <div key={component.id} className="space-y-2 rounded-lg border border-border p-3">
@@ -1016,7 +1013,7 @@ function ResultInspector({ item, actions }) {
             {(item.components || []).map((component) => (
               <div key={component.assessment_component_id || component.name} className="flex justify-between gap-4">
                 <dt className="text-text-muted">{component.name}</dt>
-                <dd className="font-semibold text-text">{component.score ?? "–"}{component.maximum_score != null ? `/${component.maximum_score}` : ""}{component.is_hybrid && component.cbt_score != null ? ` (CBT ${component.cbt_score}/${component.cbt_maximum_score}${component.theory_maximum_score > 0 ? ` · Theory ${component.theory_score ?? "–"}/${component.theory_maximum_score}` : ""})` : ""}</dd>
+                <dd className="font-semibold text-text">{component.score ?? "–"}{component.maximum_score != null ? `/${component.maximum_score}` : ""}{component.is_hybrid && component.cbt_score != null ? ` (CBT ${component.cbt_score}/${component.cbt_maximum_score}${component.theory_maximum_score > 0 ? ` · Theory ${component.theory_score ?? "–"}/${component.theory_maximum_score}` : ""})` : ""}{isTmaManaged(component) ? " · Graded by TMA" : ""}</dd>
               </div>
             ))}
             <div className="flex justify-between gap-4 border-t border-border/70 pt-2">
