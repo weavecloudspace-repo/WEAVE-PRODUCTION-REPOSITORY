@@ -874,6 +874,27 @@ class ReportCommentService:
             # Cached evidence can flag a candidate, but cannot change a stored
             # academic status. Leave the ordinary (no-candidate) read lock-free.
             await acquire_academic_lifecycle_lock(db, tenant_id=tenant_id)
+            # Historical evidence cannot be replayed from today's live catalogues.
+            # Keep the roster readable, but never persist repair in an old period.
+            repairable_term = (
+                await db.execute(
+                    select(AcademicTerm.id)
+                    .join(AcademicSession, AcademicSession.id == AcademicTerm.academic_session_id)
+                    .where(
+                        AcademicTerm.id == academic_term_id,
+                        AcademicTerm.tenant_id == tenant_id,
+                        AcademicTerm.is_current.is_(True),
+                        AcademicTerm.status == AcademicTermStatus.OPEN,
+                        AcademicSession.id == academic_session_id,
+                        AcademicSession.tenant_id == tenant_id,
+                        AcademicSession.is_current.is_(True),
+                        AcademicSession.status == AcademicSessionStatus.OPEN,
+                    )
+                )
+            ).scalar_one_or_none()
+            if repairable_term is None:
+                return states
+
             await TMAAcademicGuard.lock(db, tenant_id)
             from app.modules.report_cards.overview_batch import _enrollments
 
@@ -1172,6 +1193,7 @@ class ReportCommentService:
         admin: TenantAdmin,
         payload: TeacherCommentOverrideRequest,
     ) -> TeacherCommentOverrideResponse:
+        await acquire_academic_lifecycle_lock(db, tenant_id=admin.tenant_id)
         enrollment, classroom = await ReportCommentService._current_comment_context(
             db,
             tenant_id=admin.tenant_id,

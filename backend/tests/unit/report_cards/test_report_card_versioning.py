@@ -98,7 +98,7 @@ async def test_generation_does_not_replace_current_authoritative_published_repor
 
     with pytest.raises(BadRequestException, match="still authoritative"):
         await ReportCardService.generate_for_student(
-            SimpleNamespace(),
+            AsyncMock(),
             actor,
             student_id=student_id,
             academic_session_id=uuid4(),
@@ -121,7 +121,7 @@ async def test_archived_report_version_cannot_be_regenerated(monkeypatch):
     )
 
     with pytest.raises(BadRequestException, match="Archived report cards cannot be regenerated"):
-        await ReportCardService.regenerate(SimpleNamespace(), actor, archived.id)
+        await ReportCardService.regenerate(AsyncMock(), actor, archived.id)
 
 
 @pytest.mark.asyncio
@@ -140,4 +140,4 @@ async def test_outdated_draft_cannot_be_published(monkeypatch):
     )
 
     with pytest.raises(BadRequestException, match="must be regenerated"):
-        await ReportCardService.publish(SimpleNamespace(), actor, draft.id)
+        await ReportCardService.publish(AsyncMock(), actor, draft.id)

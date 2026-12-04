@@ -12,6 +12,7 @@ from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.comment_summary_service import TeacherCommentSummaryService
 from app.modules.student_academics.models import (
     AcademicResultStatus,
+    AcademicTermStatus,
     GradingScale,
     StudentAssessmentScore,
     StudentSubjectResult,
@@ -153,6 +154,24 @@ async def test_comment_reads_preserve_readiness_across_two_classes(
         reviewed = await TeacherCommentSummaryService.build(w.db, teacher=teacher)
         assert reviewed.needs_review_comments == 1
         assert first_comment.status == TeacherCommentStatus.NEEDS_REVIEW
+
+        # A closed term is not repairable using today's catalogue or grades.
+        w.term.status = AcademicTermStatus.CLOSED
+        w.term.is_current = False
+        w.term.closing_started_at = w.term.closed_at = datetime.now(timezone.utc)
+        w.term.closed_by_admin_id = w.admin.id
+        first_comment.status = TeacherCommentStatus.SUBMITTED
+        await w.db.flush()
+        historical = await ReportCommentService.load_teacher_comment_states(
+            w.db,
+            teacher=teacher,
+            class_ids={room.id for room in w.rooms},
+            academic_session_id=w.session.id,
+            academic_term_id=w.term.id,
+        )
+        assert any(state.stale_submission for state in historical)
+        await w.db.refresh(first_comment)
+        assert first_comment.status == TeacherCommentStatus.SUBMITTED
 
     finally:
         event.remove(test_engine.sync_engine, "before_cursor_execute", count_queries)

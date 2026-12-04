@@ -56,15 +56,16 @@ class ReportCardRepository:
         db: AsyncSession,
         tenant_id: uuid.UUID,
         report_card_id: uuid.UUID,
+        *,
+        lock: bool = False,
     ) -> ReportCard | None:
-        return (
-            await db.execute(
-                select(ReportCard).where(
-                    ReportCard.tenant_id == tenant_id,
-                    ReportCard.id == report_card_id,
-                )
-            )
-        ).scalar_one_or_none()
+        query = select(ReportCard).where(
+            ReportCard.tenant_id == tenant_id,
+            ReportCard.id == report_card_id,
+        )
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return (await db.execute(query)).scalar_one_or_none()
 
     @staticmethod
     async def get_current_draft(
