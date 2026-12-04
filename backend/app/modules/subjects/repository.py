@@ -281,6 +281,28 @@ class SubjectRepository:
         await db.flush()
 
     @staticmethod
+    async def active_curriculum_level_ids(
+        db: AsyncSession, *, tenant_id: UUID, subject_id: UUID
+    ) -> list[UUID]:
+        from app.modules.student_academics.curriculum_models import Curriculum, CurriculumSubject
+
+        return list(
+            (
+                await db.execute(
+                    select(Curriculum.academic_level_id)
+                    .join(CurriculumSubject, CurriculumSubject.curriculum_id == Curriculum.id)
+                    .where(
+                        Curriculum.tenant_id == tenant_id,
+                        CurriculumSubject.tenant_id == tenant_id,
+                        CurriculumSubject.subject_id == subject_id,
+                        CurriculumSubject.is_active.is_(True),
+                    )
+                    .distinct()
+                )
+            ).scalars()
+        )
+
+    @staticmethod
     async def count_dependencies(
         db: AsyncSession,
         tenant_id: UUID,

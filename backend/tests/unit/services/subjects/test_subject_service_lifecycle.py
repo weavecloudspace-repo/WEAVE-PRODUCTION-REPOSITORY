@@ -440,6 +440,10 @@ async def test_subject_mutations_use_academic_write_guard(_allow_academic_writes
             "app.modules.subjects.service.SubjectRepository.update_subject",
             new=AsyncMock(return_value=subject),
         ),
+        patch(
+            "app.modules.subjects.service.SubjectRepository.active_curriculum_level_ids",
+            new=AsyncMock(return_value=[]),
+        ),
     ):
         await SubjectService.activate_subject(db, _actor(tenant_id), subject.id)
 

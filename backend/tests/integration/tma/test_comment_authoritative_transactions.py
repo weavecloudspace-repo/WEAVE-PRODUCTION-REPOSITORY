@@ -15,6 +15,10 @@ from app.modules.report_cards.comment_models import StudentTermTeacherComment, T
 from app.modules.report_cards.comment_schemas import TeacherCommentWrite
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
+from app.modules.student_academics.curriculum_models import (
+    CurriculumElectiveGroup,
+    CurriculumSubject,
+)
 from app.modules.student_academics.curriculum_v2_schemas import CurriculumSubjectCreate
 from app.modules.student_academics.elective_service import ElectiveAwareCurriculumService
 from app.modules.student_academics.models import (
@@ -25,6 +29,7 @@ from app.modules.student_academics.models import (
 )
 from app.modules.student_academics.service import StudentAcademicService
 from app.modules.subjects.models import Subject
+from app.modules.subjects.service import SubjectService
 
 
 async def seed_locked(w):
@@ -223,3 +228,45 @@ async def test_mandatory_subject_change_reconciles_an_already_submitted_comment(
     )
     state = await w.db.get(StudentTermTeacherComment, saved.id, populate_existing=True)
     assert state.status == TeacherCommentStatus.NEEDS_REVIEW
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("elective", [False, True])
+async def test_activate_legacy_subject_with_active_curriculum_link(tma_world, elective):
+    w = tma_world
+    student, _, _ = await seed_locked(w)
+    legacy = await w.add(
+        Subject(
+            tenant_id=w.tenant.id,
+            name="Civic Education",
+            normalized_name="civic education",
+            is_active=False,
+        )
+    )
+    group = None
+    if elective:
+        group = await w.add(
+            CurriculumElectiveGroup(
+                tenant_id=w.tenant.id,
+                curriculum_id=w.cs.curriculum_id,
+                name="Legacy elective group",
+                maximum_choices=1,
+            )
+        )
+    await w.add(
+        CurriculumSubject(
+            tenant_id=w.tenant.id,
+            curriculum_id=w.cs.curriculum_id,
+            subject_id=legacy.id,
+            is_elective=elective,
+            elective_group_id=group.id if group else None,
+        )
+    )
+    saved = await ReportCommentService.save_teacher_comment(
+        w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
+    )
+    await SubjectService.activate_subject(w.db, w.admin, legacy.id)
+    state = await w.db.get(StudentTermTeacherComment, saved.id, populate_existing=True)
+    assert state.status == (
+        TeacherCommentStatus.SUBMITTED if elective else TeacherCommentStatus.NEEDS_REVIEW
+    )
