@@ -4,6 +4,8 @@ Admins enter at `/admin/tma`; teachers enter at `/teacher/tma`. Both roles share
 
 Creating an assignment selects a level, a subject filtered to that level, the current term, a non-examinable/non-hybrid assessment component and an optional expected closing time. Saving opens the assignment editor. The closing time is informational; access ends through the manual Close action. Component eligibility is rechecked during activation and score writing, including for existing assignments.
 
+Creation and activation reject a component that already has a recorded mark anywhere in the same school, academic session and term. A recorded zero counts; a missing or null score does not. Admins can inspect the blocking marks before choosing a different component or correcting an eligible manual mark. Once a score is issued by a TMA, ordinary Results edits cannot overwrite or clear it, including a zero. Use the TMA correction workflow instead.
+
 The new authenticated `/api/v1/tma/configuration` endpoint returns tenant-scoped choices and checks the existing teacher authoring guard for each level/subject. It does not grant any additional write permissions.
 
 ## Authoring API coverage

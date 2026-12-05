@@ -159,14 +159,25 @@ npm run build
 npm run check
 ```
 
-## Health Checks
+## Health Checks and Monitoring
 
-- `/health/live` proves that the API process is running.
-- `/health` and `/health/ready` verify PostgreSQL and Redis and return HTTP 503 when either dependency is unavailable.
-- `weave:queue:general:health` proves the general worker is alive.
-- `weave:queue:heavy:health` proves the heavy worker is alive.
+| Signal | What it checks |
+| --- | --- |
+| `/health/live` | Whether the API process is responding. |
+| `/health` and `/health/ready` | The same readiness check: both PostgreSQL and Redis must respond, otherwise the API returns HTTP 503. |
+| `weave:queue:general:health` and `weave:queue:heavy:health` | Separate Redis health keys for the general and heavy workers; neither HTTP endpoint checks them. |
 
-Use `/health/ready` for deployment readiness and `/health/live` for process liveness.
+- **Uptime: [HetrixTools](https://hetrixtools.com/uptime-monitor/).** Use a Website Monitor for `https://api.weavecloudspace.com/health/ready` with one-minute checks, three locations, and an email contact list. This checks the API and its database/cache connectivity, not the frontend or background workers. Use the contact list's [test notification](https://docs.hetrixtools.com/create-a-contact-list/) to verify delivery without interrupting production.
+- **Application errors: [Sentry](https://sentry.io/).** In Issues, select the appropriate project and environment (backend production is `prod`). The production API and workers can share a project; use the service/server tag to distinguish them. Error monitoring is separate from performance trace sampling and external uptime checks.
+
+Use `/health/ready` for deployment readiness and `/health/live` for process liveness. Verify worker health separately using the [worker runbook](docs/background-workers.md).
+
+## Results, Broadsheets and Report Cards
+
+- The teacher **Broadsheet** shows finalized, locked results for authorized classes. **View Result** opens a dedicated student result page; class teachers still manage comments from the Broadsheet.
+- Admin report generation requires locked results for every expected subject. An eligible teacher-comment override does not bypass missing or unlocked marks. For automatic principal comments, the generating admin's matching active default is used; without it, the draft can receive a manual comment.
+- Admins, parents, and students view report cards on dedicated pages. **Print** uses the browser's print flow where available. **Prepare PDF** creates the file in the browser, not on the API server.
+
 
 ## PostgreSQL and Alembic
 
@@ -251,7 +262,7 @@ available for centrally managed school networks. See
 - Redis: Railway
 - General worker: Railway
 - Heavy worker: Railway
-- Frontend: Vercel
+- Production frontend: Railway (`weavecloudspace.com` and `www.weavecloudspace.com`)
 
 ### Release Checklist
 
