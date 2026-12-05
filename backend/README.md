@@ -8,15 +8,11 @@
 
 **Class teacher stays on the class record.** Homeroom/form tutor remains `classes.teacher_id`; do not duplicate it on the teacher model.
 
-**Report cards are admin-generated snapshots.** Scores use `draft | submitted`; `published` applies to generated report cards.
+**Report cards are admin-generated snapshots.** Academic result rows progress through `DRAFT → SUBMITTED → APPROVED → LOCKED`. Report generation uses locked results; `PUBLISHED` applies to report-card snapshots, not result rows.
 
 ## Fresh database migration baseline
 
-The development migration history was reset after the database was dropped. The repository now uses one initial Alembic revision:
-
-```text
-20260711_initial_schema
-```
+The frozen initial revision is `20260911_initial_schema`. See the [repository migration notes](../README.md#postgresql-and-alembic) for the canonical baseline and forward-migration policy.
 
 For a new, empty PostgreSQL database:
 

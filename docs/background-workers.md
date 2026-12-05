@@ -48,7 +48,7 @@ Recommended initial configuration:
 - database pool: `DB_POOL_SIZE=1`, `DB_MAX_OVERFLOW=1`
 - required environment: the same database, Redis, storage, and application configuration used by the API
 
-Neither worker needs a public domain or HTTP port.
+Neither worker needs a public domain or HTTP port. The API readiness check and HetrixTools do not check worker processes directly. Verify each worker's own heartbeat key and use Sentry for worker exceptions.
 
 ## API pool configuration
 
@@ -60,11 +60,7 @@ DB_MAX_OVERFLOW=3
 DB_POOL_TIMEOUT_SECONDS=10
 ```
 
-The combined theoretical maximum is approximately 13 application-owned PostgreSQL connections:
-
-- API: 8
-- general worker: 3
-- heavy worker: 2
+Using these example pool settings, the theoretical maximum is 8 PostgreSQL connections **per API replica**, 3 for one general worker, and 2 for one heavy worker. That is 13 with one API replica or 21 with two, before counting migrations, overlapping deploys, or other clients. Check live per-service settings before sizing production.
 
 ## Deployment order
 

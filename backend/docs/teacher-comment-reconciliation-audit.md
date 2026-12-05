@@ -1,6 +1,10 @@
 # Teacher comment reconciliation: release gate
 The teacher GET requests still repair demonstrated stale submitted comments, but no longer commit per classroom. The request transaction persists reconciliation only after a successful response. Keep this fallback until all mutation coverage and ordering requirements below are met.
 
+## Original findings
+
+This table records the initial audit. The follow-up sections below document subsequent fixes and the remaining release gate.
+
 | Mutation | Observed behavior | Remaining gap |
 | --- | --- | --- |
 | Locked result reopening (single and bulk) | Calls `ReportCardService.mark_outdated_for_score_change`; marks existing submitted comments for review in the same database transaction. | A teacher submission is not serialized against every reopening entry point, and cache invalidation can occur before commit. |
