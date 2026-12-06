@@ -28,6 +28,18 @@ export const cbtResultLedgerService = {
       ? getSuperadminFilterOptions(params.tenant_id, requestOptions)
       : getTenantFilterOptions(requestOptions),
 
+  getScopedFilterOptions: (role, params, requestOptions) =>
+    api.get(
+      `${role === "superadmin" ? superadminBasePath : tenantAdminBasePath}/filter-options`,
+      withParams({ ...params, include_exams: false }, requestOptions),
+    ),
+
+  searchExams: (role, params, requestOptions) =>
+    api.get(
+      `${role === "superadmin" ? superadminBasePath : tenantAdminBasePath}/exam-options`,
+      withParams(params, requestOptions),
+    ),
+
   listTenantBatches: (params = {}, requestOptions) =>
     api.get(tenantAdminBasePath, withParams(params, requestOptions)),
   getTenantBatch: (batchRecordId, requestOptions) =>
