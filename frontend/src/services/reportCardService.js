@@ -52,8 +52,8 @@ export const reportCardService = {
     );
     return rememberRecord(reportCardsById, response);
   },
-  getClassOverview: (params) =>
-    api.get(`/tenant-admin/academic/report-cards/overview${queryString(params)}`),
+  getClassOverview: (params, requestOptions) =>
+    api.get(`/tenant-admin/academic/report-cards/overview${queryString(params)}`, requestOptions),
   generateReportCard: async (payload) => {
     const response = await api.post(
       "/tenant-admin/academic/report-cards/generate",

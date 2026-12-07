@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { academicJobsService } from "../../services/academicJobsService";
+import ReportCardStudentSearch from "./ReportCardStudentSearch";
 
 import {
   loadAcademicResultPeriods,
@@ -27,7 +27,6 @@ import { getErrorMessage } from "../../services/api";
 import { reportCardService } from "../../services/reportCardService";
 import { reportCommentService } from "../../services/reportCommentService";
 import {
-  Input,
   RecordList,
   SelectControl,
   WorkspacePanel,
@@ -49,11 +48,6 @@ const classLabel = (item) =>
     .filter(Boolean)
     .join(" ") ||
   "Unnamed class";
-
-const studentLabel = (item) =>
-  `${item?.student_name || item?.admission_number || "Student"}${
-    item?.admission_number ? ` · ${item.admission_number}` : ""
-  }`;
 
 const termLabel = (item) =>
   String(item?.display_name || item?.name || "No term").replaceAll("_", " ");
@@ -155,9 +149,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     const timer = window.setTimeout(() => setAppliedCardSearch(cardSearch.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [cardSearch]);
-  const [readinessPage, setReadinessPage] = useState(0);
-  const [readinessQuery, setReadinessQuery] = useState("");
-  const [debouncedReadinessQuery, setDebouncedReadinessQuery] = useState("");
   const [filters, setFilters] = useState(() => ({
     class_id: searchParams.get("class_id") || "",
     academic_session_id: searchParams.get("academic_session_id") || "",
@@ -165,12 +156,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     status: "",
     record_state: "",
   }));
-  const [generationTarget, setGenerationTarget] = useState("class");
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const [selectedStudent, setSelectedStudent] = useState(null);
   const [principalMode, setPrincipalMode] = useState("default");
   const [principalTemplateId, setPrincipalTemplateId] = useState("");
   const [principalComment, setPrincipalComment] = useState("");
-  const [generationSummary, setGenerationSummary] = useState(null);
   const [generationError, setGenerationError] = useState("");
   const preview = useReportCardPreview("admin", { enabled: activeTab === "overview" });
   const previewCard = preview.card;
@@ -190,14 +179,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     },
     [searchParams, setSearchParams],
   );
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedReadinessQuery(readinessQuery.trim());
-      setReadinessPage(0);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [readinessQuery]);
 
   const loadBase = useCallback(async () => {
     setLoading(true);
@@ -247,14 +228,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         class_id: filters.class_id,
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
-        search: debouncedReadinessQuery || undefined,
-        offset: readinessPage * READINESS_PAGE_SIZE,
         limit: READINESS_PAGE_SIZE,
       });
       setOverview(response);
-      setSelectedStudentId((current) =>
-        current && asItems(response).some((item) => item.student_id === current) ? current : "",
-      );
     } catch (requestError) {
       setOverview(null);
       showError(getErrorMessage(requestError, "Could not load report readiness."));
@@ -262,11 +238,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setOverviewLoading(false);
     }
   }, [
-    debouncedReadinessQuery,
     filters.academic_session_id,
     filters.academic_term_id,
     filters.class_id,
-    readinessPage,
     showError,
   ]);
 
@@ -317,8 +291,8 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   }, [activeTab, loadOverview]);
 
   useEffect(() => {
-    setGenerationSummary(null);
-    if (activeTab !== "generate") setSelectedStudentId("");
+    setGenerationError("");
+    if (activeTab !== "generate") setSelectedStudent(null);
   }, [activeTab]);
 
   const sessionOptions = useMemo(
@@ -338,7 +312,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   const rows = overview?.items || [];
   const readinessTotal = Number(overview?.total || 0);
-  const selectedStudent = rows.find((item) => item.student_id === selectedStudentId);
   const generationTemplateOptions = useMemo(
     () => templateOptionsForPerformance(templates, selectedStudent?.performance_percentage),
     [selectedStudent?.performance_percentage, templates],
@@ -356,8 +329,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setCardTotal(0);
     }
     setCardPage(0);
-    setReadinessPage(0);
-    setSelectedStudentId("");
+    resetSingleCreate();
     setFilters((current) => ({ ...current, ...patch }));
   };
 
@@ -365,11 +337,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     const payload = {
       academic_session_id: filters.academic_session_id,
       academic_term_id: filters.academic_term_id,
-      ...(generationTarget === "class"
-        ? { class_id: filters.class_id }
-        : { student_id: selectedStudentId }),
+      student_id: selectedStudent.student_id,
     };
-    if (generationTarget === "class" || principalMode === "default") {
+    if (principalMode === "default") {
       payload.apply_default_principal_template = true;
     } else if (principalMode === "template" && principalTemplateId) {
       payload.principal_template_id = principalTemplateId;
@@ -380,54 +350,43 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   };
 
   const resetSingleCreate = () => {
-    setSelectedStudentId("");
+    setSelectedStudent(null);
     setPrincipalTemplateId("");
     setPrincipalComment("");
     setPrincipalMode("default");
-    setGenerationSummary(null);
+    setGenerationError("");
   };
 
   const generate = async ({ addMore = false } = {}) => {
-    if (generationTarget === "student" && !selectedStudentId) {
+    if (saving === "generate") return;
+    if (!selectedStudent) {
       showWarning("Select a student first.");
       return;
     }
-    if (generationTarget === "student" && selectedStudent?.report_readiness !== "ready") {
+    if (selectedStudent?.report_readiness !== "ready") {
       showWarning("Resolve result or teacher-comment blockers before generating this report.");
       return;
     }
-    if (generationTarget === "student" && principalMode === "template" && !principalTemplateId) {
+    if (principalMode === "template" && !principalTemplateId) {
       showWarning("Choose a principal comment for this performance range.");
       return;
     }
-    if (generationTarget === "student" && principalMode === "manual" && !principalComment.trim()) {
+    if (principalMode === "manual" && !principalComment.trim()) {
       showWarning("Enter the principal comment to use.");
       return;
     }
 
     setSaving("generate");
-    setGenerationSummary(null);
     setGenerationError("");
     try {
       const payload = buildGenerationPayload();
-      if (generationTarget === "class") {
-        await academicJobsService.enqueue("report.generate", payload);
-        return;
-      }
-      const response = await reportCardService.generateReportCard(payload);
-      const generated = Array.isArray(response?.generated) ? response.generated : [response];
-      const skipped = Array.isArray(response?.skipped) ? response.skipped : [];
-      setGenerationSummary({ generated, skipped });
+      await reportCardService.generateReportCard(payload);
       showSuccess("Report card generated as a draft.");
       await Promise.all([loadCards(), loadOverview()]);
-      if (generationTarget === "student") {
-        if (addMore) resetSingleCreate();
-        else selectView("overview");
-      }
+      if (addMore) resetSingleCreate();
+      else selectView("overview");
     } catch (requestError) {
-      if (generationTarget === "class") {
-        setGenerationError(getErrorMessage(requestError, "Could not queue report card generation."));
-      } else showError(getErrorMessage(requestError, "Could not generate report card."));
+      setGenerationError(getErrorMessage(requestError, "Could not generate report card."));
     } finally {
       setSaving("");
     }
@@ -634,7 +593,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const contextSummary = (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
       <span className="text-text-muted">
-        {overview && !overviewLoading && !debouncedReadinessQuery
+        {overview && !overviewLoading
           ? `${rows.length < readinessTotal ? "Readiness preview: " : ""}${pageReadyCount} ready · ${rows.length - pageReadyCount} need attention${rows.length < readinessTotal ? ` (first ${rows.length} of ${readinessTotal})` : ""}`
           : "Check locked results and teacher comments in Broadsheet."}
       </span>
@@ -659,7 +618,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         {contextSummary}
         <WorkspacePanel
           title="Create report card"
-          description="Choose the report context here. Creation does not depend on the Academic Hub overview page state."
+          description="Find one student in the selected class and term. For a whole class, use Bulk Operations."
           actions={
             <Button type="button" variant="outline" onClick={() => selectView("overview")}>
               <ArrowLeft className="h-4 w-4" /> Back to reports
@@ -668,148 +627,83 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         >
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(300px,0.85fr)]">
             <div className="space-y-4">
-              <SelectControl
-                label="Generation target"
-                value={generationTarget}
-                onChange={(value) => {
-                  setGenerationTarget(value);
+              <ReportCardStudentSearch
+                key={`${filters.class_id}:${filters.academic_session_id}:${filters.academic_term_id}`}
+                classId={filters.class_id}
+                sessionId={filters.academic_session_id}
+                termId={filters.academic_term_id}
+                student={selectedStudent}
+                disabled={saving === "generate"}
+                onSelect={(student) => {
+                  setSelectedStudent(student);
+                  setPrincipalTemplateId("");
+                  setPrincipalComment("");
                   setGenerationError("");
-                  resetSingleCreate();
-                  if (value === "class") setPrincipalMode("default");
                 }}
-                options={[
-                  { value: "student", label: "One student" },
-                  { value: "class", label: "Entire class" },
-                ]}
               />
-
-              {generationTarget === "student" ? (
-                <>
-                  <Input
-                    label="Find student"
-                    value={readinessQuery}
-                    placeholder="Name or admission number"
-                    onChange={(event) => setReadinessQuery(event.target.value)}
-                  />
-                  <SelectControl
-                    label="Student"
-                    value={selectedStudentId}
-                    onChange={(value) => {
-                      setSelectedStudentId(value);
-                      setPrincipalTemplateId("");
-                      setPrincipalComment("");
-                    }}
-                    options={rows.map((item) => ({
-                      value: item.student_id,
-                      label: studentLabel(item),
-                      description: `${humanize(item.report_readiness)} · ${formatPercent(
-                        item.performance_percentage,
-                      )}`,
-                    }))}
-                    disabled={overviewLoading}
-                    required
-                  />
-                  <Pager
-                    page={readinessPage}
-                    total={readinessTotal}
-                    pageSize={READINESS_PAGE_SIZE}
-                    onPage={setReadinessPage}
-                  />
-                </>
-              ) : (
-                <div className="rounded-xl border border-border/70 bg-surface-muted/30 px-4 py-3 text-sm leading-6 text-text-muted">
-                  The backend freezes the class population at the start of generation and processes it in bounded batches. Students with blockers are skipped and returned in the job outcome.
-                </div>
-              )}
-
-              {generationTarget === "student" ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" onClick={() => generate({ addMore: false })} disabled={saving === "generate"}>
-                    <FilePlus2 className="h-4 w-4" />
-                    {saving === "generate" ? "Creating..." : "Create & Exit"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => generate({ addMore: true })}
-                    disabled={saving === "generate"}
-                  >
-                    Create & Add More
-                  </Button>
-                </div>
-              ) : (
-                <Button type="button" onClick={() => generate()} disabled={saving === "generate"}>
-                  <FilePlus2 className="h-4 w-4" />
-                  {saving === "generate" ? "Queueing…" : "Queue class reports"}
-                </Button>
-              )}
-
-              {generationTarget === "class" && generationError ? (
-                <p role="alert" className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{generationError}</p>
+              {selectedStudent && selectedStudent.report_readiness !== "ready" ? (
+                <p className="text-sm text-text-muted">Resolve result or teacher-comment blockers in Broadsheet before generating this report.</p>
               ) : null}
-              {generationSummary ? (
-                <div className="rounded-xl border border-border/70 px-4 py-3 text-sm text-text-muted">
-                  Generated <span className="font-semibold text-text">{generationSummary.generated.length}</span>{" "}
-                  · Skipped <span className="font-semibold text-text">{generationSummary.skipped.length}</span>
-                  {generationSummary.skipped.slice(0, 8).map((item) => (
-                    <p className="mt-1" key={`${item.student_id}-${item.reason}`}>{item.reason}</p>
-                  ))}
-                </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" onClick={() => generate({ addMore: false })}
+                  disabled={saving === "generate" || selectedStudent?.report_readiness !== "ready"}>
+                  <FilePlus2 className="h-4 w-4" />
+                  {saving === "generate" ? "Creating..." : "Create & Exit"}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => generate({ addMore: true })}
+                  disabled={saving === "generate" || selectedStudent?.report_readiness !== "ready"}>
+                  Create & Add More
+                </Button>
+              </div>
+              {generationError ? (
+                <p role="alert" className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{generationError}</p>
               ) : null}
             </div>
 
             <div className="space-y-3 rounded-xl border border-border/70 bg-surface p-4">
               <p className="font-semibold text-text">Principal comment policy</p>
-              {generationTarget === "class" ? (
-                <p className="text-sm leading-6 text-text-muted">
-                  Each student receives your default active principal comment for the inclusive performance range containing their calculated overall percentage. If no default exists, the report is still generated with manual principal-comment status.
-                </p>
-              ) : (
-                <>
-                  {selectedStudent ? (
-                    <div className="rounded-lg bg-surface-muted/40 px-3 py-2 text-sm text-text-muted">
-                      Performance: <span className="font-semibold text-text">{formatPercent(selectedStudent.performance_percentage)}</span>{" "}
-                      · Grade: <span className="font-semibold text-text">{selectedStudent.overall_grade || "–"}</span>
-                    </div>
-                  ) : null}
-                  <SelectControl
-                    label="Comment source"
-                    value={principalMode}
-                    onChange={(value) => {
-                      setPrincipalMode(value);
-                      setPrincipalTemplateId("");
-                      setPrincipalComment("");
-                    }}
-                    options={[
-                      { value: "default", label: "Use my performance-range default" },
-                      { value: "template", label: "Choose another comment in this range" },
-                      { value: "manual", label: "Write a manual comment" },
-                    ]}
+              {selectedStudent ? (
+                <div className="rounded-lg bg-surface-muted/40 px-3 py-2 text-sm text-text-muted">
+                  Performance: <span className="font-semibold text-text">{formatPercent(selectedStudent.performance_percentage)}</span>{" "}
+                  · Grade: <span className="font-semibold text-text">{selectedStudent.overall_grade || "–"}</span>
+                </div>
+              ) : null}
+              <SelectControl
+                label="Comment source"
+                value={principalMode}
+                onChange={(value) => {
+                  setPrincipalMode(value);
+                  setPrincipalTemplateId("");
+                  setPrincipalComment("");
+                }}
+                options={[
+                  { value: "default", label: "Use my performance-range default" },
+                  { value: "template", label: "Choose another comment in this range" },
+                  { value: "manual", label: "Write a manual comment" },
+                ]}
+              />
+              {principalMode === "template" ? (
+                <SelectControl
+                  label="Matching saved principal comment"
+                  value={principalTemplateId}
+                  onChange={setPrincipalTemplateId}
+                  options={generationTemplateOptions}
+                  disabled={asNumber(selectedStudent?.performance_percentage) === null}
+                  required
+                />
+              ) : null}
+              {principalMode === "manual" ? (
+                <label className="grid gap-1.5 text-sm font-medium text-text-soft">
+                  Principal comment
+                  <textarea
+                    className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary"
+                    rows={5}
+                    maxLength={2000}
+                    value={principalComment}
+                    onChange={(event) => setPrincipalComment(event.target.value)}
                   />
-                  {principalMode === "template" ? (
-                    <SelectControl
-                      label="Matching saved principal comment"
-                      value={principalTemplateId}
-                      onChange={setPrincipalTemplateId}
-                      options={generationTemplateOptions}
-                      disabled={asNumber(selectedStudent?.performance_percentage) === null}
-                      required
-                    />
-                  ) : null}
-                  {principalMode === "manual" ? (
-                    <label className="grid gap-1.5 text-sm font-medium text-text-soft">
-                      Principal comment
-                      <textarea
-                        className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary"
-                        rows={5}
-                        maxLength={2000}
-                        value={principalComment}
-                        onChange={(event) => setPrincipalComment(event.target.value)}
-                      />
-                    </label>
-                  ) : null}
-                </>
-              )}
+                </label>
+              ) : null}
             </div>
           </div>
         </WorkspacePanel>

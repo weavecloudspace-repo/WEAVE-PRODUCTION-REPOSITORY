@@ -91,19 +91,22 @@ test("report-card workspace uses authoritative readiness and audited teacher ove
   assert.doesNotMatch(workspace, /generate_for_class/);
 });
 
-test("class report generation uses the admins performance-range defaults", () => {
-  const workspace = readSource(
-    "features",
-    "academic-admin",
-    "ReportCardsWorkspace.jsx",
-  );
-
-  assert.match(workspace, /generationTarget === "class"/);
+test("class report generation lives in Bulk Operations and uses the principal defaults", () => {
+  const bulk = readSource("features", "academic-admin", "BulkAcademicActionsWorkspace.jsx");
+  assert.match(bulk, /Generate class report cards/);
+  assert.match(bulk, /enqueue\("report.generate", \{[\s\S]*?apply_default_principal_template: true/);
+  const workspace = readSource("features", "academic-admin", "ReportCardsWorkspace.jsx");
+  assert.doesNotMatch(workspace, /Generation target|Entire class|enqueue\("report.generate"/);
+  assert.match(workspace, /<ReportCardStudentSearch/);
   assert.match(workspace, /payload\.apply_default_principal_template = true/);
-  assert.match(
-    workspace,
-    /Each student receives your default active principal comment for the inclusive performance range/,
-  );
+});
+
+test("report-card autocomplete delegates to the existing class-and-period scoped overview", () => {
+  const picker = readSource("features", "academic-admin", "ReportCardStudentSearch.jsx");
+  assert.match(picker, /getClassOverview\(\{\s*class_id: classId,\s*academic_session_id: sessionId,\s*academic_term_id: termId,\s*search,\s*limit: LIMIT,/u);
+  assert.match(picker, /controller\.abort\(\)/);
+  assert.match(picker, /Name or admission number/);
+  assert.match(picker, /role="combobox"/);
 });
 
 test("individual principal comment choices are scoped to calculated performance", () => {

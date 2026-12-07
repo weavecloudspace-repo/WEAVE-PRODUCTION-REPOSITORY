@@ -1,6 +1,7 @@
 import {
   Archive,
   CheckCircle2,
+  FilePlus2,
   LockKeyhole,
   RotateCcw,
   Send,
@@ -63,6 +64,13 @@ const RESULT_ACTIONS = [
 ];
 
 const REPORT_CARD_ACTIONS = [
+  {
+    id: "generate",
+    title: "Generate class report cards",
+    description:
+      "Create draft report cards for eligible students in the selected class and period. Students with blockers are listed in the job outcome.",
+    icon: FilePlus2,
+  },
   {
     id: "publish",
     title: "Publish all draft report cards",
@@ -218,6 +226,11 @@ function BulkAcademicActionsWorkspace({
             confirmation: "BULK_TRANSITION_RESULTS",
           });
         }
+      } else if (pendingAction.id === "generate") {
+        await academicJobsService.enqueue("report.generate", {
+          ...base,
+          apply_default_principal_template: true,
+        });
       } else if (pendingAction.id === "publish") {
         await academicJobsService.enqueue("report.publish", {
           ...base,
@@ -393,6 +406,10 @@ function BulkAcademicActionsWorkspace({
               placeholder="Explain why this class-wide lifecycle change is needed"
             />
           </label>
+        ) : pendingAction?.id === "generate" ? (
+          <p className="text-sm text-text-muted">
+            Drafts use the default principal comment for each student’s performance range, when one is available. This job does not publish reports.
+          </p>
         ) : (
           <p className="text-sm text-text-muted">
             Only records in the correct current lifecycle stage will be changed.

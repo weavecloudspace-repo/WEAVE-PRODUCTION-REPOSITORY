@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone, date
 from uuid import UUID
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -152,6 +152,7 @@ class StudentRepository:
         tenant_id: UUID,
         *,
         search: str | None = None,
+        search_full_name: bool = False,
         class_id: UUID | None = None,
         academic_level_id: UUID | None = None,
         unassigned_class: bool = False,
@@ -180,7 +181,28 @@ class StudentRepository:
             )
         if status is not None:
             filters.append(Student.status == status)
-        if search:
+        ordering = [Student.created_at.desc()]
+        if search and search_full_name:
+            words = search.split()
+            full_name = func.concat_ws(" ", Student.first_name, Student.last_name)
+            filters.extend(
+                or_(
+                    full_name.icontains(word, autoescape=True),
+                    Student.admission_number.icontains(word, autoescape=True),
+                )
+                for word in dict.fromkeys(words)
+            )
+            exact = " ".join(words).lower()
+            ordering = [
+                case(
+                    (func.lower(Student.admission_number) == exact, 0),
+                    (func.lower(full_name) == exact, 1),
+                    else_=2,
+                ),
+                Student.created_at.desc(),
+                Student.id,
+            ]
+        elif search:
             pattern = f"%{search.strip()}%"
             filters.append(
                 or_(
@@ -194,11 +216,7 @@ class StudentRepository:
             await db.execute(select(func.count()).select_from(Student).where(*filters))
         ).scalar_one()
         result = await db.execute(
-            select(Student)
-            .where(*filters)
-            .order_by(Student.created_at.desc())
-            .offset(offset)
-            .limit(limit)
+            select(Student).where(*filters).order_by(*ordering).offset(offset).limit(limit)
         )
         return list(result.scalars().all()), total
 

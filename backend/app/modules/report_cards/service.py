@@ -871,6 +871,7 @@ class ReportCardService:
             tenant_id=actor.tenant_id,
             class_id=class_id,
             search=search,
+            search_full_name=True,
             offset=page_offset,
             limit=page_limit,
         )
