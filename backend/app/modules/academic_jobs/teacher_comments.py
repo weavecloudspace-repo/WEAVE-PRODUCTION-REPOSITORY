@@ -21,6 +21,7 @@ from app.modules.report_cards.comment_models import (
     TeacherCommentOverride,
     TeacherCommentStatus,
 )
+from app.modules.report_cards.comment_range_policy import active_minima, matching_templates
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.models import ReportCard
 from app.modules.report_cards.overview_batch import _enrollments, resolve_result_readiness_batch
@@ -201,6 +202,7 @@ async def execute_batch(
             .with_for_update(read=True)
         )
     )
+    minima = active_minima(templates)
     rows: dict[UUID, dict[str, object]] = {}
     for student_id in sorted(remaining):
         snapshot = snapshots.get(student_id)
@@ -208,7 +210,7 @@ async def execute_batch(
             outcomes[student_id] = "All expected results must be finalized and locked."
             continue
         score = snapshot.performance_percentage
-        matches = [item for item in templates if item.minimum_score <= score <= item.maximum_score]
+        matches = matching_templates(templates, score, minima)
         defaults = [item for item in matches if item.is_default]
         if not defaults:
             outcomes[student_id] = "No default teacher comment matches this performance."
@@ -382,15 +384,13 @@ async def execute_submission_batch(
         use_cache=False,
         skip_unresolvable=True,
     )
-    template_ids = {x.source_template_id for x in drafts.values() if x.source_template_id}
-    templates: dict[UUID, CommentTemplate] = {}
-    if template_ids:
-        templates = {
-            row.id: row
-            for row in await db.scalars(
+    templates: list[CommentTemplate] = []
+    if any(draft.source_template_id is not None for draft in drafts.values()):
+        # The next active band can belong to a template not used by this chunk.
+        templates = list(
+            await db.scalars(
                 select(CommentTemplate)
                 .where(
-                    CommentTemplate.id.in_(template_ids),
                     CommentTemplate.tenant_id == tenant_id,
                     CommentTemplate.status == CommentTemplateStatus.ACTIVE,
                     *ReportCommentService._owner_filters(
@@ -400,7 +400,8 @@ async def execute_submission_batch(
                 .order_by(CommentTemplate.id)
                 .with_for_update(read=True)
             )
-        }
+        )
+    minima = active_minima(templates)
     now = datetime.now(timezone.utc)
     submitted: set[UUID] = set()
     for draft_id, draft in drafts.items():
@@ -414,10 +415,8 @@ async def execute_submission_batch(
             )
             continue
         if draft.source_template_id is not None:
-            template = templates.get(draft.source_template_id)
-            if template is None or not (
-                template.minimum_score <= current.performance_percentage <= template.maximum_score
-            ):
+            matches = matching_templates(templates, current.performance_percentage, minima)
+            if draft.source_template_id not in {item.id for item in matches}:
                 results[draft_id] = "The saved comment template is no longer an active match."
                 continue
         draft.status = TeacherCommentStatus.SUBMITTED
