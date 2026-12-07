@@ -16,7 +16,7 @@ const queryString = (params = {}) => {
 };
 
 export const reportCommentService = {
-  getTeacherCommentSummary: () => api.get("/teachers/me/student-comments/summary"),
+  getTeacherCommentSummary: (options) => api.get("/teachers/me/student-comments/summary", options),
   listTeacherGradingScales: () => api.get("/teachers/academics/grading-scales"),
   listTeacherTemplates: (params) =>
     api.get(`/teachers/me/comment-templates${queryString(params)}`),

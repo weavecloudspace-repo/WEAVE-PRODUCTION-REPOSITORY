@@ -85,7 +85,9 @@ function TeacherStudentCommentsPage() {
     academic_term_id: searchParams.get("academic_term_id"),
   });
   const rosterRequest = useRef(null);
+  const summaryRequest = useRef(null);
   const [summary, setSummary] = useState(null);
+  const [summaryError, setSummaryError] = useState("");
   const [sessions, setSessions] = useState([]);
   const [terms, setTerms] = useState([]);
   const [templates, setTemplates] = useState([]);
@@ -173,6 +175,21 @@ function TeacherStudentCommentsPage() {
     };
   }, [sessionId, showError]);
 
+  const reloadSummary = useCallback(async () => {
+    summaryRequest.current?.abort();
+    const controller = new AbortController();
+    summaryRequest.current = controller;
+    setSummaryError("");
+    try {
+      const response = await reportCommentService.getTeacherCommentSummary({ signal: controller.signal });
+      if (!controller.signal.aborted) setSummary(response);
+    } catch {
+      if (!controller.signal.aborted) setSummaryError("Totals couldn’t be updated. Try Refresh.");
+    }
+  }, []);
+
+  useEffect(() => () => summaryRequest.current?.abort(), []);
+
   const loadRoster = useCallback(async ({ quiet = false } = {}) => {
     rosterRequest.current?.abort();
     if (!quiet) {
@@ -209,16 +226,21 @@ function TeacherStudentCommentsPage() {
     return () => rosterRequest.current?.abort();
   }, [loadRoster]);
 
+  const reloadBroadsheet = useCallback(({ reloadRoster = true, quiet = true } = {}) =>
+    Promise.all([reloadSummary(), ...(reloadRoster ? [loadRoster({ quiet })] : [])]),
+  [reloadSummary, loadRoster]);
+
   useEffect(() => {
     const onFinished = ({ detail }) => {
-      if (detail?.processed > 0 && detail.class_id === classId
-        && detail.academic_session_id === sessionId && detail.academic_term_id === termId) {
-        void loadRoster({ quiet: true });
-      }
+      if (!detail) return;
+      const sameScope = detail.class_id === classId &&
+        detail.academic_session_id === sessionId && detail.academic_term_id === termId;
+      // The KPI summary covers all assigned classes; only reload rows for the visible scope.
+      void reloadBroadsheet({ reloadRoster: sameScope });
     };
     window.addEventListener(TEACHER_COMMENT_JOB_FINISHED, onFinished);
     return () => window.removeEventListener(TEACHER_COMMENT_JOB_FINISHED, onFinished);
-  }, [classId, sessionId, termId, loadRoster]);
+  }, [classId, sessionId, termId, reloadBroadsheet]);
 
   const classOptions = useMemo(
     () => (summary?.classes || []).map((item) => ({ value: item.class_id, label: item.class_name })),
@@ -330,7 +352,7 @@ function TeacherStudentCommentsPage() {
         showSuccess("Comment saved as draft.");
       }
       setEditor(null);
-      await loadRoster();
+      await reloadBroadsheet();
     } catch (requestError) {
       showError(
         parseApiError(
@@ -359,6 +381,8 @@ function TeacherStudentCommentsPage() {
     >
       <div className="space-y-5">
         {error ? <div className="rounded-2xl border border-error/30 bg-error-soft px-4 py-3 text-sm text-error">{error}</div> : null}
+
+        {summaryError ? <p role="status" className="text-sm text-text-muted">{summaryError}</p> : null}
 
         {!summary?.class_teacher_class_count ? (
           <Card className="p-6">
@@ -422,7 +446,7 @@ function TeacherStudentCommentsPage() {
                       placeholder="Search name or admission number"
                     />
                   </label>
-                  <Button type="button" size="small" variant="outline" onClick={loadRoster} disabled={rosterLoading}>
+                  <Button type="button" size="small" variant="outline" onClick={() => void reloadBroadsheet({ quiet: false })} disabled={rosterLoading}>
                     <RefreshCw className="h-4 w-4" /> Refresh
                   </Button>
                 </div>

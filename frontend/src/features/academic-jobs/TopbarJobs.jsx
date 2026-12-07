@@ -183,6 +183,11 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
     const stop = subscribeJobUpdates(refresh, (status) => {
       setReconnecting(["disconnected", "error", "unavailable"].includes(status));
     }, (message) => {
+      // A short teacher job can finish between active-list reads on another device.
+      if (role === "teacher" && academic && message?.type === "academic_job.changed" &&
+          message.data?.job_id && ["completed", "failed"].includes(message.data.status)) {
+        checkTerminal(message.data.job_id);
+      }
       // A short import can finish before its first active-list refresh.
       if (imports && ["bulk_import.completed", "bulk_import.partially_completed", "bulk_import.failed", "bulk_import.cancelled"].includes(message?.type) && message.data?.job_id) {
         checkTerminal(message.data.job_id, true);
