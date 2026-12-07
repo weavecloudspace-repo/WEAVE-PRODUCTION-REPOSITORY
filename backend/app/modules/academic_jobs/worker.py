@@ -144,14 +144,14 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                 if not isinstance(versions, dict):
                     raise RuntimeError("Submission job has no frozen draft versions")
                 outcomes = await teacher_comments.execute_submission_batch(
-                    db,
-                    actor,
-                    teacher_scope,
-                    ids, draft_versions=versions
+                    db, actor, teacher_scope, ids, draft_versions=versions
                 )
             else:
                 outcomes = await teacher_comments.execute_batch(
-                    db, actor, teacher_scope, ids,
+                    db,
+                    actor,
+                    teacher_scope,
+                    ids,
                     undo_evidence=undo_evidence if record_undo else None,
                 )
         else:

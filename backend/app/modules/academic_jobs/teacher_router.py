@@ -205,9 +205,7 @@ async def list_teacher_comment_jobs(
         .offset(offset)
         .limit(limit)
     )
-    return AcademicJobList(
-        total=total or 0, items=[job_summary(job) for job in jobs]
-    )
+    return AcademicJobList(total=total or 0, items=[job_summary(job) for job in jobs])
 
 
 @router.delete("/history")
