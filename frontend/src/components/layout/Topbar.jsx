@@ -82,27 +82,6 @@ const schoolSwitchPaths = {
   parent: "/parent/schools",
 };
 
-const notificationPanelClearedKey = (user) =>
-  `weave:notification-panel-cleared:${user?.tenant_id || user?.id || "global"}`;
-
-const readPanelClearedIds = (user) => {
-  try {
-    const value = JSON.parse(
-      window.sessionStorage.getItem(notificationPanelClearedKey(user)) || "[]",
-    );
-    return new Set(Array.isArray(value) ? value.map(String) : []);
-  } catch {
-    return new Set();
-  }
-};
-
-const savePanelClearedIds = (user, ids) => {
-  window.sessionStorage.setItem(
-    notificationPanelClearedKey(user),
-    JSON.stringify([...ids]),
-  );
-};
-
 export default function Topbar({
   role,
   onOpenMobileNav,
@@ -124,6 +103,8 @@ export default function Topbar({
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [clearingNotifications, setClearingNotifications] = useState(false);
+  const [clearNotificationsError, setClearNotificationsError] = useState("");
   const [notificationsError, setNotificationsError] = useState("");
   const [notificationRefreshKey, setNotificationRefreshKey] = useState(0);
   const [failedSchoolLogoUrl, setFailedSchoolLogoUrl] = useState("");
@@ -169,14 +150,10 @@ export default function Topbar({
       setNotificationsLoading(true);
       setNotificationsError("");
       try {
-        const response = await notificationService.list({ limit: 100 });
+        const response = await notificationService.list({ limit: 5 });
         if (!mounted) return;
-        const clearedIds = readPanelClearedIds(user);
-        const items = (response?.items || []).filter(
-          (item) => !clearedIds.has(String(item.id)),
-        );
-        setNotifications(items.slice(0, 5));
-        setUnreadCount(items.filter((item) => item.status === "unread").length);
+        setNotifications(response?.items || []);
+        setUnreadCount(response?.unread_count ?? 0);
       } catch {
         if (!mounted) return;
         setNotifications([]);
@@ -192,7 +169,7 @@ export default function Topbar({
     return () => {
       mounted = false;
     };
-  }, [isAccountScope, isSuperadmin, notificationRefreshKey, role]);
+  }, [actorKey, isAccountScope, isSuperadmin, notificationRefreshKey, role]);
 
   useEffect(() => {
     if (isAccountScope) return undefined;
@@ -304,12 +281,21 @@ export default function Topbar({
     }
   };
 
-  const clearAllNotifications = () => {
-    const clearedIds = readPanelClearedIds(user);
-    notifications.forEach((item) => clearedIds.add(String(item.id)));
-    savePanelClearedIds(user, clearedIds);
-    setNotifications([]);
-    setUnreadCount(0);
+  const clearAllNotifications = async () => {
+    if (clearingNotifications || notificationsLoading || !notifications.length) return;
+    const ids = notifications.map(({ id }) => id);
+    setClearingNotifications(true);
+    setClearNotificationsError("");
+    try {
+      await notificationService.dismissBatch(ids);
+      const dismissed = new Set(ids);
+      setNotifications((current) => current.filter(({ id }) => !dismissed.has(id)));
+      emitNotificationsChanged();
+    } catch {
+      setClearNotificationsError("Could not clear notifications. Try again.");
+    } finally {
+      setClearingNotifications(false);
+    }
   };
 
   return (
@@ -435,8 +421,10 @@ export default function Topbar({
                         type="button"
                         className="text-xs font-semibold text-text-muted transition hover:text-text"
                         onClick={clearAllNotifications}
+                        disabled={clearingNotifications || notificationsLoading}
+                        title="Clear notifications shown here"
                       >
-                        Clear all
+                        {clearingNotifications ? "Clearing…" : "Clear all"}
                       </button>
                     ) : null}
                     <Link
@@ -448,6 +436,9 @@ export default function Topbar({
                     </Link>
                   </div>
                 </div>
+                {clearNotificationsError && (
+                  <p role="alert" className="text-xs text-error">{clearNotificationsError}</p>
+                )}
                 {notificationsLoading ? (
                   <p className="rounded-xl border border-border px-3 py-4 text-sm text-text-muted">
                     Loading notifications...

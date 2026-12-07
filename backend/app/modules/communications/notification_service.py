@@ -156,6 +156,28 @@ class NotificationService:
         return delivery
 
     @staticmethod
+    async def dismiss_batch(db: AsyncSession, *, actor, notification_ids: list[uuid.UUID]) -> None:
+        actor_type = actor_type_for(actor)
+        tenant_id = actor_tenant_id(actor)
+        dismissed_ids = await CommunicationRepository.dismiss_notification_batch(
+            db,
+            notification_ids=notification_ids,
+            actor_type=actor_type,
+            actor_id=actor.id,
+            tenant_id=tenant_id,
+            dismissed_at=datetime.now(timezone.utc),
+        )
+        if dismissed_ids:
+            RealtimePublisher.defer_to_actor(
+                db,
+                event_type="notification.dismissed",
+                actor_type=actor_type.value,
+                actor_id=actor.id,
+                tenant_id=tenant_id,
+                data={"notification_ids": [str(item) for item in dismissed_ids]},
+            )
+
+    @staticmethod
     async def update_status(
         db: AsyncSession,
         *,
@@ -163,11 +185,17 @@ class NotificationService:
         notification_id: uuid.UUID,
         status: NotificationStatus,
     ) -> NotificationDelivery:
-        delivery = await NotificationService.get_for_actor(
+        delivery = await CommunicationRepository.get_notification_for_actor(
             db,
-            actor=actor,
             notification_id=notification_id,
+            actor_type=actor_type_for(actor),
+            actor_id=actor.id,
+            for_update=True,
         )
+        if delivery is None:
+            raise NotFoundException("Notification not found")
+        if delivery.status == NotificationStatus.DISMISSED:
+            return delivery
         now = datetime.now(timezone.utc)
         delivery.status = status
         if status == NotificationStatus.READ:
