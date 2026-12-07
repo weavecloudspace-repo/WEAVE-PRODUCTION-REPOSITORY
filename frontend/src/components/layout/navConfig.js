@@ -215,6 +215,12 @@ export const navGroups = {
           requiresClassTeacher: true,
         },
         {
+          label: "Report Cards",
+          to: "/teacher/report-cards",
+          icon: FileText,
+          requiresClassTeacher: true,
+        },
+        {
           label: "My Comment Templates",
           to: "/teacher/comment-templates",
           icon: FileText,

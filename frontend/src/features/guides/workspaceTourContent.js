@@ -182,6 +182,13 @@ export function tourContentForItem(
         ["New on this plan", "Available now", "Admin workspace"],
       ]
     : copy[segment] || copy.dashboard;
+  if (role === "teacher" && segment === "report-cards") {
+    entry = [
+      "Preview your class report cards",
+      "Open Report Cards to review published reports for your assigned classes. Filter by class, session, or term. This is a read-only preview.",
+      ["Assigned classes", "Published reports", "Preview only"],
+    ];
+  }
   if (dedicatedKind === "class-duties" && role === "teacher") {
     const classDutyCopy = {
       classes: [

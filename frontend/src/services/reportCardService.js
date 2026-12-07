@@ -2,6 +2,7 @@ import { api } from "./api";
 import { rememberById, rememberRecord } from "./patchPayload";
 
 const reportCardsById = new Map();
+const teacherReportRoot = "/teachers/me/academic/report-cards";
 
 const queryString = (params = {}) => {
   const query = new URLSearchParams();
@@ -29,6 +30,9 @@ export const reportCardService = {
     const requestOptions = { ...options, cache: "no-store" };
     if (role === "admin" || role === "tenant_admin") {
       return api.getBlob(`/tenant-admin/academic/report-cards/${reportId}/media/${kind}`, requestOptions);
+    }
+    if (role === "teacher") {
+      return api.getBlob(`${teacherReportRoot}/${reportId}/media/${kind}`, requestOptions);
     }
     if (role === "student") {
       return api.getBlob(`/students/me/academic/report-cards/${reportId}/media/${kind}`, requestOptions);
@@ -81,6 +85,12 @@ export const reportCardService = {
     return rememberRecord(reportCardsById, response);
   },
 
+  getTeacherReportCardFilters: (options) =>
+    api.get(`${teacherReportRoot}/filters`, { ...options, cache: "no-store" }),
+  listTeacherReportCards: (params, options) =>
+    api.get(`${teacherReportRoot}${queryString(params)}`, { ...options, cache: "no-store" }),
+  getTeacherReportCard: (id, options) =>
+    api.get(`${teacherReportRoot}/${encodeURIComponent(id)}`, { ...options, cache: "no-store" }),
   listMyReportCards: (params = {}, requestOptions) =>
     api.get(
       `/students/me/academic/report-cards${queryString(params)}`,

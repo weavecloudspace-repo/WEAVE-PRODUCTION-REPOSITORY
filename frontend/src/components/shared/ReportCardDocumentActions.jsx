@@ -103,6 +103,7 @@ function DocumentActions({ card, role, childId, onPrint, printPending }) {
 
 export default function ReportCardDocumentActions(props) {
   const { role, card, childId } = props;
+  if (role === "teacher") return null;
   const key = JSON.stringify([
     role, childId, card?.id, card?.version, card?.updated_at, card?.is_outdated,
     card?.school_logo_url, card?.student_passport_photo_url,
