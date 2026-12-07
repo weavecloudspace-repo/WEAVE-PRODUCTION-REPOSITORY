@@ -58,7 +58,6 @@ async def report_card_class_overview(
     academic_session_id: UUID = Query(...),
     academic_term_id: UUID = Query(...),
     search: str | None = Query(default=None, max_length=120),
-    readiness_status: Literal["ready", "waiting_for_results", "override_required"] | None = None,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
 ) -> ReportCardClassOverviewResponse:
@@ -84,6 +83,7 @@ async def admin_broadsheet(
     class_id: UUID | None = None,
     academic_level_id: UUID | None = None,
     search: str | None = Query(default=None, max_length=120),
+    readiness_status: Literal["ready", "waiting_for_results", "override_required"] | None = None,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=30, ge=1, le=50),
 ) -> AdminBroadsheetResponse:
