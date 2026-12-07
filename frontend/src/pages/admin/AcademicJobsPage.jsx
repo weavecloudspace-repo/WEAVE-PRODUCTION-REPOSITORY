@@ -8,17 +8,36 @@ import Modal from "../../components/ui/Modal";
 import AcademicJobFilters from "../../features/academic-jobs/AcademicJobFilters";
 import JobOutcomeModal from "../../features/academic-jobs/JobOutcomeModal";
 import JobProgress, { JobStatus } from "../../features/academic-jobs/JobProgress";
-import { jobLabel, jobPath } from "../../features/academic-jobs/jobDisplay";
+import { jobLabel } from "../../features/academic-jobs/jobDisplay";
 import { waitForJobPresentation } from "../../features/academic-jobs/jobPresentation";
 import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
 import { useToast } from "../../hooks/useToast";
 import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
 import { getErrorMessage } from "../../services/api";
+import { getCachedDashboardBundle } from "../../services/dashboardSessionCache";
 
 const PAGE_SIZE = 25;
 const OUTCOME_PAGE_SIZE = 25;
 const empty = { items: [], total: 0 };
 const recordList = (value) => Array.isArray(value) ? value : [];
+
+function loadOutcomePage({ detailKey, selectedId, outcomeOffset, outcomeFilter, isReport, force }) {
+  return getCachedDashboardBundle(
+    detailKey,
+    async () => {
+      // The shared cache owns the request; closing one view stops rendering
+      // without cancelling a read that a reopened view can still reuse.
+      const job = await academicJobsService.detail(selectedId, {
+        offset: outcomeOffset, limit: OUTCOME_PAGE_SIZE, outcomeStatus: outcomeFilter,
+      });
+      if (!job?.kind?.startsWith(isReport ? "report." : "result.")) {
+        throw new Error("This job could not be opened in this workspace.");
+      }
+      return job;
+    },
+    { ttlMs: 30000, persist: false, force },
+  );
+}
 
 function JobPeriod({ job }) {
   const period = [job.session_name || job.session_label, job.term_name || job.term_label].filter(Boolean).join(" · ");
@@ -31,7 +50,10 @@ export default function AcademicJobsPage({ category }) {
   const title = isReport ? "Report Card Jobs" : "Result Jobs";
   const workspace = isReport ? "/admin/academic/report-cards" : "/admin/academic/results";
   const [params, setParams] = useSearchParams();
-  const selectedId = params.get("job");
+  const [openJobId, setOpenJobId] = useState(null);
+  const linkedJobId = params.get("job");
+  const selectedId = openJobId || linkedJobId;
+  const showDetails = Boolean(openJobId || (linkedJobId && params.get("details") === "1"));
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState({});
   const [outcomePage, setOutcomePage] = useState(null);
@@ -39,43 +61,66 @@ export default function AcademicJobsPage({ category }) {
   const outcomeOffset = outcomePage?.id === selectedId ? outcomePage.offset : 0;
   const [list, setList] = useState(null);
   const [selected, setSelected] = useState(null);
+  const [detailIssue, setDetailIssue] = useState(null);
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState("");
   const [retryIssue, setRetryIssue] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const request = useRef(null);
+  const detailRequest = useRef(null);
   const { showSuccess, showError } = useToast();
 
-  const refresh = useCallback(async () => {
+  const jobs = recordList(list?.items);
+  const rowPreview = jobs.find(({ id }) => id === selectedId);
+  const rowVersion = rowPreview?.updated_at || "";
+  const detailKey = `academic-job-outcomes:${category}:${selectedId}:${outcomeFilter}:${outcomeOffset}:${rowVersion}`;
+
+  const refreshList = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    const listRequest = academicJobsService.list({ ...filters, category, limit: PAGE_SIZE, offset: page * PAGE_SIZE, signal });
-    const detailRequest = selectedId ? academicJobsService.detail(selectedId, { signal, offset: outcomeOffset, limit: OUTCOME_PAGE_SIZE, outcomeStatus: outcomeFilter }) : Promise.resolve(null);
-    const [collection, detail] = await Promise.allSettled([listRequest, detailRequest]);
-    const hold = waitForJobPresentation([
-      ...recordList(collection.value?.items),
-      detail.value,
-    ], signal);
-    if (hold) await hold;
-    if (signal.aborted) return;
-    if (collection.status === "fulfilled") setList(collection.value ?? empty);
-    const rightCategory = detail.status === "fulfilled" && detail.value && detail.value.kind.startsWith(isReport ? "report." : "result.");
-    setSelected(rightCategory ? { ...detail.value, outcomeFilter, outcomeOffset } : null);
-    if (collection.status === "rejected") setError(getErrorMessage(collection.reason, "Could not load jobs."));
-    else if (selectedId && !rightCategory) setError("This job could not be opened in this workspace.");
-    else setError("");
-  }, [category, filters, isReport, page, selectedId, outcomeFilter, outcomeOffset]);
+    try {
+      const collection = await academicJobsService.list({ ...filters, category, limit: PAGE_SIZE, offset: page * PAGE_SIZE, signal });
+      const hold = waitForJobPresentation(recordList(collection?.items), signal);
+      if (hold) await hold;
+      if (signal.aborted) return;
+      setList(collection ?? empty);
+      setError("");
+    } catch (error) {
+      if (!signal.aborted) setError(getErrorMessage(error, "Could not load jobs."));
+    }
+  }, [category, filters, page]);
 
-  useJobEvents(refresh);
+  const refreshDetails = useCallback(async ({ force = false } = {}) => {
+    if (!selectedId) return;
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    const { signal } = controller;
+    try {
+      const detail = await loadOutcomePage({ detailKey, selectedId, outcomeOffset, outcomeFilter, isReport, force });
+      const hold = waitForJobPresentation([detail], signal);
+      if (hold) await hold;
+      if (signal.aborted) return;
+      setSelected({ ...detail, detailKey, outcomeFilter, outcomeOffset });
+      setDetailIssue(null);
+    } catch (error) {
+      if (!signal.aborted) setDetailIssue({ detailKey, message: getErrorMessage(error, "Could not load job details.") });
+    }
+  }, [detailKey, isReport, outcomeFilter, outcomeOffset, selectedId]);
+
+  useJobEvents(refreshList);
+  useJobEvents(refreshDetails, showDetails || Boolean(selectedId && !rowPreview));
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => detailRequest.current?.abort(), [detailKey, showDetails]);
 
   function updateFilters(nextFilters) {
     setFilters(nextFilters);
     setPage(0);
-    if (selectedId) {
+    setOpenJobId(null);
+    if (linkedJobId) {
       const nextParams = new URLSearchParams(params);
       nextParams.delete("job");
       nextParams.delete("details");
@@ -104,7 +149,8 @@ export default function AcademicJobsPage({ category }) {
       request.current?.abort();
       setConfirmClear(false);
       setPage(0);
-      if (selectedId) {
+      setOpenJobId(null);
+      if (linkedJobId) {
         const nextParams = new URLSearchParams(params);
         nextParams.delete("job");
         nextParams.delete("details");
@@ -122,10 +168,10 @@ export default function AcademicJobsPage({ category }) {
   }
 
   const shown = selected?.id === selectedId ? selected : null;
-  const jobs = recordList(list?.items);
   const visibleJobs = shown && !jobs.some(({ id }) => id === shown.id) ? [shown, ...jobs] : jobs;
   const count = list?.total ?? 0;
-  const showDetails = Boolean(shown && params.get("details") === "1");
+  const modalJob = shown?.detailKey === detailKey ? shown : rowPreview || shown;
+  const modalLoading = shown?.detailKey !== detailKey;
   const workspaceTitle = isReport ? "Report Cards" : "Results";
   const cell = "min-w-0 break-words px-3 py-1.5 lg:table-cell lg:px-4 lg:py-3.5";
   const mobileLabel = "mb-1 block text-xs font-medium text-text-muted lg:hidden";
@@ -170,14 +216,18 @@ export default function AcademicJobsPage({ category }) {
                 <RotateCw aria-hidden="true" className="h-3.5 w-3.5" /> {retrying === job.id ? "Queueing…" : "Retry"}
               </button>
             ) : null}
-            <Link
-              to={`${jobPath(job)}&details=1`}
-              preventScrollReset
+            <button
+              type="button"
+              onClick={() => {
+                setOutcomePage(null);
+                setOpenJobId(job.id);
+              }}
+              aria-haspopup="dialog"
               className={`inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-semibold text-primary hover:underline ${job.retryable && job.status === "failed" ? "text-xs" : ""}`}
               aria-expanded={detailOpen}
             >
               View details
-            </Link>
+            </button>
           </div>
           {retryIssue?.jobId === job.id ? <p role="alert" className="mt-2 break-words text-xs text-error">{retryIssue.message}</p> : null}
         </td>
@@ -243,13 +293,19 @@ export default function AcademicJobsPage({ category }) {
           ) : null}
         </section>
         <JobOutcomeModal
-          job={shown}
+          job={modalJob}
           open={showDetails}
+          loading={modalLoading}
+          error={detailIssue?.detailKey === detailKey ? detailIssue.message : ""}
+          onRetry={() => refreshDetails({ force: true })}
           onClose={() => {
-            const nextParams = new URLSearchParams(params);
-            nextParams.delete("details");
-            setParams(nextParams, { replace: true });
+            setOpenJobId(null);
             setOutcomePage(null);
+            if (params.has("details")) {
+              const nextParams = new URLSearchParams(params);
+              nextParams.delete("details");
+              setParams(nextParams, { replace: true });
+            }
           }}
           filter={outcomeFilter}
           offset={outcomeOffset}

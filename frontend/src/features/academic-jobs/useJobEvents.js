@@ -36,7 +36,7 @@ export function useJobEvents(refresh, enabled = true) {
     let alive = true;
     let loading = false;
     let pending = false;
-    const reconcile = async () => {
+    const reconcile = async (force = false) => {
       if (loading) {
         pending = true;
         return;
@@ -45,13 +45,14 @@ export function useJobEvents(refresh, enabled = true) {
       try {
         do {
           pending = false;
-          await refresh();
+          await refresh({ force });
+          force = true;
         } while (pending && alive);
       } finally {
         loading = false;
       }
     };
-    const stop = subscribeJobUpdates(reconcile);
+    const stop = subscribeJobUpdates(() => reconcile(true));
     reconcile();
     return () => {
       alive = false;
