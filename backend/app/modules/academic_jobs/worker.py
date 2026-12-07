@@ -4,18 +4,20 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, insert, or_, select, tuple_
+from sqlalchemy import and_, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import selectinload
 
 from app.config.database import AsyncSessionLocal
 from app.config.logging import get_logger
+from app.config.settings import settings
 from app.core.cache.events import flush_cache_invalidation_events
 from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
 from app.core.exceptions import AppException, ForbiddenException
 from app.modules.academic_jobs import operations, teacher_comments
 from app.modules.academic_jobs.dispatch import dispatch, publish_change, publish_teacher_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
+from app.modules.academic_jobs.scheduling import dispatch_priority, unfinished_predecessor
 from app.modules.realtime.publisher import RealtimePublisher
 from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.teachers.models import TeacherMembership
@@ -25,7 +27,6 @@ from app.shared.mixins import utc_now
 logger = get_logger(__name__)
 
 BATCH_SIZE = 8
-MAX_RUNNING_PER_TENANT = 2  # WorkerSettings.max_jobs remains unchanged.
 RECOVERY_BATCH_SIZE = 25
 
 
@@ -39,39 +40,18 @@ async def _claim(db: AsyncSession, job: AcademicJob) -> bool:
             )
         )
     )
-    running = await db.scalar(
-        select(func.count())
-        .select_from(AcademicJob)
-        .where(
-            AcademicJob.tenant_id == job.tenant_id,
-            AcademicJob.status == "running",
-        )
-    )
-    if (running or 0) >= MAX_RUNNING_PER_TENANT:
-        return False
     blocking_job = await db.scalar(
-        select(AcademicJob.id)
-        .where(
+        select(AcademicJob.id).where(
+            AcademicJob.id == job.id,
             AcademicJob.tenant_id == job.tenant_id,
-            AcademicJob.class_id == job.class_id,
-            AcademicJob.academic_session_id == job.academic_session_id,
-            AcademicJob.academic_term_id == job.academic_term_id,
-            AcademicJob.id != job.id,
-            or_(
-                AcademicJob.status == "running",
-                (
-                    (AcademicJob.status == "queued")
-                    & (tuple_(AcademicJob.created_at, AcademicJob.id) < (job.created_at, job.id))
-                ),
-            ),
+            unfinished_predecessor(),
         )
-        .limit(1)
     )
     if blocking_job is not None:
         return False
 
     if job.targets_pending:
-        # Same-class predecessors are terminal now. Select under the existing
+        # Same-school predecessors are terminal now. Select under the existing
         # lifecycle write lock and persist the IDs in this claim transaction.
         actor = await _load_actor(db, job)
         await ensure_academic_write_window(db, tenant_id=job.tenant_id)
@@ -269,26 +249,30 @@ async def process_academic_job(
         async with asyncio.timeout(100):
             next_step = await _step(tenant, job, revision)
     except AppException as exc:
-        await _mark_failed(
+        failed = await _mark_failed(
             tenant,
             job,
             revision,
             message=exc.detail,
             retryable=exc.status_code >= 500 or bool(exc.payload.get("writes_paused")),
         )
+        if failed:
+            await _wake_next_schools(ctx)
         return
     except Exception as exc:
         logger.error(
             "Academic job chunk failed",
             extra={"job_id": job_id, "error_type": type(exc).__name__},
         )
-        await _mark_failed(
+        failed = await _mark_failed(
             tenant,
             job,
             revision,
             message="The job could not finish. Retry to resume the remaining records.",
             retryable=True,
         )
+        if failed:
+            await _wake_next_schools(ctx)
         return
     if next_step is None:
         return
@@ -297,54 +281,33 @@ async def process_academic_job(
         # Dispatch a separate ARQ job to release the shared Heavy slot between chunks.
         await dispatch(tenant, job, version, pool=ctx.get("redis"))
     else:
-        await recover_academic_jobs(ctx, tenant_id=tenant)
+        # Offer available schools a turn before this school's next job.
+        await _wake_next_schools(ctx)
 
 
-async def recover_academic_jobs(ctx: dict[str, Any], *, tenant_id: UUID | None = None) -> None:
+async def _wake_next_schools(ctx: dict[str, Any]) -> None:
+    try:
+        # Between full cron sweeps, only refill available turns. Do not resend
+        # every running school's continuation on each successful chunk or job.
+        await recover_academic_jobs(ctx, queued_only=True, limit=settings.HEAVY_WORKER_MAX_JOBS)
+    except Exception:
+        logger.warning("Academic job queue wake deferred to recovery")
+
+
+async def recover_academic_jobs(
+    ctx: dict[str, Any],
+    *,
+    tenant_id: UUID | None = None,
+    queued_only: bool = False,
+    limit: int = RECOVERY_BATCH_SIZE,
+) -> None:
     """Recover any lost dispatch, including a restart between chunks."""
-    blocking = aliased(AcademicJob)
-    running = aliased(AcademicJob)
-    earlier_same_scope = (
-        select(blocking.id)
-        .where(
-            blocking.tenant_id == AcademicJob.tenant_id,
-            blocking.class_id == AcademicJob.class_id,
-            blocking.academic_session_id == AcademicJob.academic_session_id,
-            blocking.academic_term_id == AcademicJob.academic_term_id,
-            or_(
-                blocking.status == "running",
-                and_(
-                    blocking.status == "queued",
-                    tuple_(blocking.created_at, blocking.id)
-                    < tuple_(AcademicJob.created_at, AcademicJob.id),
-                ),
-            ),
-        )
-        .exists()
-    )
-    running_count = (
-        select(func.count())
-        .select_from(running)
-        .where(
-            running.tenant_id == AcademicJob.tenant_id,
-            running.status == "running",
-        )
-        .scalar_subquery()
-    )
+    queued_head = and_(AcademicJob.status == "queued", ~unfinished_predecessor())
     stmt = (
         select(AcademicJob.tenant_id, AcademicJob.id, AcademicJob.revision)
-        .where(
-            or_(
-                AcademicJob.status == "running",
-                and_(
-                    AcademicJob.status == "queued",
-                    ~earlier_same_scope,
-                    running_count < MAX_RUNNING_PER_TENANT,
-                ),
-            )
-        )
-        .order_by(AcademicJob.updated_at, AcademicJob.id)
-        .limit(RECOVERY_BATCH_SIZE)
+        .where(queued_head if queued_only else or_(AcademicJob.status == "running", queued_head))
+        .order_by(dispatch_priority(), AcademicJob.created_at, AcademicJob.id)
+        .limit(limit)
     )
     if tenant_id is not None:
         stmt = stmt.where(AcademicJob.tenant_id == tenant_id)

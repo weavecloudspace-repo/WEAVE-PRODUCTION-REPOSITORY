@@ -15,6 +15,7 @@ import app.models  # noqa: F401
 from app.config.database import AsyncSessionLocal, engine  # noqa: E402
 from app.config.logging import get_logger  # noqa: E402
 from app.config.sentry import flush_sentry, initialize_sentry  # noqa: E402
+from app.config.settings import settings  # noqa: E402
 from app.core.queue.sentry import capture_worker_exceptions  # noqa: E402
 from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings  # noqa: E402
 from app.modules.cbt.results.rollback_worker import (
@@ -362,6 +363,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     initialize_sentry(
         service="worker-heavy",
     )
+    logger.info("Heavy worker started with %d execution slots.", settings.HEAVY_WORKER_MAX_JOBS)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -376,7 +378,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    """Settings for serialized database-heavy jobs."""
+    """Settings for bounded database-heavy job execution."""
 
     redis_settings = get_arq_redis_settings()
     queue_name = HEAVY_QUEUE_NAME
@@ -427,7 +429,7 @@ class WorkerSettings:
 
     on_startup = startup
     on_shutdown = shutdown
-    max_jobs = 1
+    max_jobs = settings.HEAVY_WORKER_MAX_JOBS
     job_timeout = 3600
     keep_result = 3600
     max_tries = 3

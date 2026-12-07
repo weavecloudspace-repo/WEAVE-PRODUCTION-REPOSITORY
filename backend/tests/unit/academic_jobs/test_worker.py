@@ -46,17 +46,19 @@ def _session_factory(db):
 
 
 @pytest.mark.asyncio
-async def test_admission_is_serialized_and_same_scope_stays_ordered():
+async def test_admission_is_serialized_and_school_stays_ordered():
     job = _job(status="queued", attempt=0)
-    db = SimpleNamespace(execute=AsyncMock(), scalar=AsyncMock(side_effect=[1, uuid4()]))
+    db = SimpleNamespace(execute=AsyncMock(), scalar=AsyncMock(side_effect=[uuid4()]))
     assert not await worker._claim(db, job)
     assert job.status == "queued"
     advisory = db.execute.await_args.args[0].compile(dialect=dialect())
     assert "pg_advisory_xact_lock" in str(advisory)
     blocking = db.scalar.await_args.args[0].compile(dialect=dialect())
-    for key in ("tenant_id", "class_id", "academic_session_id", "academic_term_id"):
-        assert key in str(blocking)
-    db.scalar.side_effect = [1, None]
+    assert "tenant_id" in str(blocking)
+    assert "created_at" in str(blocking)
+    for key in ("class_id", "academic_session_id", "academic_term_id"):
+        assert key not in str(blocking)
+    db.scalar.side_effect = [None]
     assert await worker._claim(db, job)
     assert (job.status, job.attempt, job.revision) == ("running", 1, 5)
 
@@ -128,10 +130,13 @@ async def test_failed_dispatch_does_not_reuse_commit_or_expose_exception(monkeyp
     failure = AsyncMock(return_value=True)
     monkeypatch.setattr(worker, "_mark_failed", failure)
     monkeypatch.setattr(worker, "publish_change", AsyncMock())
+    recover = AsyncMock()
+    monkeypatch.setattr(worker, "_wake_next_schools", recover)
     await worker.process_academic_job({}, str(tenant_id), str(job_id), 1)
     assert failure.await_args.args == (tenant_id, job_id, 1)
     assert failure.await_args.kwargs["retryable"]
     assert "private" not in failure.await_args.kwargs["message"]
+    recover.assert_awaited_once_with({})
 
 
 @pytest.mark.asyncio
@@ -145,16 +150,17 @@ async def test_closed_academic_window_is_retryable_not_a_silent_skip(monkeypatch
     failure = AsyncMock(return_value=True)
     monkeypatch.setattr(worker, "_mark_failed", failure)
     monkeypatch.setattr(worker, "publish_change", AsyncMock())
+    recover = AsyncMock()
+    monkeypatch.setattr(worker, "_wake_next_schools", recover)
     await worker.process_academic_job({}, str(tenant_id), str(job_id), 1)
     assert failure.await_args.kwargs == {"message": "Writes paused.", "retryable": True}
+    recover.assert_awaited_once_with({})
 
 
 @pytest.mark.asyncio
 async def test_targets_are_frozen_only_when_admitted_then_reused(monkeypatch):
     job = _job(status="queued", targets_pending=True, total=0, processed=0, attempt=0)
-    db = SimpleNamespace(
-        execute=AsyncMock(), scalar=AsyncMock(side_effect=[1, uuid4(), 0, None, 0, None])
-    )
+    db = SimpleNamespace(execute=AsyncMock(), scalar=AsyncMock(side_effect=[uuid4(), None, None]))
     actor = object()
     targets = AsyncMock(return_value=[uuid4(), uuid4()])
     monkeypatch.setattr(worker, "_load_actor", AsyncMock(return_value=actor))

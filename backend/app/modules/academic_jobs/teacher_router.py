@@ -74,7 +74,7 @@ def _require_queue_enabled(kind: str) -> None:
 
 
 async def _schedule(tenant_id: UUID, actor_id: UUID, job_id: UUID, revision: int) -> None:
-    await dispatch(tenant_id, job_id, revision)
+    await dispatch(tenant_id, job_id, revision, queued_head_only=True)
     await publish_teacher_change(tenant_id, actor_id, job_id=job_id, status="queued")
 
 
