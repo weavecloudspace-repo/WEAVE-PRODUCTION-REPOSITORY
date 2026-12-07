@@ -26,7 +26,7 @@ class AcademicJobCreate(BaseModel):
 class AcademicJobSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
-    kind: AcademicJobKind | Literal["teacher_comment.draft"]
+    kind: AcademicJobKind | Literal["teacher_comment.draft", "teacher_comment.submit"]
     status: Literal["queued", "running", "completed", "failed"]
     total: int
     targets_pending: bool = False

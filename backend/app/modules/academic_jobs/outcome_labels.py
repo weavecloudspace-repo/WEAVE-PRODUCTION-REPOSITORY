@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.schemas import AcademicJobOutcome
+from app.modules.report_cards.comment_models import StudentTermTeacherComment
 from app.modules.report_cards.models import ReportCard
 from app.modules.student_academics.models import StudentSubjectResult
 from app.modules.students.models import Student
@@ -40,6 +41,26 @@ async def label_outcomes(
     elif job.kind in ("report.generate", "teacher_comment.draft"):
         stmt = select(Student.id, *student_fields, literal(None)).where(
             Student.id.in_(ids), Student.tenant_id == tenant_id
+        )
+    elif job.kind == "teacher_comment.submit":
+        stmt = (
+            select(StudentTermTeacherComment.id, *student_fields, literal(None))
+            .select_from(StudentTermTeacherComment)
+            .join(
+                Student,
+                and_(
+                    Student.id == StudentTermTeacherComment.student_id,
+                    Student.tenant_id == tenant_id,
+                ),
+            )
+            .where(
+                StudentTermTeacherComment.id.in_(ids),
+                StudentTermTeacherComment.tenant_id == tenant_id,
+                StudentTermTeacherComment.teacher_membership_id == job.actor_id,
+                StudentTermTeacherComment.class_id == job.class_id,
+                StudentTermTeacherComment.academic_session_id == job.academic_session_id,
+                StudentTermTeacherComment.academic_term_id == job.academic_term_id,
+            )
         )
     else:
         stmt = (
