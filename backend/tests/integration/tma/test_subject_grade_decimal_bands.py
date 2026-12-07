@@ -65,9 +65,7 @@ async def test_decimal_subject_grade_lookup_and_readiness(
     boundary = await StudentAcademicRepository.find_grade_for_score(
         world.db, tenant_id, Decimal("50.00")
     )
-    assert (boundary.grade if boundary is not None else None) == (
-        "High" if higher_active else None
-    )
+    assert (boundary.grade if boundary is not None else None) == ("High" if higher_active else None)
     if intervening:
         assert (
             await StudentAcademicRepository.find_grade_for_score(
