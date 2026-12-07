@@ -86,7 +86,7 @@ export default function TopbarJobs({ academic, imports }) {
         const status = current.status === "completed" && completionCopy(outcome).tone === "warning"
           ? "partially_completed"
           : current.status;
-        batch.settle(key, status);
+        batch.settle(key, status, outcome);
         publishProgress();
         seen.set(key, statusKey);
         showCompletion(outcome);
@@ -160,7 +160,7 @@ export default function TopbarJobs({ academic, imports }) {
       if (!previous[category].some(({ id }) => id === job.id)) {
         previous = { ...previous, [category]: [job, ...previous[category]] };
         initialized = true;
-        batch.observe([job]);
+        batch.observe([job], { acknowledged: true });
         publishProgress();
         setJobs((current) => current.some(({ id }) => id === job.id) ? current : [job, ...current]);
       }

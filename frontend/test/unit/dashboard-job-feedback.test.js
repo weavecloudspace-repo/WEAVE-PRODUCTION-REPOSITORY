@@ -36,7 +36,7 @@ test("unconfirmed jobs are not reported as finished and retries count once", () 
   assert.equal(batch.snapshot().total, 0);
   batch.observe([{ id: "again", kind: "import", status: "running" }]);
   batch.settle("import:again", "failed");
-  batch.observe([{ id: "again", kind: "import", status: "queued" }]);
+  batch.observe([{ id: "again", kind: "import", status: "queued" }], { acknowledged: true });
   assert.deepEqual(batch.snapshot(), { total: 1, completed: 0, attention: 0, remaining: 1 });
 });
 
@@ -85,4 +85,17 @@ test("chimes require browser interaction, respect mute, and stay quiet in other 
   sound.setDashboardSoundsEnabled(false);
   assert.equal(sound.playDashboardSound("job"), false);
   assert.equal(notes, 2);
+});
+
+test("a late active-list response cannot erase an already received outcome", () => {
+  const batch = createJobBatchProgress();
+  const old = { id: "imported", kind: "import", status: "running", updated_at: "2026-12-07T10:00:00Z" };
+  batch.observe([old]);
+  batch.settle("import:imported", "completed", { finished_at: "2026-12-07T10:00:01Z" });
+  batch.observe([old]);
+  batch.settle("import:imported"); // A duplicate detail read found no new outcome.
+  assert.equal(batch.snapshot().completed, 1);
+  batch.observe([{ ...old, status: "queued", updated_at: "2026-12-07T10:00:02Z" }]);
+  assert.equal(batch.snapshot().remaining, 1);
+  assert.equal(batch.snapshot().completed, 0);
 });
