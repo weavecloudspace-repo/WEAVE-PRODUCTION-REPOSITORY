@@ -303,6 +303,7 @@ async def _teacher_statuses(
                 TeacherCommentOverride.student_enrollment_id.in_(enrollment_ids),
                 TeacherCommentOverride.academic_session_id == session_id,
                 TeacherCommentOverride.academic_term_id == term_id,
+                TeacherCommentOverride.withdrawn_at.is_(None),
             )
             .order_by(TeacherCommentOverride.created_at.desc())
         )

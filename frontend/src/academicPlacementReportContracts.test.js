@@ -230,3 +230,15 @@ test("teacher Broadsheet keeps subjects in View Result, not in the student roste
   assert.match(result, /getTeacherBroadsheetStudent/);
   assert.match(result, /result\.results/);
 });
+
+test("admin can open and withdraw an override without a teacher-comment status gate", () => {
+  const broadsheet = readSource("pages", "admin", "AdminStudentBroadsheetPage.jsx");
+  const modal = readSource("features", "academic-admin", "TeacherCommentOverrideModal.jsx");
+  const audit = readSource("features", "academic-admin", "TeacherCommentOverrideAuditWorkspace.jsx");
+  assert.match(broadsheet, /\]\s*:\s*\[\]\),\s*\{\s*label: "Override comment"/u);
+  assert.match(broadsheet, /getActiveTeacherCommentOverride/);
+  assert.match(broadsheet, /withdrawTeacherCommentOverride\(override\.active\.id\)/u);
+  assert.match(modal, /aria-label="Withdraw override"/);
+  assert.match(modal, /confirmWithdrawal/);
+  assert.match(audit, /item\.withdrawn_at[^\n]+Withdrawn/u);
+});

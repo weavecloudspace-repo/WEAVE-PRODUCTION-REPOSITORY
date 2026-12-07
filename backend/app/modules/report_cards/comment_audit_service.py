@@ -11,7 +11,7 @@ from app.modules.tenant_admins.models import TenantAdmin
 
 
 class TeacherCommentAuditService:
-    """Read-only audit access for append-only teacher-comment overrides."""
+    """Read-only audit access for teacher-comment overrides, including withdrawn records."""
 
     @staticmethod
     async def list_overrides(

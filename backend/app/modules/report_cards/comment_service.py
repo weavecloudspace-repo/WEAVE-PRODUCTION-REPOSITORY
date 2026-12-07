@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import TypeVar
 
-from sqlalchemy import select, tuple_, update
+from sqlalchemy import ColumnElement, select, tuple_, update
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
@@ -772,6 +772,7 @@ class ReportCommentService:
                 TeacherCommentOverride.class_id == StudentEnrollment.class_id,
                 TeacherCommentOverride.academic_session_id == academic_session_id,
                 TeacherCommentOverride.academic_term_id == academic_term_id,
+                TeacherCommentOverride.withdrawn_at.is_(None),
             )
             .correlate(StudentEnrollment)
             .exists()
@@ -1158,6 +1159,126 @@ class ReportCommentService:
         return TeacherCommentOverrideResponse.model_validate(override)
 
     @staticmethod
+    def _active_override_scope(
+        *,
+        tenant_id: uuid.UUID,
+        student_id: uuid.UUID,
+        enrollment_id: uuid.UUID,
+        class_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> tuple[ColumnElement[bool], ...]:
+        return (
+            TeacherCommentOverride.tenant_id == tenant_id,
+            TeacherCommentOverride.student_id == student_id,
+            TeacherCommentOverride.student_enrollment_id == enrollment_id,
+            TeacherCommentOverride.class_id == class_id,
+            TeacherCommentOverride.academic_session_id == academic_session_id,
+            TeacherCommentOverride.academic_term_id == academic_term_id,
+            TeacherCommentOverride.withdrawn_at.is_(None),
+        )
+
+    @staticmethod
+    async def _latest_active_override(
+        db: AsyncSession,
+        *,
+        tenant_id: uuid.UUID,
+        student_id: uuid.UUID,
+        enrollment_id: uuid.UUID,
+        class_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> TeacherCommentOverride | None:
+        scope = ReportCommentService._active_override_scope(
+            tenant_id=tenant_id,
+            student_id=student_id,
+            enrollment_id=enrollment_id,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        return (
+            await db.execute(
+                select(TeacherCommentOverride)
+                .where(*scope)
+                .order_by(TeacherCommentOverride.created_at.desc(), TeacherCommentOverride.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
+    async def get_active_override(
+        db: AsyncSession,
+        *,
+        admin: TenantAdmin,
+        student_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> TeacherCommentOverrideResponse | None:
+        enrollment, classroom = await ReportCommentService._current_comment_context(
+            db,
+            tenant_id=admin.tenant_id,
+            student_id=student_id,
+            academic_session_id=academic_session_id,
+        )
+        override = await ReportCommentService._latest_active_override(
+            db,
+            tenant_id=admin.tenant_id,
+            student_id=student_id,
+            enrollment_id=enrollment.id,
+            class_id=classroom.id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        return TeacherCommentOverrideResponse.model_validate(override) if override else None
+
+    @staticmethod
+    async def withdraw_override(
+        db: AsyncSession, *, admin: TenantAdmin, override_id: uuid.UUID
+    ) -> None:
+        await acquire_academic_lifecycle_lock(db, tenant_id=admin.tenant_id)
+        target = (
+            await db.execute(
+                select(TeacherCommentOverride).where(
+                    TeacherCommentOverride.id == override_id,
+                    TeacherCommentOverride.tenant_id == admin.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if target is None:
+            raise NotFoundException("Teacher comment override not found.")
+        if target.withdrawn_at is not None:
+            return
+        enrollment, classroom = await ReportCommentService._current_comment_context(
+            db,
+            tenant_id=admin.tenant_id,
+            student_id=target.student_id,
+            academic_session_id=target.academic_session_id,
+        )
+        context = {
+            "tenant_id": admin.tenant_id,
+            "student_id": target.student_id,
+            "enrollment_id": enrollment.id,
+            "class_id": classroom.id,
+            "academic_session_id": target.academic_session_id,
+            "academic_term_id": target.academic_term_id,
+        }
+        current = await ReportCommentService._latest_active_override(db, **context)
+        if current is None or current.id != override_id:
+            raise ConflictException("The active override changed. Reopen it and try again.")
+        # Withdraw the effective replacement for this scope. A superseded override
+        # must not silently become effective again.
+        await db.execute(
+            update(TeacherCommentOverride)
+            .where(*ReportCommentService._active_override_scope(**context))
+            .values(withdrawn_at=datetime.now(timezone.utc), withdrawn_by_admin_id=admin.id)
+        )
+        await ReportCardRepository.mark_outdated_for_student_period(
+            db, admin.tenant_id, target.student_id, target.academic_session_id, target.academic_term_id
+        )
+        await db.commit()
+
+    @staticmethod
     async def effective_teacher_comment(
         db: AsyncSession,
         *,
@@ -1172,21 +1293,15 @@ class ReportCommentService:
             student_id=student_id,
             academic_session_id=academic_session_id,
         )
-        override = (
-            await db.execute(
-                select(TeacherCommentOverride)
-                .where(
-                    TeacherCommentOverride.tenant_id == tenant_id,
-                    TeacherCommentOverride.student_id == student_id,
-                    TeacherCommentOverride.student_enrollment_id == enrollment.id,
-                    TeacherCommentOverride.class_id == classroom.id,
-                    TeacherCommentOverride.academic_session_id == academic_session_id,
-                    TeacherCommentOverride.academic_term_id == academic_term_id,
-                )
-                .order_by(TeacherCommentOverride.created_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        override = await ReportCommentService._latest_active_override(
+            db,
+            tenant_id=tenant_id,
+            student_id=student_id,
+            enrollment_id=enrollment.id,
+            class_id=classroom.id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
         if override is not None:
             return (
                 override.comment_text,
