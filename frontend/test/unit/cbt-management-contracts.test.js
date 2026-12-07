@@ -240,3 +240,11 @@ test("a subject shared by two academic levels stays distinct and filters by the 
     filters: { curriculumSubjectId: subject, subjectLevelId: jss3, academicLevelId: ss1 },
   }), ResultLedgerFilterError);
 });
+
+test("CBT ledger renders a single page heading without registering a second shell title", async () => {
+  const source = await readSource("src/features/cbt/CBTResultLedgerPage.jsx");
+  assert.match(source, /<DashboardLayout role=\{role\}>/);
+  assert.doesNotMatch(source, /<DashboardLayout\b[^>]*\btitle=/);
+  assert.equal((source.match(/<h1\b/g) || []).length, 1);
+  assert.match(source, /<h1[^>]*>\s*\{isSuperadmin \? "CBT Result Operations" : "CBT Result Ledger"\}\s*<\/h1>/);
+});

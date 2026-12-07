@@ -656,10 +656,7 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
     : null;
 
   return (
-    <DashboardLayout
-      role={role}
-      title={isSuperadmin ? "CBT Result Operations" : "CBT Result Ledger"}
-    >
+    <DashboardLayout role={role}>
       <div className="space-y-5">
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -667,9 +664,9 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
               <ClipboardCheck className="h-4 w-4" />
               {isSuperadmin ? "Platform operations" : "CBT operations"}
             </div>
-            <h2 className="mt-2 text-[1.65rem] font-semibold tracking-tight text-text">
+            <h1 className="mt-2 text-[1.65rem] font-semibold tracking-tight text-text">
               {isSuperadmin ? "CBT Result Operations" : "CBT Result Ledger"}
-            </h2>
+            </h1>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-text-muted">
               {isSuperadmin
                 ? "Investigate result ingestion across tenants, isolate failed batches, and inspect immutable student-level decisions."
