@@ -1,1 +1,50 @@
-IiIiQ29tcGFyZSBhY2FkZW1pYyBwZXJjZW50YWdlcyBhZ2FpbnN0IGNvbmZpZ3VyZWQsIG5vbi1vdmVybGFwcGluZyBiYW5kcy4iIiIKCmZyb20gY29sbGVjdGlvbnMuYWJjIGltcG9ydCBDb2xsZWN0aW9uCmZyb20gZGVjaW1hbCBpbXBvcnQgRGVjaW1hbAoKZnJvbSBzcWxhbGNoZW15IGltcG9ydCBTUUxDb2x1bW5FeHByZXNzaW9uLCBhbmRfLCBmdW5jLCBsaXRlcmFsLCBvcl8KZnJvbSBzcWxhbGNoZW15LnNxbC5lbGVtZW50cyBpbXBvcnQgQ29sdW1uRWxlbWVudAoKCmRlZiBzY29yZV9tYXRjaGVzX3JhbmdlKAogICAgc2NvcmU6IERlY2ltYWwgfCBpbnQsCiAgICBtaW5pbXVtOiBEZWNpbWFsIHwgaW50LAogICAgbWF4aW11bTogRGVjaW1hbCB8IGludCwKICAgIGFjdGl2ZV9taW5pbWE6IENvbGxlY3Rpb25bRGVjaW1hbF0sCikgLT4gYm9vbDoKICAgICIiIk1hdGNoIGV4YWN0IHNjb3JlczsgYnJpZGdlIG9ubHkgYWRqYWNlbnQgYWN0aXZlIHdob2xlLW51bWJlciBiYW5kcy4iIiIKICAgICMgTnVtZXJpYyBPUk0gYXR0cmlidXRlcyBjYW4gc3RpbGwgaG9sZCBpbnRlZ2VycyBiZWZvcmUgYmVpbmcgcmVsb2FkZWQuCiAgICBzY29yZSwgbWluaW11bSwgbWF4aW11bSA9IERlY2ltYWwoc2NvcmUpLCBEZWNpbWFsKG1pbmltdW0pLCBEZWNpbWFsKG1heGltdW0pCiAgICBpZiBub3QgYWxsKHZhbHVlLmlzX2Zpbml0ZSgpIGZvciB2YWx1ZSBpbiAoc2NvcmUsIG1pbmltdW0sIG1heGltdW0pKToKICAgICAgICByZXR1cm4gRmFsc2UKICAgIGlmIG1pbmltdW0gPD0gc2NvcmUgPD0gbWF4aW11bToKICAgICAgICByZXR1cm4gVHJ1ZQogICAgY3V0b2ZmID0gbWF4aW11bSArIDEKICAgIHJldHVybiAoCiAgICAgICAgbWluaW11bSA9PSBtaW5pbXVtLnRvX2ludGVncmFsX3ZhbHVlKCkKICAgICAgICBhbmQgbWF4aW11bSA9PSBtYXhpbXVtLnRvX2ludGVncmFsX3ZhbHVlKCkKICAgICAgICBhbmQgbWF4aW11bSA8IHNjb3JlIDwgY3V0b2ZmCiAgICAgICAgYW5kIGN1dG9mZiBpbiBhY3RpdmVfbWluaW1hCiAgICAgICAgYW5kIG5vdCBhbnkobWF4aW11bSA8IHN0YXJ0IDwgY3V0b2ZmIGZvciBzdGFydCBpbiBhY3RpdmVfbWluaW1hKQogICAgKQoKCmRlZiBzY29yZV9yYW5nZV9tYXRjaF9leHByZXNzaW9uKAogICAgc2NvcmU6IERlY2ltYWwgfCBTUUxDb2x1bW5FeHByZXNzaW9uW0RlY2ltYWxdLAogICAgbWluaW11bTogU1FMQ29sdW1uRXhwcmVzc2lvbltEZWNpbWFsXSwKICAgIG1heGltdW06IFNRTENvbHVtbkV4cHJlc3Npb25bRGVjaW1hbF0sCiAgICBoYXNfYWRqYWNlbnRfc3RhcnQ6IFNRTENvbHVtbkV4cHJlc3Npb25bYm9vbF0sCikgLT4gQ29sdW1uRWxlbWVudFtib29sXToKICAgICIiIlRoZSBTUUwgZXF1aXZhbGVudDsgY2FsbGVyIHNjb3BlcyB0aGUgaW1tZWRpYXRlIG5leHQgYWN0aXZlIGJhbmQuIiIiCiAgICB2YWx1ZSA9IGxpdGVyYWwoc2NvcmUpIGlmIGlzaW5zdGFuY2Uoc2NvcmUsIERlY2ltYWwpIGVsc2Ugc2NvcmUKICAgIHJldHVybiBvcl8oCiAgICAgICAgYW5kXyhtaW5pbXVtIDw9IHZhbHVlLCBtYXhpbXVtID49IHZhbHVlKSwKICAgICAgICBhbmRfKAogICAgICAgICAgICBtaW5pbXVtID09IGZ1bmMuZmxvb3IobWluaW11bSksCiAgICAgICAgICAgIG1heGltdW0gPT0gZnVuYy5mbG9vcihtYXhpbXVtKSwKICAgICAgICAgICAgdmFsdWUgPiBtYXhpbXVtLAogICAgICAgICAgICB2YWx1ZSA8IG1heGltdW0gKyAxLAogICAgICAgICAgICBoYXNfYWRqYWNlbnRfc3RhcnQsCiAgICAgICAgKSwKICAgICkK
+"""Compare academic percentages against configured, non-overlapping bands."""
+
+from collections.abc import Collection
+from decimal import Decimal
+
+from sqlalchemy import SQLColumnExpression, and_, func, literal, or_
+from sqlalchemy.sql.elements import ColumnElement
+
+
+def score_matches_range(
+    score: Decimal | int,
+    minimum: Decimal | int,
+    maximum: Decimal | int,
+    active_minima: Collection[Decimal],
+) -> bool:
+    """Match exact scores; bridge only adjacent active whole-number bands."""
+    # Numeric ORM attributes can still hold integers before being reloaded.
+    score, minimum, maximum = Decimal(score), Decimal(minimum), Decimal(maximum)
+    if not all(value.is_finite() for value in (score, minimum, maximum)):
+        return False
+    if minimum <= score <= maximum:
+        return True
+    cutoff = maximum + 1
+    return (
+        minimum == minimum.to_integral_value()
+        and maximum == maximum.to_integral_value()
+        and maximum < score < cutoff
+        and cutoff in active_minima
+        and not any(maximum < start < cutoff for start in active_minima)
+    )
+
+
+def score_range_match_expression(
+    score: Decimal | SQLColumnExpression[Decimal],
+    minimum: SQLColumnExpression[Decimal],
+    maximum: SQLColumnExpression[Decimal],
+    has_adjacent_start: SQLColumnExpression[bool],
+) -> ColumnElement[bool]:
+    """The SQL equivalent; caller scopes the immediate next active band."""
+    value = literal(score) if isinstance(score, Decimal) else score
+    return or_(
+        and_(minimum <= value, maximum >= value),
+        and_(
+            minimum == func.floor(minimum),
+            maximum == func.floor(maximum),
+            value > maximum,
+            value < maximum + 1,
+            has_adjacent_start,
+        ),
+    )
