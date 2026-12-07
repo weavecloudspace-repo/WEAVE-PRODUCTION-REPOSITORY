@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.config.settings import Settings, settings
 from app.core.queue.arq import GENERAL_QUEUE_NAME, HEAVY_QUEUE_NAME
 from app.core.queue.general_worker import WorkerSettings as GeneralWorkerSettings
 from app.core.queue.heavy_worker import WorkerSettings as HeavyWorkerSettings
@@ -35,6 +36,7 @@ def test_heavy_worker_registration_imports_cleanly() -> None:
         "process_tma_cancellation_job",
         "process_tma_zero_grading_job",
     }
-    assert HeavyWorkerSettings.max_jobs == 1
+    assert HeavyWorkerSettings.max_jobs == settings.HEAVY_WORKER_MAX_JOBS
+    assert Settings.model_fields["HEAVY_WORKER_MAX_JOBS"].default == 1
     assert HeavyWorkerSettings.job_timeout == 3600
     assert HeavyWorkerSettings.health_check_key

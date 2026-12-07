@@ -61,7 +61,7 @@ async def _lookup(
 
 
 async def _schedule(tenant_id: UUID, job_id: UUID, revision: int) -> None:
-    await dispatch(tenant_id, job_id, revision)
+    await dispatch(tenant_id, job_id, revision, queued_head_only=True)
     await publish_change(tenant_id)
 
 
@@ -155,7 +155,7 @@ async def create_job(
         settings.ACADEMIC_JOB_DEFER_RESULT_TARGETS and body.kind == "result.transition"
     )
     if targets_pending:
-        # The earlier same-class job may still be changing eligibility.
+        # Earlier jobs for this school may still be changing eligibility.
         await operations.validate_target_scope(db, actor, payload)
         targets = []
     else:

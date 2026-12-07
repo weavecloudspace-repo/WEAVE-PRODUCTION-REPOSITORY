@@ -7,9 +7,13 @@ from uuid import UUID
 from arq import create_pool
 from arq.connections import ArqRedis
 from arq.constants import result_key_prefix
+from sqlalchemy import select
 
+from app.config.database import AsyncSessionLocal
 from app.config.logging import get_logger
 from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings
+from app.modules.academic_jobs.models import AcademicJob
+from app.modules.academic_jobs.scheduling import unfinished_predecessor
 
 logger = get_logger(__name__)
 
@@ -21,10 +25,26 @@ async def dispatch(
     *,
     pool: ArqRedis | None = None,
     recover: bool = False,
+    queued_head_only: bool = False,
 ) -> None:
     pool_owner = pool is None
     try:
         async with asyncio.timeout(4):
+            if queued_head_only:
+                # Do not flood Redis with younger jobs from a busy school.
+                # Admission still rechecks under a lock after this best-effort hint.
+                async with AsyncSessionLocal() as db:
+                    ready = await db.scalar(
+                        select(AcademicJob.id).where(
+                            AcademicJob.id == job_id,
+                            AcademicJob.tenant_id == tenant_id,
+                            AcademicJob.revision == revision,
+                            AcademicJob.status == "queued",
+                            ~unfinished_predecessor(),
+                        )
+                    )
+                if ready is None:
+                    return
             if pool is None:
                 pool = await create_pool(
                     get_arq_redis_settings(),
