@@ -34,10 +34,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_bind().execute(
-        sa.text("SELECT EXISTS (SELECT 1 FROM public.teacher_comment_overrides "
-                "WHERE withdrawn_at IS NOT NULL)")
-    ).scalar_one():
+    query = sa.text(
+        "SELECT EXISTS (SELECT 1 FROM public.teacher_comment_overrides "
+        "WHERE withdrawn_at IS NOT NULL)"
+    )
+    if op.get_bind().execute(query).scalar_one():
         raise RuntimeError("Cannot downgrade and reactivate withdrawn teacher comment overrides.")
     op.drop_constraint(
         "fk_teacher_override_withdrawn_by_admin",
