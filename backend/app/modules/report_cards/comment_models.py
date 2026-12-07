@@ -232,7 +232,8 @@ class StudentTermTeacherComment(BaseModel):
     # Historical column name retained in the physical schema for report evidence;
     # its value is now the canonical weighted overall-performance percentage.
     average_snapshot: Mapped[Decimal] = mapped_column(Numeric(7, 2), nullable=False)
-    grade_snapshot: Mapped[str] = mapped_column(String(10), nullable=False)
+    # Retained only as historical evidence; new comments have no aggregate grade.
+    grade_snapshot: Mapped[str | None] = mapped_column(String(10), nullable=True)
     comment_text: Mapped[str] = mapped_column(Text, nullable=False)
     source_template_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

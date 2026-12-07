@@ -54,8 +54,8 @@ async def test_readiness_cache_hit_preserves_zero_percent_without_database_resol
 
     assert snapshot.complete is True
     assert snapshot.performance_percentage == Decimal("0.00")
-    assert snapshot.grading_scale_id == scale_id
-    assert snapshot.overall_grade == "F"
+    assert snapshot.ready
+    assert "overall_grade" not in ReportReadinessService.snapshot_payload(snapshot)
     resolve_curriculum.assert_not_awaited()
 
 
@@ -116,7 +116,7 @@ async def test_score_change_invalidates_readiness_comments_and_report_versions(m
 
 
 @pytest.mark.asyncio
-async def test_result_and_grading_readiness_invalidation_wait_for_commit(monkeypatch):
+async def test_result_and_curriculum_readiness_invalidation_wait_for_commit(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from uuid import uuid4
@@ -150,8 +150,8 @@ async def test_result_and_grading_readiness_invalidation_wait_for_commit(monkeyp
     assert await flush_cache_invalidation_events(db) == 3
     keys.assert_awaited_once_with(
         [
-            f"report-readiness:v1:{result.tenant_id}:{result.student_id}:"
+            f"report-readiness:v2:{result.tenant_id}:{result.student_id}:"
             f"{result.academic_session_id}:{result.academic_term_id}"
         ]
     )
-    patterns.assert_awaited_once_with(f"report-readiness:v1:{result.tenant_id}:*")
+    patterns.assert_awaited_once_with(f"report-readiness:v2:{result.tenant_id}:*")

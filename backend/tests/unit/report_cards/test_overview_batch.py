@@ -45,14 +45,12 @@ def _enrollment(student_id, class_id):
     return SimpleNamespace(id=uuid4(), student_id=student_id, class_id=class_id)
 
 
-def _snapshot(scale_id, percentage="70.00", complete=True):
+def _snapshot(percentage="70.00", complete=True):
     return StudentResultReadiness(
         expected_count=2,
         locked_count=2 if complete else 1,
         missing_subject_names=() if complete else ("Mathematics",),
         performance_percentage=Decimal(percentage) if complete else None,
-        grading_scale_id=scale_id if complete else None,
-        overall_grade="A" if complete else None,
     )
 
 
@@ -86,7 +84,7 @@ async def test_cold_curriculum_and_missing_subject_queries_are_page_wide(
     )
 
     snapshots = await batch._cold_snapshots(
-        db, tenant_id, session_id, term_id, students, enrollments, []
+        db, tenant_id, session_id, term_id, students, enrollments
     )
 
     assert set(snapshots) == students
@@ -137,30 +135,22 @@ async def test_cold_weighted_performance_and_zero_scores(monkeypatch):
     monkeypatch.setattr(
         StudentAcademicRepository, "list_result_component_scores_batch", score_batch
     )
-    scale = SimpleNamespace(
-        id=uuid4(),
-        grade="C",
-        min_score=Decimal("50"),
-        max_score=Decimal("59.99"),
-        is_active=True,
-    )
     db = SimpleNamespace(execute=AsyncMock(return_value=_rows(scalars=results)))
 
     snapshots = await batch._cold_snapshots(
-        db, tenant_id, session_id, term_id, {student_id}, {}, [scale]
+        db, tenant_id, session_id, term_id, {student_id}, {}
     )
 
     assert snapshots[student_id].complete
     assert snapshots[student_id].performance_percentage == Decimal("50.00")
-    assert snapshots[student_id].grading_scale_id == scale.id
-    assert snapshots[student_id].overall_grade == "C"
+    assert snapshots[student_id].ready
     score_batch.assert_awaited_once_with(db, tenant_id, results)
     db.execute.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_comment_override_precedence_and_stale_comment_batch_update():
-    tenant_id, session_id, term_id, class_id, teacher_id, scale_id = (uuid4() for _ in range(6))
+    tenant_id, session_id, term_id, class_id, teacher_id = (uuid4() for _ in range(5))
     valid, stale, incomplete, overridden, missing, wrong_teacher = (uuid4() for _ in range(6))
     students = [valid, stale, incomplete, overridden, missing, wrong_teacher]
     enrollments = {key: _enrollment(key, class_id) for key in students}
@@ -187,7 +177,7 @@ async def test_comment_override_precedence_and_stale_comment_batch_update():
         class_id=class_id,
     )
     snapshots = {
-        key: _snapshot(scale_id, complete=key not in {incomplete, overridden}) for key in students
+        key: _snapshot(complete=key not in {incomplete, overridden}) for key in students
     }
     db = SimpleNamespace(
         execute=AsyncMock(
@@ -210,7 +200,6 @@ async def test_comment_override_precedence_and_stale_comment_batch_update():
         term_id,
         snapshots,
         enrollments,
-        [SimpleNamespace(id=scale_id, grade="A")],
     )
 
     assert statuses[valid] == statuses[overridden] == "submitted_or_overridden"
@@ -228,7 +217,7 @@ async def test_comment_override_precedence_and_stale_comment_batch_update():
 
 
 def test_principal_default_range_validation_and_zero_percent():
-    snapshot = _snapshot(uuid4(), percentage="0")
+    snapshot = _snapshot(percentage="0")
     default = SimpleNamespace(
         minimum_score=Decimal("0"), maximum_score=Decimal("49"), is_default=True
     )
@@ -240,7 +229,7 @@ def test_principal_default_range_validation_and_zero_percent():
     )
     assert batch._principal_available(snapshot, [default, alternate])
     assert not batch._principal_available(snapshot, [])
-    assert not batch._principal_available(_snapshot(None, complete=False), [default])
+    assert not batch._principal_available(_snapshot(complete=False), [default])
     with pytest.raises(ConflictException, match="exactly one default"):
         batch._principal_available(snapshot, [alternate])
     with pytest.raises(ConflictException, match="Overlapping"):
@@ -249,9 +238,9 @@ def test_principal_default_range_validation_and_zero_percent():
 
 @pytest.mark.asyncio
 async def test_mixed_cache_hits_compute_only_misses(monkeypatch):
-    tenant_id, session_id, term_id, hit, miss, malformed, scale_id = (uuid4() for _ in range(7))
-    cached_snapshot = _snapshot(scale_id, percentage="0")
-    miss_snapshot = _snapshot(None, complete=False)
+    tenant_id, session_id, term_id, hit, miss, malformed = (uuid4() for _ in range(6))
+    cached_snapshot = _snapshot(percentage="0")
+    miss_snapshot = _snapshot(complete=False)
     get_many = AsyncMock(
         return_value={
             hit: ReportReadinessService.snapshot_payload(cached_snapshot),
@@ -267,7 +256,7 @@ async def test_mixed_cache_hits_compute_only_misses(monkeypatch):
     monkeypatch.setattr(batch, "_enrollments", enrollments)
     monkeypatch.setattr(batch, "_cold_snapshots", cold)
     monkeypatch.setattr(batch, "_teacher_statuses", statuses)
-    db = SimpleNamespace(execute=AsyncMock(side_effect=[_rows(), _rows()]))
+    db = SimpleNamespace(execute=AsyncMock(return_value=_rows()))
     actor = SimpleNamespace(tenant_id=tenant_id, id=uuid4())
 
     output = await batch.ReportOverviewBatch.resolve(
@@ -286,7 +275,7 @@ async def test_mixed_cache_hits_compute_only_misses(monkeypatch):
     set_many.assert_awaited_once()
     enrollments.assert_awaited_once()
     statuses.assert_awaited_once()
-    assert db.execute.await_count == 2
+    assert db.execute.await_count == 1
 
 
 @pytest.mark.asyncio

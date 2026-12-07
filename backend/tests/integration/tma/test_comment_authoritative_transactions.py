@@ -89,18 +89,23 @@ def payload(w):
 
 
 @pytest.mark.asyncio
-async def test_grading_mutation_is_targeted_without_a_dashboard_read(tma_world, monkeypatch):
+async def test_grade_gap_preserves_legacy_and_accepts_new_comments_and_effective_evidence(tma_world, monkeypatch):
     w = tma_world
     student, _, grade = await seed_locked(w)
     fake_cache = AsyncMock(side_effect=AssertionError("Writes must not use Redis readiness"))
     monkeypatch.setattr(ReportReadinessCache, "get", fake_cache)
-    await ReportCommentService.save_teacher_comment(
+    saved = await ReportCommentService.save_teacher_comment(
         w.db,
         teacher=w.teachers[0],
         student_id=student.id,
         payload=payload(w),
         submit=True,
     )
+    assert saved.grade_snapshot is None
+    existing = await w.db.get(StudentTermTeacherComment, saved.id)
+    assert existing is not None
+    existing.grade_snapshot = "A"  # Simulate a legacy persisted snapshot.
+    await w.db.flush()
     other, other_enrollment = await w.student()
     kept = await w.add(
         StudentTermTeacherComment(
@@ -126,8 +131,27 @@ async def test_grading_mutation_is_targeted_without_a_dashboard_read(tma_world, 
             )
         )
     ).scalar_one()
-    assert changed.status == TeacherCommentStatus.NEEDS_REVIEW
+    assert changed.status == TeacherCommentStatus.SUBMITTED
+    assert changed.grade_snapshot == "A"
     assert kept.status == TeacherCommentStatus.SUBMITTED
+    submitted_in_gap = await ReportCommentService.save_teacher_comment(
+        w.db,
+        teacher=w.teachers[0],
+        student_id=student.id,
+        payload=payload(w),
+        submit=True,
+        enforce_public_readiness=True,
+    )
+    assert submitted_in_gap.grade_snapshot == "A"
+    assert submitted_in_gap.average_snapshot == Decimal("75.00")
+    effective = await ReportCommentService.effective_teacher_comment(
+        w.db,
+        tenant_id=w.tenant.id,
+        student_id=student.id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+    )
+    assert effective[0] == payload(w).comment_text
     fake_cache.assert_not_awaited()
 
 

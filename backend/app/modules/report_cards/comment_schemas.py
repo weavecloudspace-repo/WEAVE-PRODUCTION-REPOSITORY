@@ -102,7 +102,7 @@ class TeacherCommentResponse(OutputBase):
     # This historical storage field now contains the canonical weighted
     # report-scope performance percentage.
     average_snapshot: Decimal
-    grade_snapshot: str
+    grade_snapshot: str | None = Field(default=None, deprecated=True)
     comment_text: str
     source_template_id: uuid.UUID | None = None
     status: TeacherCommentStatus
@@ -121,7 +121,7 @@ class TeacherStudentCommentRow(OutputBase):
     locked_count: int = 0
     missing_subject_names: list[str] = Field(default_factory=list)
     average: Decimal | None = None
-    overall_grade: str | None = None
+    overall_grade: str | None = Field(default=None, deprecated=True)
     comment_status: str
     comment: TeacherCommentResponse | None = None
     suggested_template: CommentTemplateResponse | None = None

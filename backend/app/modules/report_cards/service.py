@@ -1111,7 +1111,6 @@ class ReportCardService:
                     expected_count=readiness.expected_count,
                     teacher_comment_status=teacher_status,
                     performance_percentage=readiness.performance_percentage,
-                    overall_grade=readiness.overall_grade,
                     principal_comment_status=(
                         "available" if entry.principal_available else "manual"
                     ),
