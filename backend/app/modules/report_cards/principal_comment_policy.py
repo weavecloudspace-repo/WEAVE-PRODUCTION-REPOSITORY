@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException
@@ -58,13 +58,15 @@ async def refresh_principal_comment_for_performance(
         return saved_text, None
 
     # The source was already selected on this report. It may belong to a
-    # different admin from the same tenant who originally generated the report.
+    # different admin. Reusing wording already present on this report is safe;
+    # do not expose edits to a different admin's private template.
     original = await db.scalar(
         select(CommentTemplate).where(
             CommentTemplate.id == source_template_id,
             CommentTemplate.tenant_id == admin.tenant_id,
             CommentTemplate.owner_type == CommentTemplateOwnerType.TENANT_ADMIN,
             CommentTemplate.status == CommentTemplateStatus.ACTIVE,
+            or_(CommentTemplate.tenant_admin_id == admin.id, CommentTemplate.text == saved_text),
             template_score_match(performance_percentage),
         )
     )
