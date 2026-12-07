@@ -1,5 +1,6 @@
 import { ArrowLeft, X } from "lucide-react";
 import {
+  Suspense,
   createContext,
   useCallback,
   useContext,
@@ -9,6 +10,7 @@ import {
   useState,
 } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import LoadingState from "../shared/LoadingState";
 import { adminSchoolYearCompletion } from "../../features/guides/adminSchoolYearCompletion";
 import { schoolYearProgress } from "../../features/guides/schoolYearProgress";
 import { useAdminSetupReadiness } from "../../features/guides/useAdminSetupReadiness";
@@ -908,7 +910,9 @@ export function DashboardShell({
       <TeacherClassDutyAccessProvider enabled={pageMeta.role === "teacher"}>
         <DashboardShellContext.Provider value={shellContext}>
           <DashboardShellFrame {...pageMeta}>
-            <Outlet />
+            <Suspense fallback={<LoadingState label="Loading dashboard..." />}>
+              <Outlet />
+            </Suspense>
           </DashboardShellFrame>
         </DashboardShellContext.Provider>
       </TeacherClassDutyAccessProvider>
