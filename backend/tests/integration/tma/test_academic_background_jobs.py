@@ -58,7 +58,11 @@ async def test_bulk_academic_lifecycle_runs_on_heavy_queue(tma_committed_world, 
         request = AcademicJobCreate(request_id=uuid4(), kind=kind, payload={**scope, **details})
         tasks = BackgroundTasks()
         job = await create_job(request, w.db, w.admin, tasks)
-        assert job.status == "queued" and job.total == 1
+        # Status-dependent targets do not have a count until the worker
+        # admits the job. All paths below must still process the same one row.
+        deferred = kind in {"result.reopen", "report.publish"}
+        assert job.status == "queued"
+        assert (job.targets_pending, job.total) == (deferred, 0 if deferred else 1)
         repeated = BackgroundTasks()
         assert (await create_job(request, w.db, w.admin, repeated)).id == job.id
         assert repeated.tasks == []

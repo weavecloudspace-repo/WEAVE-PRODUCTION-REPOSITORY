@@ -729,7 +729,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             renderDescription={(card) =>
               `Performance ${formatPerformanceScore(card.average_score)} · Position ${
                 card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"
-              }${card.department_name ? ` · ${card.department_name}` : ""}`
+              }${card.department_name ? ` · ${card.department_name}` : ""}${
+                card.status === "draft" && !card.principal_comment ? " · No principal comment" : ""
+              }`
             }
             renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
             renderActions={rowActions}

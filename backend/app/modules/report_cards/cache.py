@@ -178,13 +178,31 @@ class ReportReadinessCache:
     @staticmethod
     def defer_result_invalidation(db: AsyncSession, result: StudentSubjectResult) -> None:
         """Drop a readiness snapshot only after its result change commits."""
+        ReportReadinessCache.defer_context_invalidation(
+            db,
+            tenant_id=result.tenant_id,
+            student_id=result.student_id,
+            academic_session_id=result.academic_session_id,
+            academic_term_id=result.academic_term_id,
+        )
+
+    @staticmethod
+    def defer_context_invalidation(
+        db: AsyncSession,
+        *,
+        tenant_id: UUID,
+        student_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+    ) -> None:
+        """Register the cache key with the caller's transaction boundary."""
         queue_cache_key_invalidation(
             db,
             _context_key(
-                tenant_id=result.tenant_id,
-                student_id=result.student_id,
-                academic_session_id=result.academic_session_id,
-                academic_term_id=result.academic_term_id,
+                tenant_id=tenant_id,
+                student_id=student_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
             ),
         )
 

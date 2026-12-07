@@ -34,8 +34,12 @@ from app.modules.report_cards.models import (
     ReportCardSubjectLine,
 )
 from app.modules.report_cards.performance_service import calculate_report_performance
-from app.modules.report_cards.principal_comment_policy import require_admin_template_for_performance
+from app.modules.report_cards.principal_comment_policy import (
+    refresh_principal_comment_for_performance,
+    require_admin_template_for_performance,
+)
 from app.modules.report_cards.overview_batch import ReportOverviewBatch
+from app.modules.report_cards.publication_guard import require_finalized_class_positions
 from app.modules.report_cards.repository import (
     ReportCardMetadata,
     ReportCardRepository,
@@ -58,6 +62,7 @@ from app.modules.student_academics.curriculum_models import ClassTermDepartmentA
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
 from app.modules.student_academics.models import AcademicResultStatus
 from app.modules.student_academics.repository import StudentAcademicRepository
+from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.students.models import Student
 from app.modules.students.repository import (
     StudentEnrollmentRepository,
@@ -90,13 +95,10 @@ class ReportCardService:
         student_id: uuid.UUID,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
+        *,
+        queue_readiness_invalidation: bool = True,
     ) -> None:
-        await ReportReadinessCache.invalidate_context(
-            tenant_id=tenant_id,
-            student_id=student_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
+        """Update report evidence inside the transaction, not its Redis snapshot."""
         await ReportCommentService.invalidate_for_result_change(
             db,
             tenant_id=tenant_id,
@@ -111,6 +113,14 @@ class ReportCardService:
             academic_session_id,
             academic_term_id,
         )
+        if queue_readiness_invalidation:
+            ReportReadinessCache.defer_context_invalidation(
+                db,
+                tenant_id=tenant_id,
+                student_id=student_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+            )
 
     @staticmethod
     async def mark_outdated_for_placement_change(
@@ -427,6 +437,7 @@ class ReportCardService:
         apply_default_principal_template: bool,
         replaces: ReportCard | None = None,
         expected_class_id: uuid.UUID | None = None,
+        preserve_replaced_principal_comment: bool = False,
     ) -> ReportCard:
         placement = await ReportCardService._placement_snapshot(
             db,
@@ -472,14 +483,29 @@ class ReportCardService:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
-        principal_text, principal_source_template_id = await ReportCardService._principal_comment(
-            db,
-            actor=actor,
-            performance_percentage=performance.percentage,
-            principal_comment=principal_comment,
-            principal_template_id=principal_template_id,
-            apply_default=apply_default_principal_template,
-        )
+        if preserve_replaced_principal_comment and replaces is not None:
+            (
+                principal_text,
+                principal_source_template_id,
+            ) = await refresh_principal_comment_for_performance(
+                db,
+                admin=actor,
+                saved_text=replaces.principal_comment,
+                source_template_id=replaces.principal_comment_source_template_id,
+                performance_percentage=performance.percentage,
+            )
+        else:
+            (
+                principal_text,
+                principal_source_template_id,
+            ) = await ReportCardService._principal_comment(
+                db,
+                actor=actor,
+                performance_percentage=performance.percentage,
+                principal_comment=principal_comment,
+                principal_template_id=principal_template_id,
+                apply_default=apply_default_principal_template,
+            )
 
         version = await ReportCardRepository.next_version(
             db,
@@ -617,6 +643,8 @@ class ReportCardService:
             [(card.student_id, card.average_score) for card in cards]
         )
         for card in cards:
+            if card.status != ReportCardStatus.DRAFT:
+                continue
             card.position = ranks.get(card.student_id)
             card.position_out_of = len(cards)
             await ReportCardRepository.save(db, card)
@@ -627,6 +655,8 @@ class ReportCardService:
         actor: TenantAdmin,
         payload: ReportCardGenerateRequest,
     ) -> ReportCardResponse | ReportCardBulkGenerateResponse:
+        # Mounted alongside read-only routes, so this mutation owns its guard.
+        await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
         if payload.class_id is None:
             assert payload.student_id is not None
             return await ReportCardService.generate_for_student(
@@ -640,8 +670,9 @@ class ReportCardService:
                 apply_default_principal_template=payload.apply_default_principal_template,
             )
 
-        # Freeze the population once, then process bounded batches. This avoids
-        # offset drift while keeping each transaction small for large schools.
+        # The legacy synchronous path publishes a coherent class snapshot in
+        # one transaction. Large batches can instead use the background jobs.
+        await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student_ids = list(
             (
                 await db.execute(
@@ -674,6 +705,7 @@ class ReportCardService:
                             apply_default_principal_template=payload.apply_default_principal_template,
                             commit=False,
                             apply_positions=False,
+                            expected_class_id=payload.class_id,
                         )
                     # Only record success after the savepoint itself released.
                     # A failure during savepoint release must not leave a phantom ID
@@ -681,7 +713,6 @@ class ReportCardService:
                     generated_ids.append(response.id)
                 except BadRequestException as exc:
                     skipped.append({"student_id": str(student_id), "reason": str(exc)})
-            await db.commit()
 
         await ReportCardService._apply_class_positions(
             db,
@@ -805,11 +836,12 @@ class ReportCardService:
                 student=student,
                 academic_session_id=academic_session_id,
                 academic_term_id=academic_term_id,
-                principal_comment=existing_draft.principal_comment,
+                principal_comment=None,
                 principal_template_id=None,
                 apply_default_principal_template=False,
                 replaces=existing_draft,
                 expected_class_id=expected_class_id,
+                preserve_replaced_principal_comment=True,
             )
             return card, True
 
@@ -834,6 +866,11 @@ class ReportCardService:
             apply_default_principal_template=apply_default_principal_template,
             replaces=published,
             expected_class_id=expected_class_id,
+            preserve_replaced_principal_comment=(
+                refresh_outdated_draft
+                and published is not None
+                and published.principal_comment is not None
+            ),
         )
         return card, False
 
@@ -876,10 +913,11 @@ class ReportCardService:
             student=student,
             academic_session_id=existing.academic_session_id,
             academic_term_id=existing.academic_term_id,
-            principal_comment=existing.principal_comment,
+            principal_comment=None,
             principal_template_id=None,
             apply_default_principal_template=False,
             replaces=existing,
+            preserve_replaced_principal_comment=True,
         )
         if card.class_id is not None:
             await ReportCardService._apply_class_positions(
@@ -1217,6 +1255,7 @@ class ReportCardService:
             raise BadRequestException(
                 "Outdated report cards must be regenerated before publication."
             )
+        await require_finalized_class_positions(db, card)
 
         expected, ready_results, _ = await ReportCardService._ready_results(
             db,
