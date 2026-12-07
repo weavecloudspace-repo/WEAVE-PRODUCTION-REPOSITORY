@@ -150,6 +150,8 @@ async def test_closed_academic_window_is_retryable_not_a_silent_skip(monkeypatch
     failure = AsyncMock(return_value=True)
     monkeypatch.setattr(worker, "_mark_failed", failure)
     monkeypatch.setattr(worker, "publish_change", AsyncMock())
+    recover = AsyncMock()
+    monkeypatch.setattr(worker, "_wake_next_schools", recover)
     await worker.process_academic_job({}, str(tenant_id), str(job_id), 1)
     assert failure.await_args.kwargs == {"message": "Writes paused.", "retryable": True}
     recover.assert_awaited_once_with({})

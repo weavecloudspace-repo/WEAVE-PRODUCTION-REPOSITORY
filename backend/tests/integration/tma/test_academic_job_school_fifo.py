@@ -68,9 +68,10 @@ async def test_postgres_serializes_school_heads_but_allows_other_schools(
 
     try:
         assert not await claim(second)
-        assert await asyncio.wait_for(
+        admitted = await asyncio.wait_for(
             asyncio.gather(claim(first), claim(second), claim(other)), timeout=10
-        ) == [True, False, True]
+        )
+        assert admitted == [True, False, True]
 
         # Only a running head and a head from a different ready school are candidates.
         dispatched = AsyncMock()
