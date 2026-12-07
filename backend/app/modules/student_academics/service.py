@@ -114,6 +114,7 @@ from app.modules.teachers.models import (
 from app.modules.teachers.repository import TeacherMembershipRepository
 from app.modules.tenant_admins.models import TenantAdmin
 from app.modules.tma.academic_guard import TMAAcademicGuard
+from app.shared.score_ranges import score_matches_range
 
 
 class StudentAcademicService:
@@ -1244,12 +1245,19 @@ class StudentAcademicService:
         missing: list[str] = []
         overlaps: list[str] = []
         current = Decimal("0.00")
+        cent = Decimal("0.01")
+        active_minima = {scale.min_score for scale in sorted_scales}
         for scale in sorted_scales:
             if scale.min_score > current:
-                missing.append(f"{current}-{scale.min_score - Decimal('0.01')}")
+                missing.append(f"{current}-{scale.min_score - cent}")
             elif scale.min_score < current:
                 overlaps.append(f"{scale.min_score}-{current}")
-            current = max(current, scale.max_score + Decimal("0.01"))
+            first_after_band = scale.max_score + cent
+            if score_matches_range(
+                first_after_band, scale.min_score, scale.max_score, active_minima
+            ):
+                first_after_band = scale.max_score + Decimal("1.00")
+            current = max(current, first_after_band)
         if current <= Decimal("100.00"):
             missing.append(f"{current}-100.00")
         ready = not missing and not overlaps

@@ -30,6 +30,11 @@ from app.modules.report_cards.comment_models import (
     TeacherCommentSource,
     TeacherCommentStatus,
 )
+from app.modules.report_cards.comment_range_policy import (
+    active_minima,
+    matching_templates,
+    template_score_match,
+)
 from app.modules.report_cards.comment_schemas import (
     CommentTemplateCreate,
     CommentTemplateResponse,
@@ -512,8 +517,7 @@ class ReportCommentService:
                     .where(
                         CommentTemplate.tenant_id == tenant_id,
                         CommentTemplate.status == CommentTemplateStatus.ACTIVE,
-                        CommentTemplate.minimum_score <= score,
-                        CommentTemplate.maximum_score >= score,
+                        template_score_match(score),
                         *ReportCommentService._owner_filters(owner_type, owner_id),
                     )
                     .order_by(CommentTemplate.is_default.desc(), CommentTemplate.created_at.asc())
@@ -623,11 +627,14 @@ class ReportCommentService:
         )
         if template.status != CommentTemplateStatus.ACTIVE:
             raise BadRequestException("Inactive or archived templates cannot be used.")
-        if not (
-            Decimal(template.minimum_score)
-            <= performance_percentage
-            <= Decimal(template.maximum_score)
-        ):
+        matches = await ReportCommentService.templates_for_performance(
+            db,
+            tenant_id=teacher.tenant_id,
+            owner_type=CommentTemplateOwnerType.TEACHER,
+            owner_id=teacher.id,
+            performance_percentage=performance_percentage,
+        )
+        if template_id not in {item.id for item in matches}:
             raise BadRequestException(
                 "The selected saved comment does not match this student's overall performance range."
             )
@@ -1010,10 +1017,9 @@ class ReportCommentService:
                 .scalars()
                 .all()
             )
+            minima = active_minima(templates)
             for score in scores:
-                matches = [
-                    row for row in templates if row.minimum_score <= score <= row.maximum_score
-                ]
+                matches = matching_templates(templates, score, minima)
                 if len({(row.minimum_score, row.maximum_score) for row in matches}) > 1:
                     raise ConflictException(
                         "Overlapping active performance comment ranges exist. Resolve the range configuration."

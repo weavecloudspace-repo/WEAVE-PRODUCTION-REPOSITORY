@@ -26,6 +26,7 @@ import { classService } from "../../services/academicsService";
 import { getErrorMessage } from "../../services/api";
 import { reportCardService } from "../../services/reportCardService";
 import { reportCommentService } from "../../services/reportCommentService";
+import { activeCommentTemplatesForScore } from "../../utils/scoreRanges.js";
 import {
   RecordList,
   SelectControl,
@@ -74,17 +75,9 @@ const commentOptionLabel = (template) => {
   return text.length > 90 ? `${text.slice(0, 87)}...` : text;
 };
 
-const templatesForPerformance = (templates, performance) => {
-  const score = asNumber(performance);
-  if (score === null) return [];
-  return templates
-    .filter((item) => {
-      const minimum = asNumber(item.minimum_score);
-      const maximum = asNumber(item.maximum_score);
-      return minimum !== null && maximum !== null && score >= minimum && score <= maximum;
-    })
+const templatesForPerformance = (templates, performance) =>
+  activeCommentTemplatesForScore(templates, performance)
     .sort((left, right) => Number(Boolean(right.is_default)) - Number(Boolean(left.is_default)));
-};
 
 const templateOptionsForPerformance = (templates, performance) =>
   templatesForPerformance(templates, performance).map((item) => ({
