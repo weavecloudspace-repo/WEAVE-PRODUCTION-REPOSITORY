@@ -1,3 +1,4 @@
+import { rememberJobAcknowledgement } from "../features/academic-jobs/jobPresentation";
 import { api } from "./api";
 import { clearDashboardMetricsCache } from "./dashboard.service";
 
@@ -46,11 +47,14 @@ const downloadBlob = async (endpoint, filename, signal) => {
   window.URL.revokeObjectURL(url);
 };
 
-const invalidateImportRelatedCaches = () => {
+const invalidateImportRelatedCaches = (acknowledgedJob) => {
   clearImportRequestCaches();
   clearDashboardMetricsCache();
   window.dispatchEvent(new Event("weave:dashboard-cache-clear"));
-  window.dispatchEvent(new Event("weave:academic-jobs-changed"));
+  if (acknowledgedJob?.id) {
+    rememberJobAcknowledgement(acknowledgedJob.id);
+    window.dispatchEvent(new CustomEvent("weave:academic-jobs-changed", { detail: { ...acknowledgedJob, kind: "import" } }));
+  } else window.dispatchEvent(new Event("weave:academic-jobs-changed"));
 };
 
 export const bulkImportService = {
@@ -82,7 +86,7 @@ export const bulkImportService = {
       undefined,
       requestOptions,
     );
-    invalidateImportRelatedCaches();
+    invalidateImportRelatedCaches(result);
     return result;
   },
 
@@ -92,7 +96,7 @@ export const bulkImportService = {
       undefined,
       requestOptions,
     );
-    invalidateImportRelatedCaches();
+    invalidateImportRelatedCaches(result);
     return result;
   },
 
