@@ -392,17 +392,18 @@ function TeacherStudentCommentsPage() {
                 <SelectField label="Comment status" value={studentStatus} options={STATUS_OPTIONS} searchable={false}
                   onChange={(value) => { setPage(1); setStudentStatus(value); }} />
               </div>
-              <TeacherCommentJobActions
-                classId={classId}
-                sessionId={sessionId}
-                termId={termOptions.some(({ value }) => value === termId) ? termId : ""}
-                scopeLabel={[
-                  classOptions.find(({ value }) => value === classId)?.label,
-                  sessionOptions.find(({ value }) => value === sessionId)?.label,
-                  termOptions.find(({ value }) => value === termId)?.label,
-                ].filter(Boolean).join(" · ")}
-              />
             </Card>
+
+            <TeacherCommentJobActions
+              classId={classId}
+              sessionId={sessionId}
+              termId={termOptions.some(({ value }) => value === termId) ? termId : ""}
+              scopeLabel={[
+                classOptions.find(({ value }) => value === classId)?.label,
+                sessionOptions.find(({ value }) => value === sessionId)?.label,
+                termOptions.find(({ value }) => value === termId)?.label,
+              ].filter(Boolean).join(" · ")}
+            />
 
             <Card className="overflow-hidden rounded-lg">
               <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">

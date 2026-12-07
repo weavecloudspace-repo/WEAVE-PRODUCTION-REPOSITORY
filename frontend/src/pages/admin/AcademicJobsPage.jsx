@@ -20,6 +20,7 @@ const PAGE_SIZE = 25;
 const OUTCOME_PAGE_SIZE = 25;
 const empty = { items: [], total: 0 };
 const recordList = (value) => Array.isArray(value) ? value : [];
+const retryAllowed = () => true;
 
 function loadOutcomePage({ detailKey, selectedId, outcomeOffset, outcomeFilter, client, kindPrefix, force }) {
   return getCachedDashboardBundle(
@@ -45,7 +46,7 @@ function JobPeriod({ job }) {
   return <span className="mt-0.5 block text-xs font-normal text-text-muted">{[period, created].filter(Boolean).join(" · ")}</span>;
 }
 
-export default function AcademicJobsPage({ category, canRetry = true }) {
+export default function AcademicJobsPage({ category, canRetry = retryAllowed }) {
   const isReport = category === "reports";
   const isTeacher = category === "teacher-comments";
   const client = isTeacher ? teacherCommentJobsService : academicJobsService;
@@ -133,7 +134,7 @@ export default function AcademicJobsPage({ category, canRetry = true }) {
   }
 
   async function retry(job) {
-    if (!canRetry || !job.retryable || retrying || job.status !== "failed") return;
+    if (!canRetry(job) || !job.retryable || retrying || job.status !== "failed") return;
     setRetrying(job.id);
     setRetryIssue(null);
     try {
@@ -210,7 +211,7 @@ export default function AcademicJobsPage({ category, canRetry = true }) {
         <td role="cell" className={cell}>
           <span aria-hidden="true" className={mobileLabel}>Action</span>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            {canRetry && job.retryable && job.status === "failed" ? (
+            {canRetry(job) && job.retryable && job.status === "failed" ? (
               <button
                 type="button"
                 disabled={Boolean(retrying)}
@@ -227,7 +228,7 @@ export default function AcademicJobsPage({ category, canRetry = true }) {
                 setOpenJobId(job.id);
               }}
               aria-haspopup="dialog"
-              className={`inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-semibold text-primary hover:underline ${job.retryable && job.status === "failed" ? "text-xs" : ""}`}
+              className={`inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-semibold text-primary hover:underline ${canRetry(job) && job.retryable && job.status === "failed" ? "text-xs" : ""}`}
               aria-expanded={detailOpen}
             >
               View details
@@ -287,7 +288,7 @@ export default function AcademicJobsPage({ category, canRetry = true }) {
               </tbody>
             </table>
           ) : null}
-          {canRetry && visibleJobs.some((job) => job.status === "failed" && job.retryable) ? (
+          {visibleJobs.some((job) => canRetry(job) && job.status === "failed" && job.retryable) ? (
             <p className="flex items-center gap-2 text-xs text-text-muted"><TriangleAlert aria-hidden="true" className="h-4 w-4 text-warning" /> Retry resumes unfinished records.</p>
           ) : null}
           {count > PAGE_SIZE ? (

@@ -7,7 +7,13 @@ import AcademicJobsPage from "../admin/AcademicJobsPage";
 
 export default function TeacherCommentJobsPage() {
   const access = useTeacherCommentJobAccess(true);
-  if (access.can_view) return <AcademicJobsPage category="teacher-comments" canRetry={access.enabled} />;
+  if (access.can_view) {
+    return (
+      <AcademicJobsPage category="teacher-comments" canRetry={({ kind }) =>
+        kind === "teacher_comment.submit" ? access.submission_enabled : access.enabled
+      } />
+    );
+  }
 
   return (
     <DashboardLayout role="teacher" title="Comment Jobs">

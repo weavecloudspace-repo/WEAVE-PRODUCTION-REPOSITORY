@@ -14,7 +14,7 @@ import { useJobCatchUp, useNoticeDialogAvailability } from "./useJobCatchUp";
 import JobCompletionNotice from "./JobCompletionNotice";
 import { completionCopy, isJobOutcome, latestJobOutcome } from "./jobCompletion";
 import JobProgress, { JobStatus } from "./JobProgress";
-import { importJobForDisplay, isActiveJob, jobLabel, jobPath } from "./jobDisplay";
+import { importJobForDisplay, isActiveJob, isTeacherCommentJob, jobLabel, jobPath } from "./jobDisplay";
 import { waitForJobAcknowledgements, waitForJobPresentation } from "./jobPresentation";
 import { subscribeJobUpdates } from "./useJobEvents";
 
@@ -100,7 +100,7 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
         publishProgress();
         seen.set(key, statusKey);
         showCompletion(outcome);
-        if (outcome.kind === "teacher_comment.draft") {
+        if (isTeacherCommentJob(outcome)) {
           window.dispatchEvent(new CustomEvent(TEACHER_COMMENT_JOB_FINISHED, { detail: outcome }));
         }
       }).catch(() => {}).finally(() => {
@@ -165,7 +165,7 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
     const seedAcknowledgedJob = ({ detail }) => {
       if (!detail?.id) return;
       const isImport = detail.kind === "import";
-      if (!isImport && (detail.kind === "teacher_comment.draft") !== (role === "teacher")) return;
+      if (!isImport && isTeacherCommentJob(detail) !== (role === "teacher")) return;
       if ((isImport && !imports) || (!isImport && (!academic || !isActiveJob(detail)))) return;
       const category = isImport ? "imports" : "academic";
       const job = isImport

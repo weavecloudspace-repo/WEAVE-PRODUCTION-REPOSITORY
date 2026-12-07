@@ -5,7 +5,7 @@ import { teacherCommentJobsService } from "../../services/academicJobsService";
 import { authSession } from "../../services/api";
 import { getCachedDashboardBundle } from "../../services/dashboardSessionCache";
 
-const NO_ACCESS = { can_view: false, enabled: false, loading: false };
+const NO_ACCESS = { can_view: false, enabled: false, submission_enabled: false, loading: false, error: false };
 
 export function useTeacherCommentJobAccess(checkAccess) {
   useSyncExternalStore(authSession.subscribeToken, authSession.getToken);
@@ -26,7 +26,7 @@ export function useTeacherCommentJobAccess(checkAccess) {
     ).then((access) => {
       if (active) setSnapshot({ scope, access });
     }).catch(() => {
-      if (active) setSnapshot({ scope, access: NO_ACCESS });
+      if (active) setSnapshot({ scope, access: { ...NO_ACCESS, error: true } });
     });
     void load();
     window.addEventListener("focus", load);
@@ -41,6 +41,8 @@ export function useTeacherCommentJobAccess(checkAccess) {
   return {
     can_view: snapshot.access?.can_view === true,
     enabled: snapshot.access?.enabled === true,
+    submission_enabled: snapshot.access?.submission_enabled === true,
+    error: snapshot.access?.error === true,
     loading: false,
   };
 }
