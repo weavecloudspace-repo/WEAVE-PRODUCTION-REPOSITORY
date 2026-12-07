@@ -39,8 +39,9 @@ export const academicJobsService = {
     return api.get(`${ROOT}?${params}`, { signal });
   },
 
-  detail: (id, { signal, offset = 0, limit = 100 } = {}) => {
+  detail: (id, { signal, offset = 0, limit = 100, outcomeStatus } = {}) => {
     const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (outcomeStatus) params.set("outcome_status", outcomeStatus);
     return api.get(`${ROOT}/${encodeURIComponent(id)}?${params}`, { signal });
   },
 

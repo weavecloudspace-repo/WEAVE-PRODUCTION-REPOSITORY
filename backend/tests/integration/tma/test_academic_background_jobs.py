@@ -92,6 +92,9 @@ async def test_bulk_academic_lifecycle_runs_on_heavy_queue(tma_committed_world, 
             1,
         ), finished
         assert finished.outcomes[0].status == "processed"
+        assert finished.outcomes[0].admission_number == student.admission_number
+        if kind.startswith("result."):
+            assert finished.outcomes[0].subject_name == w.subject.name
         return finished
 
     await run(

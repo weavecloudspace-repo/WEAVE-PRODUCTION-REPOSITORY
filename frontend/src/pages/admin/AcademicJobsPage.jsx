@@ -6,6 +6,7 @@ import DashboardLayout from "../../components/layout/DashboardLayout";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import AcademicJobFilters from "../../features/academic-jobs/AcademicJobFilters";
+import JobOutcomeModal from "../../features/academic-jobs/JobOutcomeModal";
 import JobProgress, { JobStatus } from "../../features/academic-jobs/JobProgress";
 import { jobLabel, jobPath } from "../../features/academic-jobs/jobDisplay";
 import { waitForJobPresentation } from "../../features/academic-jobs/jobPresentation";
@@ -26,34 +27,6 @@ function JobPeriod({ job }) {
   return <span className="mt-0.5 block text-xs font-normal text-text-muted">{[period, created].filter(Boolean).join(" · ")}</span>;
 }
 
-function OutcomeDetails({ details, offset, onOffsetChange }) {
-  const outcomes = recordList(details.outcomes).filter((item) => item.status !== "processed" && item.status !== "completed" && item.reason);
-  return (
-    <div className="space-y-3 border-t border-border pt-3">
-      <p className="text-sm text-text-muted">
-        {details.processed || 0} succeeded · {details.skipped || 0} skipped
-        {details.attempt > 0 ? ` · Attempt ${details.attempt}` : ""}
-      </p>
-      {details.error ? <p className="break-words text-sm text-error">{details.error}</p> : null}
-      {details.skipped ? (
-        <details className="rounded-xl border border-border bg-surface-muted/40 p-3">
-          <summary className="cursor-pointer text-sm font-semibold text-text">Show skipped records and errors</summary>
-          <ul className="mt-2 max-h-60 space-y-1 overflow-y-auto break-words text-sm text-text-muted">
-            {outcomes.map((item, index) => <li key={item.target_id || index}>{item.label || item.target_id}: {item.reason}</li>)}
-          </ul>
-          {details.skipped > OUTCOME_PAGE_SIZE ? (
-            <nav aria-label="Skipped record pages" className="mt-2 flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" size="sm" disabled={!offset} onClick={() => onOffsetChange(Math.max(0, offset - OUTCOME_PAGE_SIZE))}>Previous</Button>
-              <span className="text-xs text-text-muted">{offset + 1}–{Math.min(offset + OUTCOME_PAGE_SIZE, details.skipped)} of {details.skipped}</span>
-              <Button type="button" variant="outline" size="sm" disabled={offset + OUTCOME_PAGE_SIZE >= details.skipped} onClick={() => onOffsetChange(offset + OUTCOME_PAGE_SIZE)}>Next</Button>
-            </nav>
-          ) : null}
-        </details>
-      ) : null}
-    </div>
-  );
-}
-
 export default function AcademicJobsPage({ category }) {
   const isReport = category === "reports";
   const title = isReport ? "Report Card Jobs" : "Result Jobs";
@@ -63,6 +36,7 @@ export default function AcademicJobsPage({ category }) {
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState({});
   const [outcomePage, setOutcomePage] = useState(null);
+  const outcomeFilter = outcomePage?.id === selectedId ? outcomePage.filter : "skipped";
   const outcomeOffset = outcomePage?.id === selectedId ? outcomePage.offset : 0;
   const [list, setList] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -79,7 +53,7 @@ export default function AcademicJobsPage({ category }) {
     request.current = controller;
     const { signal } = controller;
     const listRequest = academicJobsService.list({ ...filters, category, limit: PAGE_SIZE, offset: page * PAGE_SIZE, signal });
-    const detailRequest = selectedId ? academicJobsService.detail(selectedId, { signal, offset: outcomeOffset, limit: OUTCOME_PAGE_SIZE }) : Promise.resolve(null);
+    const detailRequest = selectedId ? academicJobsService.detail(selectedId, { signal, offset: outcomeOffset, limit: OUTCOME_PAGE_SIZE, outcomeStatus: outcomeFilter }) : Promise.resolve(null);
     const [collection, detail] = await Promise.allSettled([listRequest, detailRequest]);
     const hold = waitForJobPresentation([
       ...recordList(collection.value?.items),
@@ -89,11 +63,11 @@ export default function AcademicJobsPage({ category }) {
     if (signal.aborted) return;
     if (collection.status === "fulfilled") setList(collection.value ?? empty);
     const rightCategory = detail.status === "fulfilled" && detail.value && detail.value.kind.startsWith(isReport ? "report." : "result.");
-    setSelected(rightCategory ? detail.value : null);
+    setSelected(rightCategory ? { ...detail.value, outcomeFilter, outcomeOffset } : null);
     if (collection.status === "rejected") setError(getErrorMessage(collection.reason, "Could not load jobs."));
     else if (selectedId && !rightCategory) setError("This job could not be opened in this workspace.");
     else setError("");
-  }, [category, filters, isReport, page, selectedId, outcomeOffset]);
+  }, [category, filters, isReport, page, selectedId, outcomeFilter, outcomeOffset]);
 
   useJobEvents(refresh);
   useEffect(() => () => request.current?.abort(), []);
@@ -197,12 +171,12 @@ export default function AcademicJobsPage({ category }) {
               </button>
             ) : null}
             <Link
-              to={`${jobPath(job)}${detailOpen ? "" : "&details=1"}`}
+              to={`${jobPath(job)}&details=1`}
               preventScrollReset
               className={`inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-semibold text-primary hover:underline ${job.retryable && job.status === "failed" ? "text-xs" : ""}`}
               aria-expanded={detailOpen}
             >
-              {detailOpen ? "Hide details" : "View details"}
+              View details
             </Link>
           </div>
         </td>
@@ -267,12 +241,20 @@ export default function AcademicJobsPage({ category }) {
             </nav>
           ) : null}
         </section>
-        {showDetails ? (
-          <section aria-labelledby="selected-academic-job-heading" className="rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-5">
-            <h2 id="selected-academic-job-heading" className="mb-2 text-base font-semibold text-text">{jobLabel(shown)} details</h2>
-            <OutcomeDetails details={shown} offset={outcomeOffset} onOffsetChange={(offset) => setOutcomePage({ id: shown.id, offset })} />
-          </section>
-        ) : null}
+        <JobOutcomeModal
+          job={shown}
+          open={showDetails}
+          onClose={() => {
+            const nextParams = new URLSearchParams(params);
+            nextParams.delete("details");
+            setParams(nextParams, { replace: true });
+            setOutcomePage(null);
+          }}
+          filter={outcomeFilter}
+          offset={outcomeOffset}
+          pageSize={OUTCOME_PAGE_SIZE}
+          onPageChange={(filter, offset) => setOutcomePage({ id: selectedId, filter, offset })}
+        />
         <Modal
           open={confirmClear}
           title={isReport ? "Clear completed report card jobs?" : "Clear completed result jobs?"}

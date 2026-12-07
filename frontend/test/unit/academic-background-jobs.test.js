@@ -72,8 +72,8 @@ test("job filters use the shared responsive picker and stay outside selected job
   assert.doesNotMatch(filters, /<select\b/);
   const page = source("pages/admin/AcademicJobsPage.jsx");
   assert.match(page, /<AcademicJobFilters[^>]*onChange=\{updateFilters\}/);
-  assert.match(page, /<\/section>\s+\{showDetails \? \(/);
-  const detailsStart = page.indexOf('<section aria-labelledby="selected-academic-job-heading"');
+  assert.match(page, /<\/section>\s+<JobOutcomeModal\b/u);
+  const detailsStart = page.indexOf('<JobOutcomeModal');
   assert.ok(detailsStart > 0);
   assert.doesNotMatch(page.slice(detailsStart), /<AcademicJobFilters/);
 });
