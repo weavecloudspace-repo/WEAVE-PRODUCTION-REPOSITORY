@@ -157,7 +157,9 @@ async def test_warm_roster_uses_one_template_query_and_keeps_suggestions(monkeyp
     )
     assert len(result.items) == size
     assert all(item.suggested_template.id == template.id for item in result.items)
-    assert all(item.overall_grade is None and item.average == Decimal("75") for item in result.items)
+    assert all(
+        item.overall_grade is None and item.average == Decimal("75") for item in result.items
+    )
     assert all(
         item.expected_count == 1 and item.locked_count == 1 and not item.missing_subject_names
         for item in result.items

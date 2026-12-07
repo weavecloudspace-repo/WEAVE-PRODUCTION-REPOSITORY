@@ -186,7 +186,9 @@ async def test_comment_submission_uses_committed_evidence_after_concurrent_mutat
                     assert updated.status == TeacherCommentStatus.SUBMITTED
                     assert updated.grade_snapshot is None
                 else:
-                    with pytest.raises(BadRequestException, match="all expected results are locked"):
+                    with pytest.raises(
+                        BadRequestException, match="all expected results are locked"
+                    ):
                         await asyncio.wait_for(task, timeout=5)
             finally:
                 if not task.done():

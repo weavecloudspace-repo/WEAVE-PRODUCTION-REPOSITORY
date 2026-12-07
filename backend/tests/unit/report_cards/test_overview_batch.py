@@ -137,9 +137,7 @@ async def test_cold_weighted_performance_and_zero_scores(monkeypatch):
     )
     db = SimpleNamespace(execute=AsyncMock(return_value=_rows(scalars=results)))
 
-    snapshots = await batch._cold_snapshots(
-        db, tenant_id, session_id, term_id, {student_id}, {}
-    )
+    snapshots = await batch._cold_snapshots(db, tenant_id, session_id, term_id, {student_id}, {})
 
     assert snapshots[student_id].complete
     assert snapshots[student_id].performance_percentage == Decimal("50.00")
@@ -176,9 +174,7 @@ async def test_comment_override_precedence_and_stale_comment_batch_update():
         student_enrollment_id=enrollments[overridden].id,
         class_id=class_id,
     )
-    snapshots = {
-        key: _snapshot(complete=key not in {incomplete, overridden}) for key in students
-    }
+    snapshots = {key: _snapshot(complete=key not in {incomplete, overridden}) for key in students}
     db = SimpleNamespace(
         execute=AsyncMock(
             side_effect=[
