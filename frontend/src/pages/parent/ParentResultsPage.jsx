@@ -1,3 +1,4 @@
+import { averageResultMaximum, formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, FileText } from "lucide-react";
 import DashboardLayout from "../../components/layout/DashboardLayout";
@@ -112,7 +113,7 @@ function ParentResultsPage() {
           <section className="stat-grid stat-grid-four">
             <StatCard
               label="Average Score"
-              value={childAverage}
+              value={childResults.length ? formatScoreWithMaximum(childAverage, averageResultMaximum(childResults)) : "—"}
               description="selected child"
               icon={BarChart3}
               tone={childResults.length > 0 ? "success" : "warning"}
@@ -207,7 +208,7 @@ function ParentResultsPage() {
                     </>
                   )}
                   trailingColumns={[
-                    { label: "Total", render: (result) => cleanText(result.total_score) },
+                    { label: "Total", render: (result) => formatScoreWithMaximum(result.total_score, result.maximum_score) },
                     { label: "Grade", render: (result) => <Badge variant="success">{cleanText(result.grade)}</Badge> },
                   ]}
                 />

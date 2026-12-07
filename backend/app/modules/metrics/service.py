@@ -23,6 +23,7 @@ from app.modules.student_academics.models import (
     AcademicResultStatus,
     AcademicSession,
     AcademicTerm,
+    AssessmentComponent,
     StudentSubjectResult,
 )
 from app.modules.subjects.models import Subject
@@ -302,13 +303,33 @@ class MetricsService:
         *,
         tenant_id: uuid.UUID,
         student_id: uuid.UUID,
-    ) -> tuple[dict[str, int | float], dict[str, list[ChartPoint]]]:
+    ) -> tuple[dict[str, int | float | None], dict[str, list[ChartPoint]]]:
+        assessment_maxima = (
+            select(
+                AssessmentComponent.assessment_scheme_id,
+                func.sum(AssessmentComponent.maximum_score).label("maximum"),
+            )
+            .where(
+                AssessmentComponent.tenant_id == tenant_id,
+                AssessmentComponent.is_active.is_(True),
+                AssessmentComponent.assessment_scheme_id.in_(
+                    select(StudentSubjectResult.assessment_scheme_id).where(
+                        StudentSubjectResult.tenant_id == tenant_id,
+                        StudentSubjectResult.student_id == student_id,
+                        StudentSubjectResult.status == AcademicResultStatus.LOCKED,
+                    )
+                ),
+            )
+            .group_by(AssessmentComponent.assessment_scheme_id)
+            .subquery()
+        )
         rows = (
             await db.execute(
                 select(
                     Subject.name.label("subject_name"),
                     StudentSubjectResult.grade,
                     StudentSubjectResult.total_score,
+                    assessment_maxima.c.maximum.label("maximum_score"),
                     StudentSubjectResult.status,
                     AcademicSession.name.label("session_name"),
                     AcademicTerm.name.label("term_name"),
@@ -319,6 +340,11 @@ class MetricsService:
                     AcademicSession.id == StudentSubjectResult.academic_session_id,
                 )
                 .join(AcademicTerm, AcademicTerm.id == StudentSubjectResult.academic_term_id)
+                .outerjoin(
+                    assessment_maxima,
+                    assessment_maxima.c.assessment_scheme_id
+                    == StudentSubjectResult.assessment_scheme_id,
+                )
                 .where(
                     StudentSubjectResult.tenant_id == tenant_id,
                     StudentSubjectResult.student_id == student_id,
@@ -367,6 +393,15 @@ class MetricsService:
         }
         stats = {
             "current_average": average,
+            "current_average_maximum": (
+                round(sum(float(row.maximum_score) for row in finalized_rows) / finalized_count, 2)
+                if finalized_count
+                and all(
+                    row.maximum_score is not None and row.maximum_score > 0
+                    for row in finalized_rows
+                )
+                else None
+            ),
             "published_results": finalized_count,
             "pending_results": max(total_rows - finalized_count, 0),
             "result_rows_total": total_rows,

@@ -1,3 +1,4 @@
+import { formatNormalizedScore } from "../../utils/scoreDisplay.js";
 import { Eye, FileText } from "lucide-react";
 import Card from "../ui/Card";
 import Badge from "../ui/Badge";
@@ -14,7 +15,7 @@ export default function ReportCardListItem({ card, onPreview }) {
         <div className="min-w-0">
           <h2 className="break-words text-base font-semibold text-text">{session} / {term}</h2>
           <p className="mt-1 break-words text-sm text-text-muted">
-            Average {cleanText(card.average_score, "–")}{card.average_score != null ? "%" : ""}
+            Average {formatNormalizedScore(card.average_score, "–")}
             {card.position != null ? ` · Position ${card.position}` : ""}
           </p>
         </div>

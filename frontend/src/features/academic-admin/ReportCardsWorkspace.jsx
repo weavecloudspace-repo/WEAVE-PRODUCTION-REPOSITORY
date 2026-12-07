@@ -26,6 +26,7 @@ import { classService } from "../../services/academicsService";
 import { getErrorMessage } from "../../services/api";
 import { reportCardService } from "../../services/reportCardService";
 import { reportCommentService } from "../../services/reportCommentService";
+import { formatNormalizedScore } from "../../utils/scoreDisplay.js";
 import { activeCommentTemplatesForScore } from "../../utils/scoreRanges.js";
 import {
   RecordList,
@@ -64,10 +65,8 @@ const asNumber = (value) => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const formatPercent = (value) => {
-  const parsed = asNumber(value);
-  return parsed === null ? "–" : `${parsed.toFixed(2)}%`;
-};
+const formatPerformanceScore = (value) =>
+  formatNormalizedScore(asNumber(value)?.toFixed(2), "–");
 
 const commentOptionLabel = (template) => {
   const text = String(template?.text || "").trim();
@@ -615,7 +614,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               <p className="font-semibold text-text">Principal comment policy</p>
               {selectedStudent ? (
                 <div className="rounded-lg bg-surface-muted/40 px-3 py-2 text-sm text-text-muted">
-                  Overall performance: <span className="font-semibold text-text">{formatPercent(selectedStudent.performance_percentage)}</span>
+                  Overall performance: <span className="font-semibold text-text">{formatPerformanceScore(selectedStudent.performance_percentage)}</span>
                 </div>
               ) : null}
               <SelectControl
@@ -728,7 +727,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             renderTitle={(card) => card.student_name || card.admission_number || "Student"}
             renderMeta={(card) => `${card.admission_number || "No admission number"} · Version ${card.version || 1}`}
             renderDescription={(card) =>
-              `Performance ${formatPercent(card.average_score)} · Position ${
+              `Performance ${formatPerformanceScore(card.average_score)} · Position ${
                 card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"
               }${card.department_name ? ` · ${card.department_name}` : ""}`
             }
@@ -755,7 +754,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         {principalEditor ? (
           <form className="space-y-4" onSubmit={savePrincipalComment}>
             <div className="rounded-lg bg-surface-muted/40 px-3 py-2 text-sm text-text-muted">
-              Report performance: <span className="font-semibold text-text">{formatPercent(principalEditor.card.average_score)}</span>
+              Report performance: <span className="font-semibold text-text">{formatPerformanceScore(principalEditor.card.average_score)}</span>
             </div>
             <SelectControl
               label="Matching saved comment"
@@ -855,7 +854,7 @@ function ReportInspector({ card, actions }) {
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Outcome</p>
           <dl className="mt-3 space-y-2 text-sm">
-            <div className="flex justify-between gap-4"><dt className="text-text-muted">Performance</dt><dd className="font-semibold text-text">{formatPercent(card.average_score)}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-text-muted">Performance</dt><dd className="font-semibold text-text">{formatPerformanceScore(card.average_score)}</dd></div>
             <div className="flex justify-between gap-4"><dt className="text-text-muted">Position</dt><dd className="font-semibold text-text">{card.position ? `${card.position}/${card.position_out_of || "–"}` : "–"}</dd></div>
             <div className="flex justify-between gap-4"><dt className="text-text-muted">Department</dt><dd className="text-right font-semibold text-text">{card.department_name || "No specialization"}</dd></div>
           </dl>
