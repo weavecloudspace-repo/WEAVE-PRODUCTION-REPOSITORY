@@ -160,7 +160,7 @@ function TeacherStudentCommentsPage() {
   const loadRoster = useCallback(async () => {
     rosterRequest.current?.abort();
     setRosterData(null);
-    setMarkState(null);
+    setPortraitState(null);
     if (!classId || !sessionId || !termId || !terms.some((item) => item.id === termId)) {
       setRosterLoading(false);
       return;
