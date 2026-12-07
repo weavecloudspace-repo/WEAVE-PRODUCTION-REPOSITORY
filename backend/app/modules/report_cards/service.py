@@ -631,6 +631,8 @@ class ReportCardService:
         actor: TenantAdmin,
         payload: ReportCardGenerateRequest,
     ) -> ReportCardResponse | ReportCardBulkGenerateResponse:
+        # Mounted alongside read-only routes, so this mutation owns its guard.
+        await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
         if payload.class_id is None:
             assert payload.student_id is not None
             return await ReportCardService.generate_for_student(
@@ -646,7 +648,6 @@ class ReportCardService:
 
         # The legacy synchronous path publishes a coherent class snapshot in
         # one transaction. Large batches can instead use the background jobs.
-        await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
         await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student_ids = list(
             (

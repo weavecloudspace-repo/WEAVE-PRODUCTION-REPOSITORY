@@ -9,9 +9,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core.exceptions import BadRequestException, ConflictException
 from app.modules.academic_jobs import operations, worker
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
-from app.modules.report_cards import bulk_service
+from app.modules.report_cards import bulk_service, service
 from app.modules.report_cards.bulk_schemas import ReportCardBulkPublishRequest
 from app.modules.report_cards.bulk_service import BulkReportCardService
+from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
 from app.modules.report_cards.repository import ReportCardRepository
 from app.modules.report_cards.schemas import ReportCardGenerateRequest
@@ -75,9 +76,7 @@ async def test_committed_prefix_cannot_publish_until_generation_retry_finalizes(
         synchronous = await BulkReportCardService.publish(db, w.admin, bulk)
         assert synchronous.processed == 0
         assert "rankings are not finalized" in synchronous.skipped[0].reason
-        background = await operations.execute_batch(
-            db, w.admin, "report.publish", bulk, [card_id]
-        )
+        background = await operations.execute_batch(db, w.admin, "report.publish", bulk, [card_id])
         assert "rankings are not finalized" in background[card_id]
 
     assert await worker._mark_failed(
@@ -110,8 +109,6 @@ async def test_committed_prefix_cannot_publish_until_generation_retry_finalizes(
 
 
 async def save_comment(w, student_id):
-    from app.modules.report_cards.comment_service import ReportCommentService
-
     await ReportCommentService.save_teacher_comment(
         w.db, teacher=w.teachers[0], student_id=student_id, payload=payload(w), submit=True
     )
@@ -267,3 +264,44 @@ async def test_sync_bulk_publish_rechecks_write_window_after_commit(
     async with sessions() as db:
         official = await db.get(ReportCard, draft.id)
         assert official is not None and official.status == ReportCardStatus.PUBLISHED
+
+
+@pytest.mark.asyncio
+async def test_sync_class_generation_rolls_back_a_prefix_on_unexpected_failure(
+    tma_committed_world, test_engine, monkeypatch
+):
+    w = tma_committed_world
+    ready, _, _ = await seed_locked(w)
+    await save_comment(w, ready.id)
+    later, _ = await w.student(id=UUID(int=(1 << 128) - 1))
+    await w.db.commit()
+    form = ReportCardGenerateRequest(
+        class_id=w.rooms[0].id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+    )
+    generate_one = ReportCardService.generate_for_student
+    attempted = []
+
+    async def generate_or_fail(db, actor, **options):
+        student_id = options["student_id"]
+        attempted.append(student_id)
+        if student_id == later.id:
+            raise RuntimeError("Synthetic unexpected failure after the first chunk.")
+        return await generate_one(db, actor, **options)
+
+    monkeypatch.setattr(service, "BULK_REPORT_GENERATION_BATCH_SIZE", 1)
+    monkeypatch.setattr(ReportCardService, "generate_for_student", generate_or_fail)
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    async with sessions() as db:
+        with pytest.raises(RuntimeError, match="after the first chunk"):
+            await ReportCardService.generate(db, w.admin, form)
+        await db.rollback()
+    assert attempted == [ready.id, later.id]
+    async with sessions() as db:
+        assert (
+            await ReportCardRepository.get_current_draft(
+                db, w.tenant.id, ready.id, w.session.id, w.term.id
+            )
+            is None
+        )
