@@ -80,6 +80,7 @@ export function SelectControl({
   searchPlaceholder,
   searchable = true,
   clearable = false,
+  buttonClassName,
 }) {
   return (
     <SearchableSelect
@@ -96,6 +97,7 @@ export function SelectControl({
       error={error}
       searchable={searchable}
       clearable={clearable}
+      buttonClassName={buttonClassName}
     />
   );
 }

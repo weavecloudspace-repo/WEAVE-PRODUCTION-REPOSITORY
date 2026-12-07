@@ -1062,6 +1062,9 @@ class ReportCommentService:
                     admission_number=student.admission_number,
                     academic_ready=state.ready,
                     readiness_label="READY FOR COMMENT" if state.ready else "WAITING FOR RESULTS",
+                    expected_count=state.snapshot.expected_count,
+                    locked_count=state.snapshot.locked_count,
+                    missing_subject_names=list(state.snapshot.missing_subject_names),
                     average=score,
                     overall_grade=state.grade,
                     comment=TeacherCommentResponse.model_validate(state.comment)

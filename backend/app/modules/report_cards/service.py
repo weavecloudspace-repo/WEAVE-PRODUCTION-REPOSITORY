@@ -915,6 +915,7 @@ class ReportCardService:
         search: str | None,
         offset: int,
         limit: int,
+        readiness_status: str | None = None,
     ) -> AdminBroadsheetResponse:
         await TeacherBroadsheetService._period(
             db,
@@ -941,19 +942,52 @@ class ReportCardService:
 
             roster_query = roster_query.where(*(match(part) for part in search.split()))
         roster = roster_query.subquery()
-        total = (await db.execute(select(func.count()).select_from(roster))).scalar_one()
-        page = (
-            select(roster)
-            .order_by(roster.c.last_name, roster.c.first_name, roster.c.student_id)
-            .offset(offset)
-            .limit(limit)
-            .cte("admin_broadsheet_page")
-        )
-        roster_rows = (
-            await db.execute(
-                select(page).order_by(page.c.last_name, page.c.first_name, page.c.student_id)
+        roster_total = (await db.execute(select(func.count()).select_from(roster))).scalar_one()
+        total = roster_total
+        ordering = (roster.c.last_name, roster.c.first_name, roster.c.student_id)
+        if readiness_status is None:
+            page = (
+                select(roster)
+                .order_by(*ordering)
+                .offset(offset)
+                .limit(limit)
+                .cte("admin_broadsheet_page")
             )
-        ).all()
+            roster_rows = (
+                await db.execute(
+                    select(page).order_by(page.c.last_name, page.c.first_name, page.c.student_id)
+                )
+            ).all()
+            overview = None
+        else:
+            # Readiness uses academic and comment evidence, so filter the scoped
+            # roster in batches before paging. Only page rows get portrait URLs.
+            roster_rows = []
+            overview = []
+            total = 0
+            batch_size = 200
+            for start in range(0, roster_total, batch_size):
+                batch = (
+                    await db.execute(
+                        select(roster).order_by(*ordering).offset(start).limit(batch_size)
+                    )
+                ).all()
+                batch_overview = await ReportCardService._overview_rows(
+                    db,
+                    actor,
+                    students=batch,
+                    class_id=class_id,
+                    academic_session_id=academic_session_id,
+                    academic_term_id=academic_term_id,
+                )
+                for row, readiness in zip(batch, batch_overview, strict=True):
+                    if readiness.report_readiness != readiness_status:
+                        continue
+                    if offset <= total < offset + limit:
+                        roster_rows.append(row)
+                        overview.append(readiness)
+                    total += 1
+
         if not roster_rows:
             return AdminBroadsheetResponse(items=[], total=total)
 
@@ -985,14 +1019,15 @@ class ReportCardService:
                 )
             )
 
-        overview = await ReportCardService._overview_rows(
-            db,
-            actor,
-            students=roster_rows,
-            class_id=class_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
+        if overview is None:
+            overview = await ReportCardService._overview_rows(
+                db,
+                actor,
+                students=roster_rows,
+                class_id=class_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+            )
         return AdminBroadsheetResponse(
             items=[
                 AdminBroadsheetRow(

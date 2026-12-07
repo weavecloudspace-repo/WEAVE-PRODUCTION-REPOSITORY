@@ -111,3 +111,56 @@ async def test_admin_result_requires_tenant_enrollment_and_locked_marks(monkeypa
     assert tenant_id in compiled.params.values()
     assert term_id in compiled.params.values()
     guard.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_admin_readiness_filter_paginates_matches_not_raw_roster(monkeypatch):
+    tenant_id, session_id, term_id, class_id = (uuid4() for _ in range(4))
+    students = [
+        SimpleNamespace(
+            student_id=uuid4(),
+            class_id=class_id,
+            level_name="JSS 2",
+            arm_label="B",
+            passport_photo_url="/media/fake.png",
+        )
+        for _ in range(3)
+    ]
+    db = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                SimpleNamespace(one_or_none=lambda: object()),
+                SimpleNamespace(scalar_one=lambda: len(students)),
+                SimpleNamespace(all=lambda: students),
+            ]
+        ),
+    )
+    rows = [
+        ReportCardClassOverviewRow(
+            student_id=student.student_id,
+            submitted_count=1 if i == 1 else 2,
+            expected_count=2,
+            results_readiness="incomplete" if i == 1 else "complete",
+            teacher_comment_status="submitted_or_overridden",
+            principal_comment_status="manual",
+            report_readiness="waiting_for_results" if i == 1 else "ready",
+        )
+        for i, student in enumerate(students)
+    ]
+    overview = AsyncMock(return_value=rows)
+    monkeypatch.setattr(ReportCardService, "_overview_rows", overview)
+    response = await ReportCardService.admin_broadsheet(
+        db,
+        SimpleNamespace(tenant_id=tenant_id),
+        academic_session_id=session_id,
+        academic_term_id=term_id,
+        class_id=class_id,
+        academic_level_id=None,
+        search=None,
+        offset=1,
+        limit=1,
+        readiness_status="ready",
+    )
+    assert response.total == 2
+    assert [row.student_id for row in response.items] == [students[2].student_id]
+    overview.assert_awaited_once()

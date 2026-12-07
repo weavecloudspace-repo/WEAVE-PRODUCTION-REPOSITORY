@@ -1,10 +1,10 @@
-export function filterStudentCommentRows(rows = [], search = "") {
+export function filterStudentCommentRows(rows = [], search = "", status = "all") {
   const query = String(search || "").trim().toLocaleLowerCase();
-  if (!query) return rows;
+  if (!query && status === "all") return rows;
   return rows.filter((row) =>
-    [row?.student_name, row?.admission_number].some((value) =>
+    (status === "all" || row?.comment_status === status) &&
+    (!query || [row?.student_name, row?.admission_number].some((value) =>
       String(value || "").toLocaleLowerCase().includes(query),
-    ),
+    )),
   );
 }
-
