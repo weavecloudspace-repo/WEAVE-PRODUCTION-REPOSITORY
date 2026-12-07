@@ -15,7 +15,12 @@ from app.core.cache.events import flush_cache_invalidation_events
 from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
 from app.core.exceptions import AppException, ForbiddenException
 from app.modules.academic_jobs import operations, teacher_comments
-from app.modules.academic_jobs.cancellation import MAX_UNDO_ITEMS, reopen_after, reopen_before
+from app.modules.academic_jobs.cancellation import (
+    MAX_UNDO_ITEMS,
+    add_draft_sql_versions,
+    reopen_after,
+    reopen_before,
+)
 from app.modules.academic_jobs.dispatch import dispatch, publish_change, publish_teacher_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.scheduling import dispatch_priority, unfinished_predecessor
@@ -166,6 +171,8 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                 )
             else:
                 outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
+        if job.kind in {"report.generate", teacher_comments.KIND}:
+            undo_evidence = await add_draft_sql_versions(db, job, undo_evidence)
         if outcomes.keys() != set(ids):
             raise RuntimeError("A job chunk did not report exactly one outcome per target")
         for item in items:

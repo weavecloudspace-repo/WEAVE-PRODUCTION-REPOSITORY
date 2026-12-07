@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select, update
@@ -29,6 +29,7 @@ from app.modules.report_cards.comment_schemas import (
     TeacherCommentWrite,
 )
 from app.modules.report_cards.comment_service import ReportCommentService
+from app.modules.report_cards.models import ReportCard, ReportCardSubjectLine
 from app.modules.report_cards.repository import ReportCardRepository
 from app.modules.report_cards.schemas import ReportCardGenerateRequest
 from app.modules.report_cards.service import ReportCardService
@@ -501,3 +502,120 @@ async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
                 )
             )
             assert {"bulk_reopen", "bulk_reopen_cancelled"} <= actions
+
+
+@pytest.mark.parametrize("kind", ["report.generate", "teacher_comment.draft"])
+@pytest.mark.parametrize("direct_edit", [False, True])
+@pytest.mark.asyncio
+async def test_cancel_removes_only_pristine_job_created_drafts(
+    tma_committed_world, test_engine, monkeypatch, kind, direct_edit
+):
+    w = tma_committed_world
+    student, _, _ = await seed_locked(w)
+    report = kind == "report.generate"
+    actor = w.admin if report else w.teachers[0]
+    if report:
+        await ReportCommentService.save_teacher_comment(
+            w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
+        )
+        ownership = {
+            "tenant_admin_id": actor.id,
+            "owner_type": CommentTemplateOwnerType.TENANT_ADMIN,
+        }
+    else:
+        ownership = {
+            "teacher_membership_id": actor.id,
+            "owner_type": CommentTemplateOwnerType.TEACHER,
+        }
+    await w.add(
+        CommentTemplate(
+            tenant_id=w.tenant.id,
+            minimum_score=Decimal("0"),
+            maximum_score=Decimal("100"),
+            text="Draft cancellation fixture.",
+            status=CommentTemplateStatus.ACTIVE,
+            is_default=True,
+            **ownership,
+        )
+    )
+    job_payload = {
+        "class_id": str(w.rooms[0].id),
+        "academic_session_id": str(w.session.id),
+        "academic_term_id": str(w.term.id),
+    }
+    if report:
+        job_payload["apply_default_principal_template"] = True
+    job = await w.add(
+        AcademicJob(
+            tenant_id=w.tenant.id,
+            requested_by_id=actor.id,
+            actor_id=actor.id,
+            request_id=uuid4(),
+            kind=kind,
+            payload=job_payload,
+            class_id=w.rooms[0].id,
+            academic_session_id=w.session.id,
+            academic_term_id=w.term.id,
+            class_name="Test class",
+            session_name="Test session",
+            term_name="Test term",
+            status="running",
+            total=2,
+        )
+    )
+    await w.add(AcademicJobItem(job_id=job.id, target_id=student.id))
+    await w.db.commit()
+
+    monkeypatch.setattr(worker, "_load_actor", AsyncMock(return_value=actor))
+    monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
+    async with AsyncSession(test_engine, expire_on_commit=False) as db:
+        active = await worker._locked_job(db, job.tenant_id, job.id, 0)
+        assert active is not None
+        await worker._run_chunk(db, active)
+        assert active.processed == active.undoable_processed == 1
+        item = await db.get(AcademicJobItem, (job.id, student.id))
+        assert item is not None and item.undo_evidence is not None
+        draft_id = UUID(item.undo_evidence["record_id"])
+        assert item.undo_evidence["versions"]
+        await db.commit()
+
+    model = ReportCard if report else StudentTermTeacherComment
+    if direct_edit:
+        async with AsyncSession(test_engine) as db:
+            if report:
+                await db.execute(
+                    update(ReportCardSubjectLine)
+                    .where(ReportCardSubjectLine.report_card_id == draft_id)
+                    .values(grade="B", updated_at=ReportCardSubjectLine.updated_at)
+                )
+            else:
+                await db.execute(
+                    update(StudentTermTeacherComment)
+                    .where(StudentTermTeacherComment.id == draft_id)
+                    .values(comment_text="Later wording.", updated_at=model.updated_at)
+                )
+            await db.commit()
+
+    async with AsyncSession(test_engine) as db:
+        active = await db.scalar(
+            select(AcademicJob).where(AcademicJob.id == job.id).with_for_update()
+        )
+        assert active is not None
+        actor_type = "tenant_admin" if report else "teacher"
+        if direct_edit:
+            with pytest.raises(ConflictException, match="Nothing was cancelled"):
+                await cancel_locked_job(db, active, actor_id=actor.id, actor_type=actor_type)
+            await db.rollback()
+        else:
+            assert await cancel_locked_job(db, active, actor_id=actor.id, actor_type=actor_type)
+            await db.commit()
+
+    async with AsyncSession(test_engine) as db:
+        stored = await db.get(model, draft_id)
+        saved_job = await db.get(AcademicJob, job.id)
+        assert saved_job is not None
+        if direct_edit:
+            assert stored is not None and saved_job.status == "running"
+        else:
+            assert stored is None and saved_job.status == "cancelled"
+            assert saved_job.processed == 1

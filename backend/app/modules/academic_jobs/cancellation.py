@@ -14,7 +14,12 @@ from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.classes.models import ClassRoom
 from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.comment_models import StudentTermTeacherComment, TeacherCommentStatus
-from app.modules.report_cards.models import ReportCard, ReportCardStatus
+from app.modules.report_cards.models import (
+    ReportCard,
+    ReportCardStatus,
+    ReportCardSubjectComponent,
+    ReportCardSubjectLine,
+)
 from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.bulk_results_router import (
     AdminBulkReopenRequest,
@@ -33,6 +38,7 @@ from app.modules.student_academics.models import (
     StudentSubjectResult,
     TeacherAssignment,
 )
+from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.students.models import Student, StudentEnrollment
 from app.modules.tma.academic_guard import TMAAcademicGuard
 from app.shared.mixins import utc_now
@@ -281,6 +287,71 @@ async def _undo_reopen(
         )
 
 
+async def _draft_sql_versions(
+    db: AsyncSession, job: AcademicJob, record_ids: Iterable[UUID], *, lock: bool
+) -> dict[UUID, list[str]]:
+    ids = tuple(record_ids)
+    model: type[ReportCard] | type[StudentTermTeacherComment]
+    if job.kind == "report.generate":
+        model = ReportCard
+    else:
+        model = StudentTermTeacherComment
+    header = (
+        select(model.id, _version(model))
+        .where(model.tenant_id == job.tenant_id, model.id.in_(ids))
+        .order_by(model.id)
+    )
+    if lock:
+        header = header.with_for_update(of=model)
+    versions: dict[UUID, list[str]] = {
+        record_id: [version] for record_id, version in await db.execute(header)
+    }
+    if job.kind != "report.generate":
+        return versions
+
+    # Report drafts own child lines and components that will cascade on deletion.
+    # Protect their exact versions as well, never silently remove a newer edit.
+    line = ReportCardSubjectLine
+    component = ReportCardSubjectComponent
+    lines = (
+        select(line.report_card_id, line.id, _version(line))
+        .where(line.tenant_id == job.tenant_id, line.report_card_id.in_(ids))
+        .order_by(line.id)
+    )
+    components = (
+        select(line.report_card_id, component.id, _version(component))
+        .select_from(component)
+        .join(line, component.report_card_subject_line_id == line.id)
+        .where(
+            line.tenant_id == job.tenant_id,
+            component.tenant_id == job.tenant_id,
+            line.report_card_id.in_(ids),
+        )
+        .order_by(component.id)
+    )
+    if lock:
+        lines = lines.with_for_update(of=line)
+        components = components.with_for_update(of=component)
+    for query in (lines, components):
+        for record_id, child_id, version in await db.execute(query):
+            versions[record_id].extend([str(child_id), version])
+    return versions
+
+
+async def add_draft_sql_versions(
+    db: AsyncSession, job: AcademicJob, evidence: dict[UUID, dict]
+) -> dict[UUID, dict]:
+    if not evidence:
+        return {}
+    ids = {target: UUID(record["record_id"]) for target, record in evidence.items()}
+    versions = await _draft_sql_versions(db, job, ids.values(), lock=False)
+    return {
+        target: {**record, "versions": versions[ids[target]]}
+        for target, record in evidence.items()
+        if ids[target] in versions
+    }
+
+
 async def _undo_drafts(db: AsyncSession, job: AcademicJob, records: dict[UUID, dict]) -> None:
     by_id = {
         UUID(evidence["record_id"]): (target, evidence) for target, evidence in records.items()
@@ -330,6 +401,12 @@ async def _undo_drafts(db: AsyncSession, job: AcademicJob, records: dict[UUID, d
         for record_id, student_id, updated_at in rows
     ):
         raise ConflictException(PROTECTED)
+    versions = await _draft_sql_versions(db, job, by_id, lock=True)
+    if any(
+        versions.get(record_id) != record.get("versions")
+        for record_id, (_, record) in by_id.items()
+    ):
+        raise ConflictException(PROTECTED)
     # Only pristine objects that this specific job created are removed.
     # The AcademicJobItem retains their IDs, outcomes and provenance.
     await db.execute(delete(model).where(model.tenant_id == job.tenant_id, model.id.in_(by_id)))
@@ -348,6 +425,7 @@ async def cancel_locked_job(
         raise ConflictException(PROTECTED)
     if job.processed:
         await acquire_academic_lifecycle_lock(db, tenant_id=job.tenant_id)
+        await ensure_academic_write_window(db, tenant_id=job.tenant_id)
         await TMAAcademicGuard.lock(db, job.tenant_id)
         rows = (
             await db.execute(
