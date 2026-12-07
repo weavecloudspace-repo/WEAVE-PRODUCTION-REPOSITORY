@@ -8,8 +8,7 @@ import {
   termForSession,
   termsForSession,
 } from "./academicResultPeriods.js";
-import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
-import { formatAssessmentCell } from "../../utils/assessmentMatrix";
+import { buildAssessmentMatrix, formatAssessmentCell } from "../../utils/assessmentMatrix";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
@@ -993,27 +992,38 @@ function renderInspectorAssessment(cell) {
   const showHybridParts = component.is_hybrid && component.cbt_score != null;
   return (
     <>
-      <span className="whitespace-nowrap font-semibold">{formatAssessmentCell(cell)}</span>
+      <span className="font-semibold">{formatAssessmentCell(cell)}</span>
       {showHybridParts ? (
         <>
-          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+          <span className="mt-1 block text-xs text-text-muted">
             CBT: {formatAssessmentCell({ score: component.cbt_score, maximum: component.cbt_maximum_score })}
           </span>
           {component.theory_maximum_score > 0 ? (
-            <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+            <span className="mt-1 block text-xs text-text-muted">
               Theory: {formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })}
             </span>
           ) : null}
         </>
       ) : null}
       {isTmaManaged(component) ? (
-        <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">Graded by TMA</span>
+        <span className="mt-1 block text-xs text-text-muted">Graded by TMA</span>
       ) : null}
     </>
   );
 }
 
+function InspectorScoreRow({ label, children }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 px-3 py-2.5 sm:px-4">
+      <dt className="min-w-0 break-words font-medium text-text-muted">{label}</dt>
+      <dd className="min-w-0 break-words text-right tabular-nums text-text">{children}</dd>
+    </div>
+  );
+}
+
 function ResultInspector({ item, actions }) {
+  const { columns, rows } = buildAssessmentMatrix([item]);
+
   return (
     <div className="overflow-hidden rounded-xl border border-border/70 bg-surface">
       <div className="border-b border-border/70 p-4">
@@ -1028,18 +1038,19 @@ function ResultInspector({ item, actions }) {
       <div className="divide-y divide-border/70">
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Scores</p>
-          <div className="mt-3 min-w-0 overflow-hidden rounded-lg border border-border/70">
-            <AssessmentResultTable
-              lines={[item]}
-              caption="Result scores by assessment"
-              subject={(result) => result.subject_name || result.subject_code || "Subject"}
-              renderCell={renderInspectorAssessment}
-              trailingColumns={[
-                { label: "Total", render: (result) => result.total_score ?? "—" },
-                { label: "Grade", render: (result) => result.grade || "Pending" },
-              ]}
-            />
-          </div>
+          <dl className="mt-3 min-w-0 divide-y divide-border/70 rounded-lg border border-border/70 text-sm">
+            {columns.map(({ key, label }, index) => (
+              <InspectorScoreRow key={key} label={label}>
+                {renderInspectorAssessment(rows[0].cells[index])}
+              </InspectorScoreRow>
+            ))}
+            <InspectorScoreRow label="Total">
+              <span className="font-semibold">
+                {formatAssessmentCell({ score: item.total_score, maximum: item.maximum_score })}
+              </span>
+            </InspectorScoreRow>
+            <InspectorScoreRow label="Grade">{item.grade || "Pending"}</InspectorScoreRow>
+          </dl>
         </section>
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Actions</p>
