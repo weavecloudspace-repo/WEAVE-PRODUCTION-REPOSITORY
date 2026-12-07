@@ -5,6 +5,7 @@ import {
 } from "./assessmentMatrix.js";
 import { cleanText } from "./academicDashboard.js";
 import { reportCardIdentity } from "./reportCardIdentity.js";
+import { formatScoreWithMaximum, reportLineMaximum } from "./scoreDisplay.js";
 
 const ink = "#171717";
 const muted = "#525252";
@@ -49,7 +50,7 @@ function subjectTable({ columns, rows }) {
     table: {
       headerRows: 1,
       dontBreakRows: true,
-      widths: ["23%", ...columns.map(() => `${Math.min(14, 51 / columns.length)}%`), "9%", "7%", "*"],
+      widths: ["23%", ...columns.map(() => `${Math.min(14, 47 / columns.length)}%`), "13%", "7%", "*"],
       body: [
         [head("Subject"), ...columns.map(({ label }) => head(cleanText(label), "right")),
           head("Total", "right"), head("Grade", "center"), head("Remark")],
@@ -61,7 +62,7 @@ function subjectTable({ columns, rows }) {
             ],
           },
           ...cells.map((cell) => mark(formatAssessmentCell(cell))),
-          mark(line.total_score, true),
+          mark(formatScoreWithMaximum(line.total_score, reportLineMaximum(line)), true),
           { text: text(line.grade), alignment: "center" },
           { text: text(line.remark) },
         ]),

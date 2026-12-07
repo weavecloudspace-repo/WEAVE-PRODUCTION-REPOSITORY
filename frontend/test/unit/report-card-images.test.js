@@ -56,6 +56,6 @@ test("the identity layout keeps student identifiers and academic summary in labe
     ["Average", "Total score", "Class position", "Class teacher"],
   ]);
   assert.deepEqual(groups.map((group) => group.map(({ value }) => value)), [
-    ["Synthetic Student", "STUDENT-1", "JSS1 A", "General"], ["0%", "0", "1/18", "—"],
+    ["Synthetic Student", "STUDENT-1", "JSS1 A", "General"], ["0 / 100", "0", "1/18", "—"],
   ]);
 });

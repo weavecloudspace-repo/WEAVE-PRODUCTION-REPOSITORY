@@ -22,6 +22,7 @@ import {
   bestAndWeakestSubject,
   cleanText,
 } from "../../utils/academicDashboard";
+import { averageResultMaximum, formatNormalizedScore, formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
 import { displayName } from "../../utils/user";
 import { normalizeParentChildRecord } from "./parentPageUtils";
 import useParentChildren from "./useParentChildren";
@@ -151,9 +152,9 @@ function ParentDashboardPage() {
   const unreadNotices = parentStats.unread_count ?? 0;
   const hasChildResults = childResults.length > 0;
   const latestAverageValue = latestReportCard
-    ? cleanText(latestReportCard.average_score)
+    ? formatNormalizedScore(latestReportCard.average_score, "-")
     : hasChildResults
-      ? cleanText(childAverage, "-")
+      ? formatScoreWithMaximum(childAverage, averageResultMaximum(childResults), "-")
       : "-";
 
   const attentionItems = [
