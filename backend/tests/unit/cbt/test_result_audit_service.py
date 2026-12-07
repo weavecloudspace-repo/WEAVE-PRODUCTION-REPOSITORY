@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.modules.cbt.results.audit_service import (
@@ -130,3 +131,58 @@ async def test_admin_cannot_fetch_missing_or_cross_tenant_batch() -> None:
                 tenant_id=uuid4(),
                 batch_record_id=uuid4(),
             )
+
+
+@pytest.mark.asyncio
+async def test_exam_search_is_bounded_deduplicated_and_scoped() -> None:
+    tenant_id, session_id, level_id, subject_id = uuid4(), uuid4(), uuid4(), uuid4()
+    result = Mock()
+    result.all.return_value = [
+        (uuid4(), "Accounts", "CA 1", "JSS 3", "first_term", date(2026, 9, 8)),
+    ]
+    db = AsyncMock()
+    db.execute.return_value = result
+
+    exams = await CBTResultIngestionAuditService.search_exams(
+        db,
+        tenant_id=tenant_id,
+        academic_session_id=session_id,
+        academic_level_id=level_id,
+        curriculum_subject_id=subject_id,
+        query="Accounts JSS",
+    )
+
+    assert len(exams) == 1
+    assert exams[0].label == "Accounts · CA 1 · JSS 3 · First Term · 08 Sep 2026"
+    statement = db.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "DISTINCT ON" in str(statement)
+    assert " LIMIT " in str(statement).replace("\n", " ")
+    assert {tenant_id, session_id, level_id, subject_id, 20, "accounts", "jss"} <= set(
+        statement.params.values()
+    )
+
+
+@pytest.mark.asyncio
+async def test_scoped_options_skip_exam_query_and_keep_subject_level_pairs() -> None:
+    subject_id, jss3, ss1 = uuid4(), uuid4(), uuid4()
+    empty = Mock()
+    empty.all.return_value = []
+    subjects = Mock()
+    subjects.all.return_value = [
+        (subject_id, "Accounts", jss3, "JSS 3"),
+        (subject_id, "Accounts", ss1, "SS 1"),
+    ]
+    db = AsyncMock()
+    db.execute.side_effect = [empty, empty, empty, empty, empty, subjects]
+
+    with patch.object(CBTResultIngestionAuditService, "search_exams", new=AsyncMock()) as search:
+        options = await CBTResultIngestionAuditService.get_filter_options_for_admin(
+            db,
+            tenant_id=uuid4(),
+            include_exams=False,
+        )
+
+    search.assert_not_awaited()
+    assert options.exams == []
+    assert [option.academic_level_id for option in options.subject_levels] == [jss3, ss1]
+    assert len(options.subjects) == 1
