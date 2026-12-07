@@ -146,7 +146,7 @@ class ReportCardClassOverviewRow(OutputBase):
     expected_count: int
     teacher_comment_status: str
     performance_percentage: Decimal | None = None
-    overall_grade: str | None = None
+    overall_grade: str | None = Field(default=None, deprecated=True)
     principal_comment_status: str
     report_readiness: str
     report_card_id: uuid.UUID | None = None

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.academic_jobs.models import AcademicJob
 from app.modules.academic_jobs.schemas import AcademicJobSummary
-from app.modules.academic_jobs.teacher_comments import KIND as TEACHER_COMMENT_KIND
+from app.modules.academic_jobs.teacher_comments import TEACHER_COMMENT_KINDS
 from app.modules.bulk_imports.models import ImportJob, ImportJobStatus
 from app.modules.job_outcomes.models import JobOutcomeReceipt, TeacherJobOutcomeReceipt
 from app.modules.job_outcomes.schemas import (
@@ -49,9 +49,9 @@ def _scope(source: Source, actor: Actor, now: datetime):
         model, finished = AcademicJob, AcademicJob.finished_at
         teacher = isinstance(actor, TeacherMembership)
         predicates = (
-            AcademicJob.kind == TEACHER_COMMENT_KIND
+            AcademicJob.kind.in_(TEACHER_COMMENT_KINDS)
             if teacher
-            else AcademicJob.kind != TEACHER_COMMENT_KIND,
+            else AcademicJob.kind.not_in(TEACHER_COMMENT_KINDS),
             AcademicJob.requested_by_id == actor.id if teacher else True,
             AcademicJob.actor_id == actor.id,
             AcademicJob.status.in_(("completed", "failed")),

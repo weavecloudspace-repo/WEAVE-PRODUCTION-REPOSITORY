@@ -1,10 +1,14 @@
-"""Create only missing class-teacher draft comments from current grade evidence."""
+"""Create missing teacher drafts or submit explicitly confirmed, unchanged drafts."""
 
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select, union
+from sqlalchemy import select, union, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,14 +22,23 @@ from app.modules.report_cards.comment_models import (
     TeacherCommentStatus,
 )
 from app.modules.report_cards.comment_service import ReportCommentService
+from app.modules.report_cards.models import ReportCard
 from app.modules.report_cards.overview_batch import _enrollments, resolve_result_readiness_batch
-from app.modules.student_academics.models import AcademicTerm, AcademicTermStatus
+from app.modules.student_academics.models import (
+    AcademicSession,
+    AcademicSessionStatus,
+    AcademicTerm,
+    AcademicTermStatus,
+)
 from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.students.models import Student, StudentEnrollment
 from app.modules.teachers.models import TeacherMembership
 from app.modules.tma.academic_guard import TMAAcademicGuard
 
 KIND = "teacher_comment.draft"
+SUBMIT_KIND = "teacher_comment.submit"
+TEACHER_COMMENT_KINDS = (KIND, SUBMIT_KIND)
+TeacherCommentJobKind = Literal["teacher_comment.draft", "teacher_comment.submit"]
 
 
 class TeacherCommentDraftScope(BaseModel):
@@ -40,31 +53,55 @@ class TeacherCommentJobCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: UUID
-    kind: Literal["teacher_comment.draft"]
+    kind: TeacherCommentJobKind
     payload: TeacherCommentDraftScope
 
 
 class TeacherCommentJobCapability(BaseModel):
     can_view: bool
     enabled: bool
+    submission_enabled: bool
+
+
+def scope_from_payload(payload: Mapping[str, object]) -> TeacherCommentDraftScope:
+    """Strip worker-only version metadata, never accept it from API callers."""
+    return TeacherCommentDraftScope.model_validate(
+        {key: value for key, value in payload.items() if key != "draft_versions"}
+    )
 
 
 async def validate_scope(
-    db: AsyncSession, teacher: TeacherMembership, scope: TeacherCommentDraftScope
+    db: AsyncSession,
+    teacher: TeacherMembership,
+    scope: TeacherCommentDraftScope,
+    *,
+    require_current: bool = False,
 ) -> None:
     await ReportCommentService._require_class_teacher_capability(
         db, teacher, class_id=scope.class_id
     )
-    term_id = await db.scalar(
-        select(AcademicTerm.id).where(
-            AcademicTerm.id == scope.academic_term_id,
-            AcademicTerm.tenant_id == teacher.tenant_id,
-            AcademicTerm.academic_session_id == scope.academic_session_id,
-            AcademicTerm.status == AcademicTermStatus.OPEN,
-        )
+    statement = select(AcademicTerm.id).where(
+        AcademicTerm.id == scope.academic_term_id,
+        AcademicTerm.tenant_id == teacher.tenant_id,
+        AcademicTerm.academic_session_id == scope.academic_session_id,
+        AcademicTerm.status == AcademicTermStatus.OPEN,
     )
-    if term_id is None:
-        raise NotFoundException("An open academic term in the selected session is required.")
+    if require_current:
+        statement = statement.join(
+            AcademicSession, AcademicSession.id == AcademicTerm.academic_session_id
+        ).where(
+            AcademicTerm.is_current.is_(True),
+            AcademicSession.tenant_id == teacher.tenant_id,
+            AcademicSession.is_current.is_(True),
+            AcademicSession.status == AcademicSessionStatus.OPEN,
+        )
+    if await db.scalar(statement) is None:
+        description = (
+            "Submission requires the current open academic session and term."
+            if require_current
+            else "An open academic term in the selected session is required."
+        )
+        raise NotFoundException(description)
 
 
 async def select_targets(
@@ -142,7 +179,7 @@ async def execute_batch(
     if not remaining:
         return outcomes
 
-    snapshots, scales = await resolve_result_readiness_batch(
+    snapshots = await resolve_result_readiness_batch(
         db,
         tenant_id=tenant_id,
         student_ids=remaining,
@@ -152,7 +189,6 @@ async def execute_batch(
         use_cache=False,
         skip_unresolvable=True,
     )
-    grades = {scale.id: scale.grade for scale in scales}
     templates = list(
         await db.scalars(
             select(CommentTemplate)
@@ -168,12 +204,7 @@ async def execute_batch(
     rows: dict[UUID, dict[str, object]] = {}
     for student_id in sorted(remaining):
         snapshot = snapshots.get(student_id)
-        if (
-            snapshot is None
-            or not snapshot.complete
-            or snapshot.performance_percentage is None
-            or snapshot.grading_scale_id not in grades
-        ):
+        if snapshot is None or not snapshot.complete or snapshot.performance_percentage is None:
             outcomes[student_id] = "All expected results must be finalized and locked."
             continue
         score = snapshot.performance_percentage
@@ -198,7 +229,7 @@ async def execute_batch(
             "academic_term_id": scope.academic_term_id,
             "teacher_membership_id": teacher.id,
             "average_snapshot": score,
-            "grade_snapshot": grades[snapshot.grading_scale_id],
+            "grade_snapshot": None,
             "comment_text": template.text,
             "source_template_id": template.id,
             "status": TeacherCommentStatus.DRAFT,
@@ -219,3 +250,190 @@ async def execute_batch(
             outcomes[student_id] = None if student_id in created else "A comment already exists."
     # Drafts do not change an effective submitted comment or any report snapshot.
     return outcomes
+
+
+def _draft_scope(teacher: TeacherMembership, scope: TeacherCommentDraftScope):
+    return (
+        StudentTermTeacherComment.tenant_id == teacher.tenant_id,
+        StudentTermTeacherComment.teacher_membership_id == teacher.id,
+        StudentTermTeacherComment.class_id == scope.class_id,
+        StudentTermTeacherComment.academic_session_id == scope.academic_session_id,
+        StudentTermTeacherComment.academic_term_id == scope.academic_term_id,
+        StudentTermTeacherComment.status == TeacherCommentStatus.DRAFT,
+    )
+
+
+def _draft_version(draft: StudentTermTeacherComment) -> str:
+    """Keep reviewed text out of job history; fingerprint the exact durable draft."""
+    snapshot = [
+        draft.updated_at.astimezone(timezone.utc).isoformat(),
+        str(draft.average_snapshot),
+        str(draft.source_template_id),
+        draft.comment_text,
+    ]
+    return sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
+
+
+async def freeze_submission_targets(
+    db: AsyncSession, teacher: TeacherMembership, scope: TeacherCommentDraftScope
+) -> dict[str, str]:
+    """Persist only draft IDs and version digests, not student names or comment wording."""
+    drafts = await db.scalars(
+        select(StudentTermTeacherComment)
+        .join(
+            StudentEnrollment,
+            StudentEnrollment.id == StudentTermTeacherComment.student_enrollment_id,
+        )
+        .join(Student, Student.id == StudentTermTeacherComment.student_id)
+        .where(
+            *_draft_scope(teacher, scope),
+            StudentEnrollment.tenant_id == teacher.tenant_id,
+            StudentEnrollment.student_id == StudentTermTeacherComment.student_id,
+            StudentEnrollment.class_id == scope.class_id,
+            StudentEnrollment.academic_session_id == scope.academic_session_id,
+            StudentEnrollment.is_current.is_(True),
+            Student.tenant_id == teacher.tenant_id,
+            Student.is_archived.is_(False),
+        )
+        .order_by(StudentTermTeacherComment.id)
+    )
+    return {str(draft.id): _draft_version(draft) for draft in drafts}
+
+
+async def execute_submission_batch(
+    db: AsyncSession,
+    teacher: TeacherMembership,
+    scope: TeacherCommentDraftScope,
+    target_ids: list[UUID],
+    *,
+    draft_versions: Mapping[str, str],
+) -> dict[UUID, str | None]:
+    """Submit unchanged drafts and invalidate current report snapshots in the worker transaction."""
+    await ensure_academic_write_window(db, tenant_id=teacher.tenant_id)
+    await TMAAcademicGuard.lock(db, teacher.tenant_id)
+    await validate_scope(db, teacher, scope, require_current=True)
+    tenant_id = teacher.tenant_id
+    drafts = {
+        draft.id: draft
+        for draft in await db.scalars(
+            select(StudentTermTeacherComment)
+            .where(*_draft_scope(teacher, scope), StudentTermTeacherComment.id.in_(target_ids))
+            .order_by(StudentTermTeacherComment.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    results: dict[UUID, str | None] = {
+        draft_id: "The queued draft no longer exists or is not an eligible draft."
+        for draft_id in set(target_ids) - drafts.keys()
+    }
+    for draft_id, draft in list(drafts.items()):
+        if draft_versions.get(str(draft_id)) != _draft_version(draft):
+            results[draft_id] = "The draft changed after queuing. Review it before submitting."
+            del drafts[draft_id]
+    ids = {draft.student_id for draft in drafts.values()}
+    if not ids:
+        return results
+
+    enrollments = await _enrollments(db, tenant_id, ids, scope.academic_session_id)
+    active = set(
+        await db.scalars(
+            select(Student.id).where(
+                Student.id.in_(ids), Student.tenant_id == tenant_id, Student.is_archived.is_(False)
+            )
+        )
+    )
+    overrides = set(
+        await db.scalars(
+            select(TeacherCommentOverride.student_enrollment_id).where(
+                TeacherCommentOverride.tenant_id == tenant_id,
+                TeacherCommentOverride.class_id == scope.class_id,
+                TeacherCommentOverride.academic_session_id == scope.academic_session_id,
+                TeacherCommentOverride.academic_term_id == scope.academic_term_id,
+                TeacherCommentOverride.student_id.in_(ids),
+            )
+        )
+    )
+    for draft_id, draft in list(drafts.items()):
+        enrollment = enrollments.get(draft.student_id)
+        if (
+            enrollment is None
+            or enrollment.id != draft.student_enrollment_id
+            or enrollment.class_id != scope.class_id
+            or draft.student_id not in active
+        ):
+            results[draft_id] = "The student no longer belongs to this class placement."
+        elif enrollment.id in overrides:
+            results[draft_id] = "An admin override exists for this student."
+        else:
+            continue
+        del drafts[draft_id]
+    if not drafts:
+        return results
+
+    snapshots = await resolve_result_readiness_batch(
+        db,
+        tenant_id=tenant_id,
+        student_ids={draft.student_id for draft in drafts.values()},
+        academic_session_id=scope.academic_session_id,
+        academic_term_id=scope.academic_term_id,
+        enrollments=enrollments,
+        use_cache=False,
+        skip_unresolvable=True,
+    )
+    template_ids = {x.source_template_id for x in drafts.values() if x.source_template_id}
+    templates: dict[UUID, CommentTemplate] = {}
+    if template_ids:
+        templates = {
+            row.id: row
+            for row in await db.scalars(
+                select(CommentTemplate)
+                .where(
+                    CommentTemplate.id.in_(template_ids),
+                    CommentTemplate.tenant_id == tenant_id,
+                    CommentTemplate.status == CommentTemplateStatus.ACTIVE,
+                    *ReportCommentService._owner_filters(
+                        CommentTemplateOwnerType.TEACHER, teacher.id
+                    ),
+                )
+                .order_by(CommentTemplate.id)
+                .with_for_update(read=True)
+            )
+        }
+    now = datetime.now(timezone.utc)
+    submitted: set[UUID] = set()
+    for draft_id, draft in drafts.items():
+        current = snapshots.get(draft.student_id)
+        if current is None or not current.complete or current.performance_percentage is None:
+            results[draft_id] = "All expected results must be finalized and locked."
+            continue
+        if draft.average_snapshot != current.performance_percentage:
+            results[draft_id] = (
+                "Performance changed since this draft was saved. Review the comment."
+            )
+            continue
+        if draft.source_template_id is not None:
+            template = templates.get(draft.source_template_id)
+            if template is None or not (
+                template.minimum_score <= current.performance_percentage <= template.maximum_score
+            ):
+                results[draft_id] = "The saved comment template is no longer an active match."
+                continue
+        draft.status = TeacherCommentStatus.SUBMITTED
+        draft.submitted_at = now
+        submitted.add(draft.student_id)
+        results[draft_id] = None
+    if submitted:
+        # Same tenant/period/supersession predicates as the individual submit path.
+        await db.execute(
+            update(ReportCard)
+            .where(
+                ReportCard.tenant_id == tenant_id,
+                ReportCard.student_id.in_(submitted),
+                ReportCard.academic_session_id == scope.academic_session_id,
+                ReportCard.academic_term_id == scope.academic_term_id,
+                ReportCard.superseded_at.is_(None),
+            )
+            .values(is_outdated=True)
+        )
+    return results

@@ -392,17 +392,18 @@ function TeacherStudentCommentsPage() {
                 <SelectField label="Comment status" value={studentStatus} options={STATUS_OPTIONS} searchable={false}
                   onChange={(value) => { setPage(1); setStudentStatus(value); }} />
               </div>
-              <TeacherCommentJobActions
-                classId={classId}
-                sessionId={sessionId}
-                termId={termOptions.some(({ value }) => value === termId) ? termId : ""}
-                scopeLabel={[
-                  classOptions.find(({ value }) => value === classId)?.label,
-                  sessionOptions.find(({ value }) => value === sessionId)?.label,
-                  termOptions.find(({ value }) => value === termId)?.label,
-                ].filter(Boolean).join(" · ")}
-              />
             </Card>
+
+            <TeacherCommentJobActions
+              classId={classId}
+              sessionId={sessionId}
+              termId={termOptions.some(({ value }) => value === termId) ? termId : ""}
+              scopeLabel={[
+                classOptions.find(({ value }) => value === classId)?.label,
+                sessionOptions.find(({ value }) => value === sessionId)?.label,
+                termOptions.find(({ value }) => value === termId)?.label,
+              ].filter(Boolean).join(" · ")}
+            />
 
             <Card className="overflow-hidden rounded-lg">
               <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -447,7 +448,6 @@ function TeacherStudentCommentsPage() {
                         <th scope="col" className="px-2 py-2 text-center sm:px-3">Action</th>
                         <th className="px-2 py-2 sm:px-3">Academic readiness</th>
                         <th className="px-2 py-2 sm:px-3">Overall performance</th>
-                        <th className="px-2 py-2 sm:px-3">Grade</th>
                         <th className="px-2 py-2 sm:px-3">Comment</th>
                       </tr>
                     </thead>
@@ -490,7 +490,6 @@ function TeacherStudentCommentsPage() {
                               )}
                             </td>
                             <td className="px-2 py-2 sm:px-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
-                            <td className="px-2 py-2 sm:px-3 text-text-soft">{row.overall_grade || "—"}</td>
                             <td className="px-2 py-2 sm:px-3">
                               <div className="flex items-center gap-1.5">
                                 <Badge variant={statusVariant(row.comment_status)}>{titleCase(row.comment_status)}</Badge>
@@ -540,9 +539,9 @@ function TeacherStudentCommentsPage() {
       >
         {editor ? (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 rounded-xl bg-surface-muted/35 p-3 text-sm">
-              <div><span className="text-text-muted">Overall performance</span><p className="font-semibold text-text">{editor.row.average != null ? `${editor.row.average}%` : "—"}</p></div>
-              <div><span className="text-text-muted">Overall grade</span><p className="font-semibold text-text">{editor.row.overall_grade || "—"}</p></div>
+            <div className="rounded-lg bg-surface-muted/35 p-3 text-sm">
+              <span className="text-text-muted">Overall performance</span>
+              <p className="font-semibold text-text">{editor.row.average != null ? `${editor.row.average}%` : "—"}</p>
             </div>
             <SelectField
               label="My matching comments"

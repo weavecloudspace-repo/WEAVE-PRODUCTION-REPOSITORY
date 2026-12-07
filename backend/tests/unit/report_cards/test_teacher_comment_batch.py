@@ -75,7 +75,6 @@ async def test_warm_summary_uses_a_fixed_query_budget_across_two_classes(monkeyp
                 Rows([SimpleNamespace(id=session_id)]),
                 Rows([SimpleNamespace(id=term_id)]),
                 Rows([(item,) for item in enrollments]),
-                Rows([SimpleNamespace(id=scale_id, grade="A")]),
                 Rows([stale]),
             ]
         ),
@@ -86,7 +85,7 @@ async def test_warm_summary_uses_a_fixed_query_budget_across_two_classes(monkeyp
     assert result.students_requiring_comments == size - 1
     assert result.needs_review_comments == 0
     assert stale.status == TeacherCommentStatus.SUBMITTED
-    assert db.execute.await_count == 6
+    assert db.execute.await_count == 5
     db.commit.assert_not_awaited()  # final persistence belongs to the request transaction
     assert get_many.await_args.kwargs["student_ids"] == set(hits)
     roster_statement = statement_sql(db.execute.await_args_list[3].args[0])
@@ -94,7 +93,7 @@ async def test_warm_summary_uses_a_fixed_query_budget_across_two_classes(monkeyp
     assert "students.tenant_id" in roster_statement
     assert "students.is_archived IS false" in roster_statement
     assert "students.first_name" not in roster_statement
-    comment_statement = statement_sql(db.execute.await_args_list[5].args[0])
+    comment_statement = statement_sql(db.execute.await_args_list[4].args[0])
     assert "student_term_teacher_comments.tenant_id" in comment_statement
     assert "student_term_teacher_comments.teacher_membership_id" in comment_statement
 
@@ -143,7 +142,6 @@ async def test_warm_roster_uses_one_template_query_and_keeps_suggestions(monkeyp
             side_effect=[
                 Rows([class_id]),
                 Rows(pairs),
-                Rows([SimpleNamespace(id=scale_id, grade="A")]),
                 Rows(),
                 Rows([template]),
             ]
@@ -159,12 +157,12 @@ async def test_warm_roster_uses_one_template_query_and_keeps_suggestions(monkeyp
     )
     assert len(result.items) == size
     assert all(item.suggested_template.id == template.id for item in result.items)
-    assert all(item.overall_grade == "A" and item.average == Decimal("75") for item in result.items)
+    assert all(item.overall_grade is None and item.average == Decimal("75") for item in result.items)
     assert all(
         item.expected_count == 1 and item.locked_count == 1 and not item.missing_subject_names
         for item in result.items
     )
-    assert db.execute.await_count == 5
+    assert db.execute.await_count == 4
     db.commit.assert_not_awaited()
     get_many.assert_awaited_once()
 

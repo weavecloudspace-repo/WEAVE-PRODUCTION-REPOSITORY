@@ -22,7 +22,7 @@ from app.modules.student_academics.service import StudentAcademicService
 
 @pytest.mark.parametrize("bulk", [False, True])
 @pytest.mark.asyncio
-async def test_result_lock_and_active_grade_map_invalidate_only_after_commit(
+async def test_result_lock_invalidates_only_after_commit_unlike_grade_map_edits(
     tma_world, monkeypatch, bulk
 ):
     w = tma_world
@@ -34,10 +34,10 @@ async def test_result_lock_and_active_grade_map_invalidate_only_after_commit(
     scale = await StudentAcademicService.create_grading_scale(
         w.db, w.tenant.id, GradingScaleCreate(grade="A", min_score=0, max_score=100)
     )
-    pattern = f"report-readiness:v1:{w.tenant.id}:*"
+    pattern = f"report-readiness:v2:{w.tenant.id}:*"
     assert all(call.args != (pattern,) for call in delete_pattern.await_args_list)
     await flush_cache_invalidation_events(w.db)
-    assert sum(call.args == (pattern,) for call in delete_pattern.await_args_list) == 1
+    assert all(call.args != (pattern,) for call in delete_pattern.await_args_list)
 
     student, enrollment = await w.student()
     now = datetime.now(timezone.utc)
@@ -88,7 +88,7 @@ async def test_result_lock_and_active_grade_map_invalidate_only_after_commit(
             StudentSubjectResultStatusUpdate(status=AcademicResultStatus.LOCKED),
         )
     assert result.status == AcademicResultStatus.LOCKED
-    key = f"report-readiness:v1:{w.tenant.id}:{student.id}:{w.session.id}:{w.term.id}"
+    key = f"report-readiness:v2:{w.tenant.id}:{student.id}:{w.session.id}:{w.term.id}"
     assert all(key not in call.args[0] for call in delete_keys.await_args_list)
     delete_keys.reset_mock()
     await flush_cache_invalidation_events(w.db)

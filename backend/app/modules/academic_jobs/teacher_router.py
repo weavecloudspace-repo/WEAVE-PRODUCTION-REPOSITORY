@@ -1,4 +1,4 @@
-"""Class-teacher draft comment jobs and private history."""
+"""Class-teacher draft and submission jobs, with private history."""
 
 from typing import Annotated, Literal
 from uuid import UUID
@@ -12,7 +12,7 @@ from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_teacher
 from app.core.exceptions import ConflictException, ForbiddenException, NotFoundException
 from app.modules.academic_jobs.dispatch import dispatch, publish_teacher_change
-from app.modules.academic_jobs.models import AcademicJob
+from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.operations import ensure_entitlement
 from app.modules.academic_jobs.router import job_detail, job_scope_names
 from app.modules.academic_jobs.schemas import (
@@ -23,9 +23,12 @@ from app.modules.academic_jobs.schemas import (
 )
 from app.modules.academic_jobs.teacher_comments import (
     KIND,
-    TeacherCommentDraftScope,
+    SUBMIT_KIND,
+    TEACHER_COMMENT_KINDS,
     TeacherCommentJobCapability,
     TeacherCommentJobCreate,
+    freeze_submission_targets,
+    scope_from_payload,
     validate_scope,
 )
 from app.modules.report_cards.comment_service import ReportCommentService
@@ -40,7 +43,7 @@ TeacherActor = Annotated[TeacherMembership, Depends(get_current_teacher)]
 
 def _owned(actor: TeacherMembership):
     return (
-        AcademicJob.kind == KIND,
+        AcademicJob.kind.in_(TEACHER_COMMENT_KINDS),
         AcademicJob.tenant_id == actor.tenant_id,
         AcademicJob.requested_by_id == actor.id,
         AcademicJob.actor_id == actor.id,
@@ -62,8 +65,11 @@ async def _require_view(db: DbSession, actor: TeacherMembership) -> None:
     await ReportCommentService._require_class_teacher_capability(db, actor)
 
 
-def _require_queue_enabled() -> None:
-    if not settings.ACADEMIC_JOB_TEACHER_COMMENT_DRAFTS_ENABLED:
+def _require_queue_enabled(kind: str) -> None:
+    if kind == SUBMIT_KIND:
+        if not settings.ACADEMIC_JOB_TEACHER_COMMENT_SUBMISSION_ENABLED:
+            raise ForbiddenException("Bulk comment submission is not available.")
+    elif not settings.ACADEMIC_JOB_TEACHER_COMMENT_DRAFTS_ENABLED:
         raise ForbiddenException("Bulk comment drafting is not available.")
 
 
@@ -84,7 +90,9 @@ async def teacher_comment_job_capability(
         db, tenant_id=actor.tenant_id, teacher_membership_id=actor.id
     )
     return TeacherCommentJobCapability(
-        can_view=can_view, enabled=can_view and settings.ACADEMIC_JOB_TEACHER_COMMENT_DRAFTS_ENABLED
+        can_view=can_view,
+        enabled=can_view and settings.ACADEMIC_JOB_TEACHER_COMMENT_DRAFTS_ENABLED,
+        submission_enabled=can_view and settings.ACADEMIC_JOB_TEACHER_COMMENT_SUBMISSION_ENABLED,
     )
 
 
@@ -95,12 +103,24 @@ async def create_teacher_comment_job(
     actor: TeacherActor,
     background: BackgroundTasks,
 ) -> AcademicJobSummary:
-    _require_queue_enabled()
+    _require_queue_enabled(body.kind)
     await ensure_entitlement(db, actor.tenant_id)
     await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
     payload = body.payload
-    await validate_scope(db, actor, payload)
+    is_submit = body.kind == SUBMIT_KIND
+    await validate_scope(db, actor, payload, require_current=is_submit)
+    prior = await db.scalar(
+        select(AcademicJob).where(*_owned(actor), AcademicJob.request_id == body.request_id)
+    )
+    if prior is not None:
+        if prior.kind != body.kind or scope_from_payload(prior.payload) != payload:
+            raise ConflictException("This request ID was already used for another academic action.")
+        return AcademicJobSummary.model_validate(prior)
+
     snapshot = payload.model_dump(mode="json")
+    frozen = await freeze_submission_targets(db, actor, payload) if is_submit else {}
+    if is_submit:
+        snapshot["draft_versions"] = frozen
     names = await job_scope_names(db, actor.tenant_id, payload)
     job_id = await db.scalar(
         insert(AcademicJob)
@@ -108,7 +128,7 @@ async def create_teacher_comment_job(
             tenant_id=actor.tenant_id,
             actor_id=actor.id,
             requested_by_id=actor.id,
-            kind=KIND,
+            kind=body.kind,
             request_id=body.request_id,
             payload=snapshot,
             class_id=payload.class_id,
@@ -117,8 +137,8 @@ async def create_teacher_comment_job(
             class_name=names[0],
             session_name=names[1],
             term_name=names[2],
-            total=0,
-            targets_pending=True,
+            total=len(frozen),
+            targets_pending=body.kind == KIND,
         )
         .on_conflict_do_nothing(constraint="uq_academic_jobs_tenant_request")
         .returning(AcademicJob.id)
@@ -127,10 +147,16 @@ async def create_teacher_comment_job(
         prior = await db.scalar(
             select(AcademicJob).where(*_owned(actor), AcademicJob.request_id == body.request_id)
         )
-        if prior is None or prior.payload != snapshot:
+        if prior is None or prior.kind != body.kind or scope_from_payload(prior.payload) != payload:
             raise ConflictException("This request ID was already used for another academic action.")
         return AcademicJobSummary.model_validate(prior)
 
+    targets = list(frozen)
+    for start in range(0, len(targets), 1000):
+        await db.execute(
+            insert(AcademicJobItem),
+            [{"job_id": job_id, "target_id": UUID(item)} for item in targets[start : start + 1000]],
+        )
     job = await _lookup(db, actor, job_id)
     summary = AcademicJobSummary.model_validate(job)
     await db.commit()
@@ -222,11 +248,13 @@ async def get_teacher_comment_job(
 async def retry_teacher_comment_job(
     job_id: UUID, db: DbSession, actor: TeacherActor, background: BackgroundTasks
 ) -> AcademicJobSummary:
-    _require_queue_enabled()
     await ensure_entitlement(db, actor.tenant_id)
     job = await _lookup(db, actor, job_id, lock=True)
+    _require_queue_enabled(job.kind)
     await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
-    await validate_scope(db, actor, TeacherCommentDraftScope.model_validate(job.payload))
+    await validate_scope(
+        db, actor, scope_from_payload(job.payload), require_current=job.kind == SUBMIT_KIND
+    )
     if job.status in ("queued", "running"):
         return AcademicJobSummary.model_validate(job)
     if job.status != "failed" or not job.retryable:

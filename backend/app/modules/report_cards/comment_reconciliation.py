@@ -92,7 +92,7 @@ async def reconcile_current_curriculum_change(
     if not pairs:
         return
     enrollments = {enrollment.student_id: enrollment for _, enrollment in pairs}
-    snapshots, scales = await resolve_result_readiness_batch(
+    snapshots = await resolve_result_readiness_batch(
         db,
         tenant_id=tenant_id,
         student_ids=set(enrollments),
@@ -102,13 +102,9 @@ async def reconcile_current_curriculum_change(
         use_cache=False,
         skip_unresolvable=True,
     )
-    grades = {scale.id: scale.grade for scale in scales}
     stale = []
     for saved, enrollment in pairs:
         snapshot = snapshots[enrollment.student_id]
-        grade = (
-            grades.get(snapshot.grading_scale_id) if snapshot.grading_scale_id is not None else None
-        )
-        if TeacherCommentReadState(enrollment, snapshot, grade, saved).stale_submission:
+        if TeacherCommentReadState(enrollment, snapshot, saved).stale_submission:
             stale.append(saved)
     await ReportCommentService._mark_confirmed_stale(db, tenant_id=tenant_id, comments=stale)

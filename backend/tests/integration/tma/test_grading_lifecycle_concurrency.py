@@ -181,16 +181,26 @@ async def test_comment_submission_uses_committed_evidence_after_concurrent_mutat
                         StudentSubjectResultReopenRequest(reason="Correct recorded score"),
                     )
                 assert await flush_cache_invalidation_events(writer) == 0
-                with pytest.raises(BadRequestException, match="all expected results are locked"):
-                    await asyncio.wait_for(task, timeout=5)
+                if mutation == "deactivate_grade":
+                    updated = await asyncio.wait_for(task, timeout=5)
+                    assert updated.status == TeacherCommentStatus.SUBMITTED
+                    assert updated.grade_snapshot is None
+                else:
+                    with pytest.raises(BadRequestException, match="all expected results are locked"):
+                        await asyncio.wait_for(task, timeout=5)
             finally:
                 if not task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
-        assert any(call.await_count for call in (redis.scan, redis.unlink, redis.delete))
+        if mutation == "reopen_result":
+            assert any(call.await_count for call in (redis.scan, redis.unlink, redis.delete))
         stale.assert_not_awaited()
         stored = await world.db.get(StudentTermTeacherComment, original.id, populate_existing=True)
-        assert stored.status == TeacherCommentStatus.NEEDS_REVIEW
+        assert stored.status == (
+            TeacherCommentStatus.SUBMITTED
+            if mutation == "deactivate_grade"
+            else TeacherCommentStatus.NEEDS_REVIEW
+        )
     finally:
         for model in (
             AcademicLifecycleAudit,

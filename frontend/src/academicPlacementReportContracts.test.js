@@ -185,7 +185,7 @@ test("teacher student-comment picker is scoped to calculated performance", () =>
   );
 
   assert.match(source, /listTeacherTemplates/);
-  assert.match(source, /overall_grade/);
+  assert.doesNotMatch(source, /overall_grade|Overall grade/);
   assert.match(source, /minimum_score/);
   assert.match(source, /maximum_score/);
   assert.match(source, /Default suggestion/);

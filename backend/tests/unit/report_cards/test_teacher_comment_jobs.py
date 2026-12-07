@@ -24,8 +24,6 @@ async def test_drafts_skip_existing_missing_and_unqualified_students(monkeypatch
         student_id: SimpleNamespace(id=uuid.uuid4(), class_id=scope.class_id)
         for student_id in valid_students
     }
-    grade_id = uuid.uuid4()
-    grade = SimpleNamespace(id=grade_id, grade="A")
     template = SimpleNamespace(
         id=uuid.uuid4(),
         minimum_score=Decimal("80"),
@@ -34,25 +32,12 @@ async def test_drafts_skip_existing_missing_and_unqualified_students(monkeypatch
         text="Excellent progress.",
     )
     academic = AsyncMock(
-        return_value=(
-            {
-                ready: SimpleNamespace(
-                    complete=True,
-                    performance_percentage=Decimal("84.50"),
-                    grading_scale_id=grade_id,
-                ),
-                not_ready: SimpleNamespace(
-                    complete=False, performance_percentage=None, grading_scale_id=None
-                ),
-                unmatched: SimpleNamespace(
-                    complete=True, performance_percentage=Decimal("60"), grading_scale_id=grade_id
-                ),
-                collision: SimpleNamespace(
-                    complete=True, performance_percentage=Decimal("92"), grading_scale_id=grade_id
-                ),
-            },
-            [grade],
-        )
+        return_value={
+            ready: SimpleNamespace(complete=True, performance_percentage=Decimal("84.50")),
+            not_ready: SimpleNamespace(complete=False, performance_percentage=None),
+            unmatched: SimpleNamespace(complete=True, performance_percentage=Decimal("60")),
+            collision: SimpleNamespace(complete=True, performance_percentage=Decimal("92")),
+        }
     )
     db = SimpleNamespace(
         scalars=AsyncMock(side_effect=[valid_students, [existing], [template], [ready]])
@@ -82,6 +67,8 @@ async def test_drafts_skip_existing_missing_and_unqualified_students(monkeypatch
     assert insertion.params["status_m1"] == TeacherCommentStatus.DRAFT
     assert insertion.params["submitted_at_m0"] is None
     assert insertion.params["submitted_at_m1"] is None
+    assert insertion.params["grade_snapshot_m0"] is None
+    assert insertion.params["grade_snapshot_m1"] is None
 
 
 @pytest.mark.asyncio

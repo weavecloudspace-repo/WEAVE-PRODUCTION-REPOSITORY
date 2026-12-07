@@ -22,7 +22,7 @@ from app.modules.academic_jobs.schemas import (
     AcademicJobList,
     AcademicJobSummary,
 )
-from app.modules.academic_jobs.teacher_comments import KIND as TEACHER_COMMENT_KIND
+from app.modules.academic_jobs.teacher_comments import TEACHER_COMMENT_KINDS
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
 from app.modules.student_academics.models import AcademicSession, AcademicTerm
 from app.modules.student_academics.write_guard import ensure_academic_write_window
@@ -50,7 +50,7 @@ async def _lookup(
     stmt = select(AcademicJob).where(
         AcademicJob.id == job_id,
         AcademicJob.tenant_id == actor.tenant_id,
-        AcademicJob.kind != TEACHER_COMMENT_KIND,
+        AcademicJob.kind.not_in(TEACHER_COMMENT_KINDS),
     )
     if lock:
         stmt = stmt.with_for_update()
@@ -233,7 +233,7 @@ async def list_jobs(
     await operations.ensure_entitlement(db, actor.tenant_id)
     stmt = select(AcademicJob).where(
         AcademicJob.tenant_id == actor.tenant_id,
-        AcademicJob.kind != TEACHER_COMMENT_KIND,
+        AcademicJob.kind.not_in(TEACHER_COMMENT_KINDS),
         AcademicJob.history_cleared_at.is_(None),
     )
     if category is not None:

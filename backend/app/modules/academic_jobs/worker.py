@@ -76,7 +76,7 @@ async def _claim(db: AsyncSession, job: AcademicJob) -> bool:
         actor = await _load_actor(db, job)
         await ensure_academic_write_window(db, tenant_id=job.tenant_id)
         if isinstance(actor, TeacherMembership):
-            teacher_scope = teacher_comments.TeacherCommentDraftScope.model_validate(job.payload)
+            teacher_scope = teacher_comments.scope_from_payload(job.payload)
             await operations.ensure_entitlement(db, job.tenant_id)
             selected = await teacher_comments.select_targets(db, actor, teacher_scope)
         else:
@@ -115,7 +115,7 @@ async def _locked_job(
 
 
 async def _load_actor(db: AsyncSession, job: AcademicJob) -> TenantAdmin | TeacherMembership:
-    if job.kind == teacher_comments.KIND:
+    if job.kind in teacher_comments.TEACHER_COMMENT_KINDS:
         teacher = await db.scalar(
             select(TeacherMembership)
             .where(
@@ -155,8 +155,16 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
     ids = [item.target_id for item in items]
     if ids:
         if isinstance(actor, TeacherMembership):
-            teacher_scope = teacher_comments.TeacherCommentDraftScope.model_validate(job.payload)
-            outcomes = await teacher_comments.execute_batch(db, actor, teacher_scope, ids)
+            teacher_scope = teacher_comments.scope_from_payload(job.payload)
+            if job.kind == teacher_comments.SUBMIT_KIND:
+                versions = job.payload.get("draft_versions")
+                if not isinstance(versions, dict):
+                    raise RuntimeError("Submission job has no frozen draft versions")
+                outcomes = await teacher_comments.execute_submission_batch(
+                    db, actor, teacher_scope, ids, draft_versions=versions
+                )
+            else:
+                outcomes = await teacher_comments.execute_batch(db, actor, teacher_scope, ids)
         else:
             payload = operations.validate_payload(job.kind, job.payload)
             outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
@@ -176,7 +184,10 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
             if not ids:
                 # Validate scope even if claiming a class with no students.
                 await teacher_comments.validate_scope(
-                    db, actor, teacher_comments.TeacherCommentDraftScope.model_validate(job.payload)
+                    db,
+                    actor,
+                    teacher_comments.scope_from_payload(job.payload),
+                    require_current=job.kind == teacher_comments.SUBMIT_KIND,
                 )
         else:
             await operations.finalize_job(
@@ -209,7 +220,7 @@ async def _step(tenant_id: UUID, job_id: UUID, revision: int) -> tuple[str, int]
         except Exception:
             logger.warning("Academic job post-commit notifications unavailable")
         state, version = job.status, job.revision
-        teacher_id = job.actor_id if job.kind == teacher_comments.KIND else None
+        teacher_id = job.actor_id if job.kind in teacher_comments.TEACHER_COMMENT_KINDS else None
     await _publish_job_change(tenant_id, job_id, teacher_id=teacher_id, status=state)
     return state, version
 
@@ -241,7 +252,7 @@ async def _mark_failed(
         job.finished_at = utc_now()
         job.revision += 1
         await db.commit()
-        teacher_id = job.actor_id if job.kind == teacher_comments.KIND else None
+        teacher_id = job.actor_id if job.kind in teacher_comments.TEACHER_COMMENT_KINDS else None
     await _publish_job_change(tenant_id, job_id, teacher_id=teacher_id, status="failed")
     return True
 
