@@ -8,7 +8,6 @@ import {
   buildResultLedgerQuery,
   ResultLedgerFilterError,
   summarizeResultBatches,
-  subjectOptionsForLevel,
 } from "../../src/features/cbt/resultLedger.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -148,14 +147,11 @@ test("CBT audit filters use backend-owned labels while retaining IDs internally"
   const ledgerPage = await readSource("src/features/cbt/CBTResultLedgerPage.jsx");
 
   assert.match(ledgerPage, /normalizeFilterOptions\(response\)/);
-  assert.match(ledgerPage, /provided\.subject_levels/);
+  assert.match(ledgerPage, /provided\.exams/);
   assert.match(ledgerPage, /provided\.sessions/);
   assert.match(ledgerPage, /provided\.assessment_components/);
-  assert.match(ledgerPage, /cbtResultLedgerService\.searchExams\(role/);
-  assert.match(ledgerPage, /sourceExamId: option\.id/);
-  assert.match(ledgerPage, /q\.length < 2/);
-  const service = await readSource("src/services/cbtResultLedgerService.js");
-  assert.match(service, /include_exams: false/);
+  assert.match(ledgerPage, /value=\{filters\.sourceExamId\}/);
+  assert.match(ledgerPage, /onChange=\{updateFilter\("sourceExamId"\)\}/);
   assert.match(ledgerPage, /value=\{option\.id\}>\{option\.label\}/);
   assert.match(ledgerPage, /Batch reference[\s\S]*ingestionReference/);
   assert.doesNotMatch(ledgerPage, /batches\.map\([\s\S]*normalizeFilterOptions/);
@@ -219,24 +215,4 @@ test("downgraded admins retain historical ledger access without pairing controls
   assert.match(serverPage, /!featureGuard\.allowed/);
   assert.match(serverPage, /Historical CBT access is limited on this plan/);
   assert.match(serverPage, /!featureGuard\.allowed \|\|[\s\S]*resourceGuard\.allowed === false/);
-});
-
-test("a subject shared by two academic levels stays distinct and filters by the selected level", () => {
-  const subject = "11111111-1111-4111-8111-111111111111";
-  const jss3 = "22222222-2222-4222-8222-222222222222";
-  const ss1 = "33333333-3333-4333-8333-333333333333";
-  const options = [
-    { id: subject, label: "Accounts", academic_level_id: jss3, academic_level_label: "JSS 3" },
-    { id: subject, label: "Accounts", academic_level_id: ss1, academic_level_label: "SS 1" },
-  ];
-  const allLevels = subjectOptionsForLevel(options, "");
-  assert.deepEqual(allLevels.map((option) => option.displayLabel), ["Accounts · JSS 3", "Accounts · SS 1"]);
-  assert.notEqual(allLevels[0].key, allLevels[1].key);
-  assert.deepEqual(subjectOptionsForLevel(options, ss1).map((option) => option.displayLabel), ["Accounts"]);
-  assert.deepEqual(buildResultLedgerQuery({
-    filters: { curriculumSubjectId: subject, subjectLevelId: jss3 },
-  }), { skip: 0, limit: 25, academic_level_id: jss3, curriculum_subject_id: subject });
-  assert.throws(() => buildResultLedgerQuery({
-    filters: { curriculumSubjectId: subject, subjectLevelId: jss3, academicLevelId: ss1 },
-  }), ResultLedgerFilterError);
 });

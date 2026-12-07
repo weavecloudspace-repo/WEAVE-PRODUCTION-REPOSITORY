@@ -20,7 +20,6 @@ from app.modules.cbt.enums import (
 )
 from app.modules.cbt.results.audit_service import CBTResultIngestionAuditService
 from app.modules.cbt.results.schemas import (
-    CBTResultAuditFilterOption,
     CBTResultAuditFilterOptionsResponse,
     CBTResultBulkRequest,
     CBTResultBulkResponse,
@@ -53,21 +52,6 @@ superadmin_router = APIRouter(
     prefix="/superadmin/cbt/result-ingestions",
     tags=["Superadmin CBT Result Audit"],
 )
-
-
-def _audit_period_scope(
-    academic_session_id: UUID | None = None,
-    academic_term_id: UUID | None = None,
-    academic_level_id: UUID | None = None,
-) -> dict[str, UUID | None]:
-    return {
-        "academic_session_id": academic_session_id,
-        "academic_term_id": academic_term_id,
-        "academic_level_id": academic_level_id,
-    }
-
-
-AuditPeriodScope = Annotated[dict[str, UUID | None], Depends(_audit_period_scope)]
 
 
 def _batch_filters(
@@ -195,36 +179,11 @@ async def get_tenant_ingestion_filter_options(
     db: DbSession,
     current_admin: CurrentTenantAdmin,
     response: Response,
-    scope: AuditPeriodScope,
-    include_exams: bool = True,
 ) -> CBTResultAuditFilterOptionsResponse:
     response.headers["Cache-Control"] = "no-store"
     return await CBTResultIngestionAuditService.get_filter_options_for_admin(
         db,
         tenant_id=current_admin.tenant_id,
-        include_exams=include_exams,
-        **scope,
-    )
-
-
-@tenant_admin_router.get("/exam-options", response_model=list[CBTResultAuditFilterOption])
-async def search_tenant_admin_ingestion_exams(
-    db: DbSession,
-    current_admin: CurrentTenantAdmin,
-    response: Response,
-    scope: AuditPeriodScope,
-    q: Annotated[str, Query(min_length=2, max_length=80)],
-    curriculum_subject_id: UUID | None = None,
-    assessment_component_id: UUID | None = None,
-) -> list[CBTResultAuditFilterOption]:
-    response.headers["Cache-Control"] = "no-store"
-    return await CBTResultIngestionAuditService.search_exams(
-        db,
-        tenant_id=current_admin.tenant_id,
-        query=q,
-        curriculum_subject_id=curriculum_subject_id,
-        assessment_component_id=assessment_component_id,
-        **scope,
     )
 
 
@@ -355,39 +314,13 @@ async def get_superadmin_ingestion_filter_options(
     db: DbSession,
     current_superadmin: CurrentSuperadmin,
     response: Response,
-    scope: AuditPeriodScope,
     tenant_id: UUID,
-    include_exams: bool = True,
 ) -> CBTResultAuditFilterOptionsResponse:
     _ = current_superadmin
     response.headers["Cache-Control"] = "no-store"
     return await CBTResultIngestionAuditService.get_filter_options_for_superadmin(
         db,
         tenant_id=tenant_id,
-        include_exams=include_exams,
-        **scope,
-    )
-
-
-@superadmin_router.get("/exam-options", response_model=list[CBTResultAuditFilterOption])
-async def search_superadmin_ingestion_exams(
-    db: DbSession,
-    current_superadmin: CurrentSuperadmin,
-    response: Response,
-    scope: AuditPeriodScope,
-    tenant_id: UUID,
-    q: Annotated[str, Query(min_length=2, max_length=80)],
-    curriculum_subject_id: UUID | None = None,
-    assessment_component_id: UUID | None = None,
-) -> list[CBTResultAuditFilterOption]:
-    response.headers["Cache-Control"] = "no-store"
-    return await CBTResultIngestionAuditService.search_exams(
-        db,
-        tenant_id=tenant_id,
-        query=q,
-        curriculum_subject_id=curriculum_subject_id,
-        assessment_component_id=assessment_component_id,
-        **scope,
     )
 
 
