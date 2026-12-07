@@ -97,3 +97,14 @@ test("teacher job API never sends job reads, retries or clears to the admin name
   await admin.list({ category: "results" });
   assert.match(calls[7].path, /^\/tenant-admin\/academic\/jobs\?.*category=results/);
 });
+
+test("teacher job completion reloads the KPI summary independently of the visible roster scope", () => {
+  const page = source("pages/teacher/TeacherStudentCommentsPage.jsx");
+  const handler = page.slice(page.indexOf("const onFinished ="), page.indexOf("const classOptions ="));
+  assert.match(page, /Promise\.all\(\[reloadSummary\(\)/);
+  assert.match(page, /getTeacherCommentSummary\(\{ signal: controller.signal \}\)/);
+  assert.match(handler, /detail\.class_id === classId/);
+  assert.match(handler, /reloadBroadsheet\(\{ reloadRoster: sameScope \}\)/);
+  assert.match(handler, /TEACHER_COMMENT_JOB_FINISHED/);
+  assert.doesNotMatch(handler, /processed|location\.reload|setPage|setClassId|setTermId/);
+});
