@@ -1,4 +1,4 @@
-import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search } from "lucide-react";
+import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 
@@ -14,6 +14,8 @@ import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
+import StudentReadinessConflictsModal from "../../features/academic-admin/StudentReadinessConflictsModal";
+import { teacherReadinessConflicts } from "../../features/academic-admin/reportReadinessConflicts.js";
 import { filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
 
 import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
@@ -87,6 +89,7 @@ function TeacherStudentCommentsPage() {
   const [loading, setLoading] = useState(true);
   const [rosterLoading, setRosterLoading] = useState(false);
   const [editor, setEditor] = useState(null);
+  const [readinessStudentId, setReadinessStudentId] = useState(null);
   const [resultStudentId, setResultStudentId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -212,6 +215,7 @@ function TeacherStudentCommentsPage() {
     () => rosterData?.key === resultScope ? rosterData.rows : [],
     [rosterData, resultScope],
   );
+  const readinessStudent = readinessStudentId ? rows.find((row) => row.student_id === readinessStudentId) : null;
   const filteredRows = useMemo(() => {
     return filterStudentCommentRows(rows, studentSearch);
   }, [rows, studentSearch]);
@@ -436,7 +440,17 @@ function TeacherStudentCommentsPage() {
                                 <FileText className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" /> View Result
                               </button>
                             </td>
-                            <td className="px-2 py-2 sm:px-3"><Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge></td>
+                            <td className="px-2 py-2 sm:px-3">
+                              {teacherReadinessConflicts(row) ? (
+                                <Button type="button" size="small" variant="outline" aria-haspopup="dialog"
+                                  aria-label={`View readiness conflicts for ${row.student_name || row.admission_number}`}
+                                  onClick={() => setReadinessStudentId(row.student_id)}>
+                                  <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" /> View conflicts
+                                </Button>
+                              ) : (
+                                <Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge>
+                              )}
+                            </td>
                             <td className="px-2 py-2 sm:px-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
                             <td className="px-2 py-2 sm:px-3 text-text-soft">{row.overall_grade || "—"}</td>
                             <td className="px-2 py-2 sm:px-3">
@@ -474,6 +488,7 @@ function TeacherStudentCommentsPage() {
         )}
       </div>
 
+      <StudentReadinessConflictsModal mode="teacher" row={readinessStudent} onClose={() => setReadinessStudentId(null)} />
       <BroadsheetResultDrawer
         role="teacher" studentId={resultStudentId} classId={classId} sessionId={sessionId} termId={termId}
         onClose={() => setResultStudentId(null)}

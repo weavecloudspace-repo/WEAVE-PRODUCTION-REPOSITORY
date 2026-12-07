@@ -1,7 +1,7 @@
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
-import { reportReadinessConflicts } from "./reportReadinessConflicts.js";
+import { reportReadinessConflicts, teacherReadinessConflicts } from "./reportReadinessConflicts.js";
 
 const commentCopy = {
   missing: ["Missing", "No class-teacher comment is on file for this report."],
@@ -9,8 +9,8 @@ const commentCopy = {
   required: ["Required", "A current class-teacher comment is required before this report can be generated."],
 };
 
-export default function StudentReadinessConflictsModal({ row, onClose }) {
-  const conflicts = reportReadinessConflicts(row);
+export default function StudentReadinessConflictsModal({ row, onClose, mode = "report" }) {
+  const conflicts = mode === "teacher" ? teacherReadinessConflicts(row) : reportReadinessConflicts(row);
   const student = [row?.student_name || "Student", row?.admission_number].filter(Boolean).join(" · ");
   const comment = conflicts?.teacherComment ? commentCopy[conflicts.teacherComment] : null;
   const results = conflicts?.results;
@@ -43,7 +43,9 @@ export default function StudentReadinessConflictsModal({ row, onClose }) {
               ) : (
                 <p>{results.expected === 0
                   ? "No expected subjects were found for this period. Check this student’s enrollment and curriculum."
-                  : "Some expected results are not locked. Check the Results workspace for this period."}</p>
+                  : conflicts.gradingUnavailable
+                    ? "The expected results are locked, but an overall score or grade is not available. Ask an administrator to check the grading setup for this period."
+                    : "Some expected results are not locked. Check the Results workspace for this period."}</p>
               )}
             </div>
           </section>

@@ -117,6 +117,9 @@ class TeacherStudentCommentRow(OutputBase):
     admission_number: str
     academic_ready: bool
     readiness_label: str
+    expected_count: int = 0
+    locked_count: int = 0
+    missing_subject_names: list[str] = Field(default_factory=list)
     average: Decimal | None = None
     overall_grade: str | None = None
     comment_status: str
