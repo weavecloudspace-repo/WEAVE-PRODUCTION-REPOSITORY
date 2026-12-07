@@ -1188,6 +1188,10 @@ html[data-theme="dark"][data-contrast="high"] {
     --job-feedback-offset: -3px;
   }
 
+  [data-job-motion="button-completed"] {
+    animation: job-feedback-leave 180ms ease-in 1020ms forwards;
+  }
+
   [data-job-motion="drop"] { transform-origin: top right; }
   [data-job-motion="toast"] { --job-feedback-offset: 8px; }
 

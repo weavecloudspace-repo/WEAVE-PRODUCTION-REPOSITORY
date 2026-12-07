@@ -31,20 +31,31 @@ export default function TopbarJobs({ academic, imports }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [open, setOpen] = useState(false);
   const [checkingCount, setCheckingCount] = useState(0);
+  const [inlineCompletion, setInlineCompletion] = useState(null);
   const [completions, setCompletions] = useState([]);
   const anchorRef = useRef(null);
   const { pathname } = useLocation();
   const { showSuccess, showWarning } = useToast();
   const completion = completions[0];
+  const buttonCompletion = completion || inlineCompletion;
   const dismissCompletion = useCallback(() => setCompletions((current) => current.slice(1)), []);
   const showCompletion = useEffectEvent((job) => {
     if (isJobWorkspace(pathname, job)) {
       const { title, detail } = completionCopy(job);
       showSuccess(`${title}. ${detail}`, JOB_FEEDBACK_TOAST);
+      setInlineCompletion(job);
       return;
     }
     setCompletions((current) => [...current, job]);
   });
+
+  // Even an instant completion gets a brief, truthful checked state instead
+  // of flashing the active count and immediately removing the button.
+  useEffect(() => {
+    if (!inlineCompletion) return;
+    const timeout = window.setTimeout(() => setInlineCompletion(null), 1200);
+    return () => window.clearTimeout(timeout);
+  }, [inlineCompletion]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -141,7 +152,7 @@ export default function TopbarJobs({ academic, imports }) {
     };
   }, [academic, imports, showWarning]);
 
-  if (!jobs.length && !completion && !checkingCount) return null;
+  if (!jobs.length && !buttonCompletion && !checkingCount) return null;
 
   return (
     <div ref={anchorRef} data-job-motion="button" className="shrink-0">
@@ -205,8 +216,9 @@ export default function TopbarJobs({ academic, imports }) {
           <Check aria-hidden="true" data-job-motion="button" className="h-3.5 w-3.5 text-success" />
         </Link>
       ) : (
-        <span aria-hidden="true" className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted sm:px-3">
+        <span aria-hidden="true" data-job-motion={inlineCompletion ? "button-completed" : undefined} className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted sm:px-3">
           <Layers className="h-4 w-4" />
+          {inlineCompletion ? <Check data-job-motion="button" className="h-3.5 w-3.5 text-success" /> : null}
         </span>
       )}
       {completion && !open ? (
