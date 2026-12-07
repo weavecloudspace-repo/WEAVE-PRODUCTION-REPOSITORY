@@ -18,6 +18,9 @@ export const isTeacherCommentJob = (job) =>
   job?.kind === "teacher_comment.draft" || job?.kind === "teacher_comment.submit";
 
 export const isActiveJob = ({ status }) => status === "queued" || status === "running";
+export const canCancelAcademicJob = (job) => Boolean(
+  job?.id && job.kind !== "import" && job.can_cancel === true && isActiveJob(job),
+);
 export const jobLabel = (job) =>
   job.kind === "result.transition"
     ? transitionLabels[job.target_status] || "Update result status"
@@ -39,7 +42,7 @@ export function jobStatusLabel(job) {
   if (job.kind === "teacher_comment.submit" && job.status === "completed" && !job.processed) return "No drafts submitted";
   if (isEmptyResultJob(job)) return "No eligible results";
   if (job.status === "completed") return job.skipped ? "Completed with skips" : "Completed";
-  return { queued: "Queued", running: "Running", failed: "Failed" }[job.status] || "Unknown";
+  return { queued: "Queued", running: "Running", failed: "Failed", cancelled: "Cancelled" }[job.status] || "Unknown";
 }
 
 export function jobPath(job) {
