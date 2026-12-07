@@ -219,3 +219,14 @@ test("reassignment requires configuration, preview and reason in order", () => {
   assert.match(directory, /carry_finalized_results: Boolean\(placementState\.carryFinalizedResults\)/);
   assert.match(modal, /backdrop-blur-sm/);
 });
+
+test("teacher Broadsheet keeps subjects in View Result, not in the student roster", () => {
+  const roster = readSource("pages", "teacher", "TeacherStudentCommentsPage.jsx");
+  const result = readSource("pages", "teacher", "TeacherBroadsheetResultPage.jsx");
+  assert.doesNotMatch(roster, /subjectColumns|subject_name|curriculum_subject_id|Loading subject marks/);
+  assert.match(roster, /<BroadsheetResultDrawer/);
+  assert.match(roster, /student_photo_urls/);
+  assert.match(roster, /onClick=\{\(\) => openEditor\(row\)\}/);
+  assert.match(result, /getTeacherBroadsheetStudent/);
+  assert.match(result, /result\.results/);
+});

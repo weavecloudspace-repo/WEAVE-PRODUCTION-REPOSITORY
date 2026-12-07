@@ -76,7 +76,7 @@ function TeacherStudentCommentsPage() {
   const [terms, setTerms] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [rosterData, setRosterData] = useState(null);
-  const [markState, setMarkState] = useState(null);
+  const [portraitState, setPortraitState] = useState(null);
   const [page, setPage] = useState(() => {
     const requested = Number(searchParams.get("page"));
     return Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
@@ -219,10 +219,12 @@ function TeacherStudentCommentsPage() {
   const currentPage = Math.min(page, pageCount);
   const visibleRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const studentList = visibleRows.map((row) => row.student_id).join(",");
-  const marksRequestKey = `${resultScope}:${studentList}`;
+  const portraitRequestKey = `${resultScope}:${studentList}`;
   useEffect(() => {
     if (!studentList || !classId || !sessionId || !termId) return;
     const controller = new AbortController();
+    // The existing scoped endpoint also supplies portrait URLs for the visible students.
+    // Subject marks are shown only in the individual result drawer.
     reportCommentService
       .getTeacherBroadsheet(
         { class_id: classId, academic_session_id: sessionId, academic_term_id: termId,
@@ -230,27 +232,20 @@ function TeacherStudentCommentsPage() {
         { signal: controller.signal },
       )
       .then((value) => {
-        if (!controller.signal.aborted) setMarkState({ key: marksRequestKey, value });
-      })
-      .catch((requestError) => {
         if (!controller.signal.aborted) {
-          setMarkState({
-            key: marksRequestKey,
-            error: parseApiError(requestError, "Failed to load finalized subject marks.").message,
-          });
+          setPortraitState({ key: portraitRequestKey, urls: value?.student_photo_urls });
+        }
+      })
+      .catch(() => {
+        // An unavailable photo should not interrupt the roster or comment actions.
+        if (!controller.signal.aborted) {
+          setPortraitState({ key: portraitRequestKey, urls: null });
         }
       });
     return () => controller.abort();
-  }, [classId, sessionId, termId, studentList, marksRequestKey]);
+  }, [classId, sessionId, termId, studentList, portraitRequestKey]);
 
-  const currentMarks = markState?.key === marksRequestKey ? markState : null;
-  const subjectColumns = currentMarks?.value?.subjects || [];
-  const marks = useMemo(
-    () => new Map((currentMarks?.value?.marks || []).map(
-      (mark) => [`${mark.student_id}:${mark.curriculum_subject_id}`, mark],
-    )),
-    [currentMarks],
-  );
+  const portraitUrls = portraitState?.key === portraitRequestKey ? portraitState.urls : null;
   const editorTemplateOptions = useMemo(() => {
     const score = Number(editor?.row?.average);
     if (!Number.isFinite(score)) return [];
@@ -371,7 +366,7 @@ function TeacherStudentCommentsPage() {
               <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
                   <p className="font-semibold text-text">Class results and comments</p>
-                  <p className="text-xs text-text-muted">Subject columns show locked marks on this page. A dash means no locked mark. Comments use weighted performance once all expected results are locked.</p>
+                  <p className="text-xs text-text-muted">Select View Result for subject marks. Comments use weighted performance once all expected results are locked.</p>
                 </div>
                 <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
                   <label className="relative block min-w-0 sm:w-72">
@@ -403,18 +398,11 @@ function TeacherStudentCommentsPage() {
                       Showing {filteredRows.length} of {rows.length} students
                     </p>
                   ) : null}
-                  {!currentMarks ? <p role="status" className="px-4 py-2 text-xs text-text-muted">Loading subject marks…</p> : null}
-                  {currentMarks?.error ? <p role="alert" className="px-4 py-2 text-xs text-error">{currentMarks.error}</p> : null}
                   <table className="w-full text-sm">
                     <thead className="bg-surface-muted/40 text-left text-xs uppercase tracking-wide text-text-muted">
                       <tr>
                         <th scope="col" className="px-2 py-2 sm:px-3">Student</th>
                         <th scope="col" className="px-2 py-2 text-center sm:px-3">Action</th>
-                        {subjectColumns.map((subject) => (
-                          <th key={subject.curriculum_subject_id} scope="col" className="min-w-16 px-2 py-2 sm:px-3 text-center">
-                            {subject.subject_name}
-                          </th>
-                        ))}
                         <th className="px-2 py-2 sm:px-3">Academic readiness</th>
                         <th className="px-2 py-2 sm:px-3">Overall performance</th>
                         <th className="px-2 py-2 sm:px-3">Grade</th>
@@ -430,7 +418,7 @@ function TeacherStudentCommentsPage() {
                               <BroadsheetRosterIdentity
                                 name={row.student_name || row.admission_number}
                                 meta={row.admission_number}
-                                url={currentMarks?.value?.student_photo_urls?.[row.student_id]}
+                                url={portraitUrls?.[row.student_id]}
                                 studentId={row.student_id}
                                 classId={classId}
                                 sessionId={sessionId}
@@ -448,14 +436,6 @@ function TeacherStudentCommentsPage() {
                                 <FileText className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" /> View Result
                               </button>
                             </td>
-                            {subjectColumns.map((subject) => {
-                              const mark = marks.get(`${row.student_id}:${subject.curriculum_subject_id}`);
-                              return (
-                                <td key={subject.curriculum_subject_id} className="px-2 py-2 sm:px-3 text-center text-text-soft">
-                                  {mark ? mark.score : <span aria-label="No locked mark">—</span>}
-                                </td>
-                              );
-                            })}
                             <td className="px-2 py-2 sm:px-3"><Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge></td>
                             <td className="px-2 py-2 sm:px-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
                             <td className="px-2 py-2 sm:px-3 text-text-soft">{row.overall_grade || "—"}</td>
