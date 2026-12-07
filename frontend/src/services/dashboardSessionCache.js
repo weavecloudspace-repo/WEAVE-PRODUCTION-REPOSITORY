@@ -95,7 +95,7 @@ export const invalidateDashboardSessionCache = clearDashboardSessionCache;
 export const getCachedDashboardBundle = async (
   key,
   loader,
-  { ttlMs = DEFAULT_DASHBOARD_CACHE_TTL_MS, force = false } = {},
+  { ttlMs = DEFAULT_DASHBOARD_CACHE_TTL_MS, force = false, persist = true } = {},
 ) => {
   bindCacheInvalidation();
   const cacheKey = resolveCacheKey(key);
@@ -107,7 +107,7 @@ export const getCachedDashboardBundle = async (
   }
   if (!force && memory?.promise) return memory.promise;
 
-  if (!force) {
+  if (!force && persist) {
     const snapshot = readSnapshot(cacheKey, now);
     if (snapshot) {
       dashboardBundleCache.set(cacheKey, { ...snapshot, promise: null });
@@ -121,9 +121,10 @@ export const getCachedDashboardBundle = async (
     .then((value) => {
       // A request started before a write or actor change cannot restore stale data.
       if (generation !== cacheGeneration) return value;
+      if (dashboardBundleCache.get(cacheKey)?.promise !== promise) return value;
       const expiresAt = Date.now() + ttlMs;
       dashboardBundleCache.set(cacheKey, { value, expiresAt, promise: null });
-      writeSnapshot(cacheKey, value, expiresAt);
+      if (persist) writeSnapshot(cacheKey, value, expiresAt);
       return value;
     })
     .catch((error) => {

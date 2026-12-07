@@ -138,3 +138,16 @@ test("both job histories share softly squared filters and a confirmed completed-
   assert.match(page, /clearCompletedHistory\(category\)/u);
   assert.match(page, /Active and failed jobs stay/u);
 });
+
+test("View details is a local modal action, independent of list and outcome requests", () => {
+  const page = source("pages/admin/AcademicJobsPage.jsx");
+  assert.match(page, /setOpenJobId\(job.id\)/u);
+  assert.match(page, /aria-haspopup="dialog"[\s\S]*?View details\s+<\/button>/u);
+  assert.match(page, /useJobEvents\(refreshList\)/u);
+  assert.match(page, /useJobEvents\(refreshDetails,/u);
+  assert.match(page, /ttlMs: 30000, persist: false/u);
+  const modal = source("features/academic-jobs/JobOutcomeModal.jsx");
+  assert.match(modal, /if \(!open\) return null/u);
+  assert.match(modal, /Loading outcomes/u);
+  assert.match(modal, /Try again/u);
+});
