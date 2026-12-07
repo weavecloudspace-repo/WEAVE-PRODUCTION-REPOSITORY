@@ -41,7 +41,11 @@ test("class scope is confirmed before enqueue, and teacher history shares job de
   assert.match(actions, /kind: "teacher_comment\.submit",\s*flag: "submission_enabled"/);
   assert.match(actions, /New drafts and drafts edited after queueing are not submitted/);
   assert.match(actions, /enqueue\(confirmation\.action\.kind, confirmation\.scope\)/);
-  assert.match(actions, /Not enabled yet/);
+  assert.match(actions, /> Bulk actions/);
+  assert.match(actions, /<Dropdown/);
+  assert.match(actions, /role="menuitem"/);
+  assert.match(actions, /Unavailable/);
+  assert.doesNotMatch(actions, /sm:grid-cols-2/);
   assert.match(actions, /aren't available|are not available/);
   assert.match(actions, /scope: \{ class_id: classId, academic_session_id: sessionId, academic_term_id: termId \}/);
   const routes = source("routes/teacherRoutes.jsx");

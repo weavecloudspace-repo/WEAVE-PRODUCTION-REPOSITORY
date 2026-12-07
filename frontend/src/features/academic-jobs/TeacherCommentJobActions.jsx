@@ -1,8 +1,9 @@
-import { FilePenLine, History, Send } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { ChevronDown, FilePenLine, History, Layers, Send } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import Button from "../../components/ui/Button";
+import Dropdown from "../../components/ui/Dropdown";
 import Modal from "../../components/ui/Modal";
 import { teacherCommentJobsService } from "../../services/academicJobsService";
 import { getErrorMessage } from "../../services/api";
@@ -13,7 +14,6 @@ const ACTIONS = [
     kind: "teacher_comment.draft",
     flag: "enabled",
     label: "Create drafts",
-    description: "Fill missing comments using your default templates. Nothing is submitted.",
     icon: FilePenLine,
     title: "Create comment drafts?",
     confirm: "Queue draft creation",
@@ -23,7 +23,6 @@ const ACTIONS = [
     kind: "teacher_comment.submit",
     flag: "submission_enabled",
     label: "Submit drafts",
-    description: "Submit existing comment drafts after you review them.",
     icon: Send,
     title: "Submit existing comment drafts?",
     confirm: "Queue draft submission",
@@ -35,12 +34,25 @@ const historyLink = "inline-flex min-h-10 items-center gap-2 rounded-lg px-3 tex
 
 export default function TeacherCommentJobActions({ classId, sessionId, termId, scopeLabel }) {
   const access = useTeacherCommentJobAccess(true);
-  const headingId = useId();
+  const menuId = useId();
+  const menuRef = useRef(null);
+  const triggerRef = useRef(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
   const inFlight = useRef(false);
   const [queueing, setQueueing] = useState(false);
   const [error, setError] = useState("");
   const hasScope = Boolean(classId && sessionId && termId);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const menu = menuRef.current;
+      const first = menu?.querySelector("button:not(:disabled)");
+      (first || menu)?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [menuOpen]);
 
   async function queueConfirmedAction() {
     if (!confirmation || inFlight.current || !access[confirmation.action.flag]) return;
@@ -65,55 +77,75 @@ export default function TeacherCommentJobActions({ classId, sessionId, termId, s
       : "";
 
   return (
-    <section aria-labelledby={headingId} className="space-y-4 rounded-lg border border-border bg-surface p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 id={headingId} className="font-semibold text-text">Bulk comments</h2>
-          <p className="mt-1 text-sm text-text-muted">
-            {hasScope ? scopeLabel || "Selected class and term" : "Select a class, academic session, and term."}
-          </p>
-        </div>
-        {access.can_view && (
+    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+      {access.can_view ? (
+        <>
+          <Dropdown
+            open={menuOpen}
+            onOpenChange={(open) => setMenuOpen(hasScope && open)}
+            align="left"
+            className="w-56 max-w-[calc(100vw-2rem)] rounded-lg"
+            trigger={
+              <Button type="button" size="small" variant="outline" aria-haspopup="menu"
+                aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={!hasScope}>
+                <Layers ref={triggerRef} aria-hidden="true" className="h-4 w-4" /> Bulk actions
+                <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+              </Button>
+            }
+          >
+            <div id={menuId} ref={menuRef} role="menu" aria-label="Bulk comment actions" tabIndex={-1}
+              onKeyDown={(event) => {
+                if (event.key === "Tab") {
+                  setMenuOpen(false);
+                  triggerRef.current?.closest("button")?.focus({ preventScroll: true });
+                  return;
+                }
+                if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const choices = [...event.currentTarget.querySelectorAll("button:not(:disabled)")];
+                if (!choices.length) return;
+                const current = choices.indexOf(document.activeElement);
+                const next = event.key === "Home" ? 0
+                  : event.key === "End" ? choices.length - 1
+                    : (current < 0 ? (event.key === "ArrowDown" ? 0 : choices.length - 1)
+                      : (current + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length);
+                choices[next]?.focus({ preventScroll: true });
+              }}>
+              {ACTIONS.map((action) => {
+                const Icon = action.icon;
+                const enabled = hasScope && access[action.flag];
+                return (
+                  <button key={action.kind} type="button" role="menuitem" tabIndex={-1}
+                    disabled={!enabled} aria-haspopup="dialog"
+                    className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm font-medium text-text hover:bg-surface-muted focus-visible:bg-surface-muted disabled:opacity-50"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      triggerRef.current?.closest("button")?.focus({ preventScroll: true });
+                      setError("");
+                      setConfirmation({
+                        action,
+                        label: scopeLabel,
+                        scope: { class_id: classId, academic_session_id: sessionId, academic_term_id: termId },
+                      });
+                    }}>
+                    <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    <span className="flex-1">{action.label}</span>
+                    {!enabled && <span className="text-xs text-text-muted">Unavailable</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </Dropdown>
           <Link to="/teacher/student-comments/jobs" className={historyLink}>
             <History aria-hidden="true" className="h-4 w-4" /> Comment Jobs
           </Link>
-        )}
-      </div>
-      {access.loading ? <p role="status" className="text-sm text-text-muted">Checking access…</p> : unavailable && (
-        <p className="text-sm text-text-muted">{unavailable}</p>
+          {!hasScope && <p className="text-xs text-text-muted">Select a class and term to use bulk actions.</p>}
+        </>
+      ) : (
+        <p role={access.loading ? "status" : undefined} className="text-xs text-text-muted">
+          {access.loading ? "Checking bulk comment access…" : unavailable}
+        </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {ACTIONS.map((action) => {
-          const Icon = action.icon;
-          return (
-            <div key={action.kind} className="flex flex-col items-start justify-between gap-3 rounded-lg border border-border p-3">
-              <p className="text-sm text-text-muted">{action.description}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={!hasScope || !access.can_view || !access[action.flag]}
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    setError("");
-                    setConfirmation({
-                      action,
-                      label: scopeLabel,
-                      scope: { class_id: classId, academic_session_id: sessionId, academic_term_id: termId },
-                    });
-                  }}
-                >
-                  <Icon aria-hidden="true" className="h-4 w-4" /> {action.label}
-                </Button>
-                {!access.loading && access.can_view && !access[action.flag] && (
-                  <span className="text-xs text-text-muted">Not enabled yet</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
       <Modal
         open={Boolean(confirmation)}
         title={confirmation?.action.title}
@@ -133,6 +165,6 @@ export default function TeacherCommentJobActions({ classId, sessionId, termId, s
         <p className="text-sm leading-6 text-text-muted">{confirmation?.action.detail}</p>
         {error && <p role="alert" className="mt-3 rounded-lg border border-error/30 bg-error-soft px-3 py-2 text-sm text-error">{error}</p>}
       </Modal>
-    </section>
+    </div>
   );
 }
