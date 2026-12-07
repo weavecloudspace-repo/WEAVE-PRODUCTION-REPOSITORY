@@ -168,8 +168,11 @@ async def delete_teacher_comment_template(
 async def teacher_comment_summary(
     db: DbSession,
     current_teacher: CurrentTeacher,
+    scope_only: bool = False,
 ) -> TeacherCommentDashboardSummary:
-    return await TeacherCommentSummaryService.build(db, teacher=current_teacher)
+    return await TeacherCommentSummaryService.build(
+        db, teacher=current_teacher, scope_only=scope_only
+    )
 
 
 @teacher_comment_router.get("", response_model=TeacherStudentCommentListResponse)

@@ -20,6 +20,7 @@ import StudentReadinessConflictsModal from "../../features/academic-admin/Studen
 import { teacherReadinessConflicts } from "../../features/academic-admin/reportReadinessConflicts.js";
 import { activeCommentTemplatesForScore } from "../../utils/scoreRanges.js";
 import { displayTeacherCommentStatus, filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
+import { teacherBroadsheetCommentTotals } from "../../features/report-comments/teacherBroadsheetCommentTotals";
 
 import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
 import { BroadsheetResultDrawer } from "./TeacherBroadsheetResultPage";
@@ -89,9 +90,7 @@ function TeacherStudentCommentsPage() {
     academic_term_id: searchParams.get("academic_term_id"),
   });
   const rosterRequest = useRef(null);
-  const summaryRequest = useRef(null);
-  const [summary, setSummary] = useState(null);
-  const [summaryError, setSummaryError] = useState("");
+  const [assignmentScope, setAssignmentScope] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [terms, setTerms] = useState([]);
   const [templates, setTemplates] = useState([]);
@@ -117,29 +116,29 @@ function TeacherStudentCommentsPage() {
   useEffect(() => {
     let active = true;
     Promise.all([
-      reportCommentService.getTeacherCommentSummary(),
+      reportCommentService.getTeacherCommentScope(),
       academicService.listTeacherSessions({ limit: 100 }),
       reportCommentService.listTeacherTemplates(),
     ])
-      .then(([summaryResponse, sessionResponse, templateResponse]) => {
+      .then(([scopeResponse, sessionResponse, templateResponse]) => {
         if (!active) return;
-        setSummary(summaryResponse);
+        setAssignmentScope(scopeResponse);
         setSessions(asItems(sessionResponse));
         setTemplates(asItems(templateResponse).filter((item) => item.status === "active"));
         const requested = initialScope.current;
-        const classes = summaryResponse?.classes || [];
+        const classes = scopeResponse?.classes || [];
         setClassId(
           classes.find((item) => item.class_id === requested.class_id)?.class_id ||
             classes[0]?.class_id || "",
         );
         setSessionId(
           asItems(sessionResponse).find((item) => item.id === requested.academic_session_id)?.id ||
-            summaryResponse?.academic_session_id ||
+            scopeResponse?.academic_session_id ||
             asItems(sessionResponse).find((item) => item.is_current)?.id ||
             asItems(sessionResponse)[0]?.id ||
             "",
         );
-        setTermId(requested.academic_term_id || summaryResponse?.academic_term_id || "");
+        setTermId(requested.academic_term_id || scopeResponse?.academic_term_id || "");
       })
       .catch((requestError) => {
         if (active) setError(parseApiError(requestError, "Failed to load comment workspace.").message);
@@ -179,22 +178,7 @@ function TeacherStudentCommentsPage() {
     };
   }, [sessionId, showError]);
 
-  const reloadSummary = useCallback(async () => {
-    summaryRequest.current?.abort();
-    const controller = new AbortController();
-    summaryRequest.current = controller;
-    setSummaryError("");
-    try {
-      const response = await reportCommentService.getTeacherCommentSummary({ signal: controller.signal });
-      if (!controller.signal.aborted) setSummary(response);
-    } catch {
-      if (!controller.signal.aborted) setSummaryError("Totals couldn’t be updated. Try Refresh.");
-    }
-  }, []);
-
-  useEffect(() => () => summaryRequest.current?.abort(), []);
-
-  const loadRoster = useCallback(async ({ quiet = false } = {}) => {
+  const reloadBroadsheet = useCallback(async ({ quiet = false } = {}) => {
     rosterRequest.current?.abort();
     if (!quiet) {
       setRosterData(null);
@@ -226,29 +210,25 @@ function TeacherStudentCommentsPage() {
   }, [classId, sessionId, termId, terms]);
 
   useEffect(() => {
-    loadRoster();
+    reloadBroadsheet();
     return () => rosterRequest.current?.abort();
-  }, [loadRoster]);
-
-  const reloadBroadsheet = useCallback(({ reloadRoster = true, quiet = true } = {}) =>
-    Promise.all([reloadSummary(), ...(reloadRoster ? [loadRoster({ quiet })] : [])]),
-  [reloadSummary, loadRoster]);
+  }, [reloadBroadsheet]);
 
   useEffect(() => {
     const onFinished = ({ detail }) => {
       if (!detail) return;
       const sameScope = detail.class_id === classId &&
         detail.academic_session_id === sessionId && detail.academic_term_id === termId;
-      // The KPI summary covers all assigned classes; only reload rows for the visible scope.
-      void reloadBroadsheet({ reloadRoster: sameScope });
+      // The cards and rows share the same selected class and academic period.
+      if (sameScope) void reloadBroadsheet({ quiet: true });
     };
     window.addEventListener(TEACHER_COMMENT_JOB_FINISHED, onFinished);
     return () => window.removeEventListener(TEACHER_COMMENT_JOB_FINISHED, onFinished);
   }, [classId, sessionId, termId, reloadBroadsheet]);
 
   const classOptions = useMemo(
-    () => (summary?.classes || []).map((item) => ({ value: item.class_id, label: item.class_name })),
-    [summary],
+    () => (assignmentScope?.classes || []).map((item) => ({ value: item.class_id, label: item.class_name })),
+    [assignmentScope],
   );
   const sessionOptions = useMemo(
     () => sessions.map((item) => ({ value: item.id, label: item.name || item.id })),
@@ -263,9 +243,11 @@ function TeacherStudentCommentsPage() {
     academic_session_id: sessionId,
     academic_term_id: termId,
   }).toString();
-  const rows = useMemo(
-    () => rosterData?.key === resultScope ? rosterData.rows : [],
-    [rosterData, resultScope],
+  const scopedRoster = rosterData?.key === resultScope ? rosterData : null;
+  const rows = useMemo(() => scopedRoster?.rows || [], [scopedRoster]);
+  const totals = useMemo(
+    () => scopedRoster ? teacherBroadsheetCommentTotals(scopedRoster.rows) : null,
+    [scopedRoster],
   );
   const readinessStudent = readinessStudentId ? rows.find((row) => row.student_id === readinessStudentId) : null;
   const filteredRows = useMemo(() => {
@@ -350,7 +332,7 @@ function TeacherStudentCommentsPage() {
         showSuccess("Comment saved as draft.");
       }
       setEditor(null);
-      await reloadBroadsheet();
+      await reloadBroadsheet({ quiet: true });
     } catch (requestError) {
       showError(
         parseApiError(
@@ -380,9 +362,7 @@ function TeacherStudentCommentsPage() {
       <div className="space-y-5">
         {error ? <div className="rounded-2xl border border-error/30 bg-error-soft px-4 py-3 text-sm text-error">{error}</div> : null}
 
-        {summaryError ? <p role="status" className="text-sm text-text-muted">{summaryError}</p> : null}
-
-        {!summary?.class_teacher_class_count ? (
+        {!assignmentScope?.class_teacher_class_count ? (
           <Card className="p-6">
             <EmptyState
               title="Class teacher assignment required"
@@ -393,11 +373,11 @@ function TeacherStudentCommentsPage() {
           <>
             <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
               {[
-                ["Comments to submit", summary.students_requiring_comments],
-                ["Draft", summary.draft_comments],
-                ["Submitted", summary.submitted_comments],
-                ["Needs review", summary.needs_review_comments],
-                ["Completion", `${summary.comment_completion_percent}%`],
+                ["Comments to submit", totals?.students_requiring_comments ?? "—"],
+                ["Draft", totals?.draft_comments ?? "—"],
+                ["Submitted", totals?.submitted_comments ?? "—"],
+                ["Needs review", totals?.needs_review_comments ?? "—"],
+                ["Completion", totals ? `${totals.comment_completion_percent}%` : "—"],
               ].map(([label, value]) => (
                 <Card key={label} className="rounded-lg p-4">
                   <p className="text-xs font-semibold uppercase text-text-muted">{label}</p>

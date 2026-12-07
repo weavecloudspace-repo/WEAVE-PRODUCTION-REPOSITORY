@@ -18,7 +18,9 @@ from app.modules.teachers.models import TeacherMembership
 
 class TeacherCommentSummaryService:
     @staticmethod
-    async def build(db, *, teacher: TeacherMembership) -> TeacherCommentDashboardSummary:
+    async def build(
+        db, *, teacher: TeacherMembership, scope_only: bool = False
+    ) -> TeacherCommentDashboardSummary:
         tenant_id = teacher.tenant_id
         class_rows = (
             await db.execute(
@@ -70,7 +72,7 @@ class TeacherCommentSummaryService:
                 )
             ).scalar_one_or_none()
 
-        if session is None or term is None or not scopes:
+        if scope_only or session is None or term is None or not scopes:
             return TeacherCommentDashboardSummary(
                 classes=scopes,
                 class_teacher_class_count=len(scopes),
