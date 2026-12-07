@@ -37,3 +37,23 @@ test("a completed transition that found no targets is shown as no work", () => {
   assert.doesNotMatch(render(job), /0 processed/);
   assert.match(render({ ...job, status: "queued", targets_pending: true }), /Checks eligible results/);
 });
+
+
+const ringSource = await readFile(new URL("../../src/features/academic-jobs/JobsRingButtonContent.jsx", import.meta.url), "utf8");
+const { code: ringCode } = await transformWithOxc(
+  ringSource.slice(ringSource.indexOf("export default")).replace("export default ", ""),
+  "JobsRingButtonContent.jsx", { jsx: { runtime: "classic" } },
+);
+const Ring = runInNewContext(`${ringCode}\nJobsRingButtonContent`, { React, Layers: () => null });
+
+test("the running highlight stays on the unfinished ring without changing progress", () => {
+  const progress = { total: 5, completed: 3, attention: 1, remaining: 1 };
+  const renderRing = (running) => renderToStaticMarkup(React.createElement(Ring, { progress, running, active: 1 }));
+  assert.doesNotMatch(renderRing(false), /data-job-ring-sweep/);
+  assert.match(renderRing(true), /data-job-ring-sweep/);
+  assert.match(renderRing(true), /stroke-dasharray="60 100"/);
+  assert.match(renderRing(true), /--job-ring-sweep-from:-80;--job-ring-sweep-to:-92/);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(Ring, {
+    progress: { total: 1, completed: 1, attention: 0, remaining: 0 }, running: true,
+  })), /data-job-ring-sweep/);
+});
