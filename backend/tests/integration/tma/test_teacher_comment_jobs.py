@@ -23,10 +23,17 @@ from app.modules.report_cards.comment_models import (
     TeacherCommentSource,
     TeacherCommentStatus,
 )
-from app.modules.report_cards.comment_schemas import TeacherCommentOverrideRequest, TeacherCommentWrite
+from app.modules.report_cards.comment_schemas import (
+    TeacherCommentOverrideRequest,
+    TeacherCommentWrite,
+)
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.service import ReportCardService
-from app.modules.student_academics.models import AcademicResultStatus, StudentSubjectResult
+from app.modules.student_academics.models import (
+    AcademicResultStatus,
+    StudentAssessmentScore,
+    StudentSubjectResult,
+)
 from app.modules.student_academics.schemas import (
     StudentSubjectResultReopenRequest,
     StudentSubjectResultStatusUpdate,
@@ -233,7 +240,7 @@ async def test_relocked_result_can_redraft_and_resubmit_teacher_comment(tma_worl
                 owner_type=CommentTemplateOwnerType.TEACHER,
                 teacher_membership_id=teacher.id,
                 minimum_score=70,
-                maximum_score=89,
+                maximum_score=79 if template_case == "out_of_band" else 89,
                 text="Original template wording.",
                 is_default=True,
                 status=CommentTemplateStatus.ACTIVE,
@@ -255,6 +262,7 @@ async def test_relocked_result_can_redraft_and_resubmit_teacher_comment(tma_worl
     )
     original = await w.db.get(StudentTermTeacherComment, saved.id)
     assert original.status == TeacherCommentStatus.SUBMITTED
+    assert original.average_snapshot == Decimal("75")
     result_id = await w.db.scalar(
         select(StudentSubjectResult.id).where(StudentSubjectResult.student_id == student.id)
     )
@@ -266,9 +274,13 @@ async def test_relocked_result_can_redraft_and_resubmit_teacher_comment(tma_worl
     blocked = await teacher_comments.execute_batch(w.db, teacher, scope, [student.id])
     assert blocked == {student.id: "All expected results must be finalized and locked."}
 
-    if template_case == "out_of_band":
-        template.minimum_score = Decimal("80")
-        await w.db.flush()
+    score = await w.db.scalar(
+        select(StudentAssessmentScore).where(
+            StudentAssessmentScore.student_subject_result_id == result_id
+        )
+    )
+    score.score = Decimal("17")
+    await w.db.flush()
     for status in (
         AcademicResultStatus.SUBMITTED,
         AcademicResultStatus.APPROVED,
@@ -303,14 +315,15 @@ async def test_relocked_result_can_redraft_and_resubmit_teacher_comment(tma_worl
     assert updated.id == saved.id
     assert updated.status == TeacherCommentStatus.DRAFT
     assert updated.submitted_at is None
-    assert updated.average_snapshot == Decimal("75")
+    assert updated.average_snapshot == Decimal("85")
     assert updated.comment_text == saved.comment_text
     assert updated.source_template_id == (template_id if template_case == "matching" else None)
     versions = await teacher_comments.freeze_submission_targets(w.db, teacher, scope)
     assert versions.keys() == {str(updated.id)}
-    assert await teacher_comments.execute_submission_batch(
+    submitted = await teacher_comments.execute_submission_batch(
         w.db, teacher, scope, [updated.id], draft_versions=versions
-    ) == {updated.id: None}
+    )
+    assert submitted == {updated.id: None}
     card = await ReportCardService.generate_for_student(
         w.db, w.admin, **period, principal_comment="Principal reviewed."
     )
