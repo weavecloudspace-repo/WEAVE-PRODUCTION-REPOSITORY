@@ -19,11 +19,13 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
     if (!cardId || (role === "parent" && !childId)) return undefined;
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    const request = role === "admin"
-      ? reportCardService.getAdminReportCard(cardId, options)
-      : role === "parent"
-        ? reportCardService.getChildReportCard(childId, cardId, options)
-        : reportCardService.getMyReportCard(cardId, options);
+    const loaders = {
+      admin: () => reportCardService.getAdminReportCard(cardId, options),
+      teacher: () => reportCardService.getTeacherReportCard(cardId, options),
+      parent: () => reportCardService.getChildReportCard(childId, cardId, options),
+      student: () => reportCardService.getMyReportCard(cardId, options),
+    };
+    const request = (loaders[role] || loaders.student)();
 
     request.then((card) => {
       if (controller.signal.aborted) return;
