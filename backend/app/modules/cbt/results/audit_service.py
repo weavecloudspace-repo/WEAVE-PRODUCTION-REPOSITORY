@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, select, tuple_
+from sqlalchemy import String, and_, cast, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException, NotFoundException
@@ -21,6 +21,7 @@ from app.modules.cbt.results.repository import CBTResultIngestionRepository
 from app.modules.cbt.results.schemas import (
     CBTResultAuditFilterOption,
     CBTResultAuditFilterOptionsResponse,
+    CBTResultAuditSubjectOption,
     CBTResultIngestionBatchResponse,
     CBTResultIngestionItemResponse,
 )
@@ -253,68 +254,108 @@ class CBTResultIngestionAuditService:
         return responses
 
     @staticmethod
-    async def _filter_options(
+    async def search_exams(
         db: AsyncSession,
         *,
         tenant_id: UUID,
-    ) -> CBTResultAuditFilterOptionsResponse:
-        """Build valid filter choices from tenant-owned ingestion evidence."""
-
-        exam_rows = (
-            await db.execute(
-                select(
-                    CBTResultIngestionBatch.source_exam_id,
+        academic_session_id: UUID | None = None,
+        academic_term_id: UUID | None = None,
+        academic_level_id: UUID | None = None,
+        curriculum_subject_id: UUID | None = None,
+        assessment_component_id: UUID | None = None,
+        query: str | None = None,
+    ) -> list[CBTResultAuditFilterOption]:
+        batch = CBTResultIngestionBatch
+        scopes = [
+            column == value
+            for column, value in (
+                (batch.academic_session_id, academic_session_id),
+                (batch.academic_term_id, academic_term_id),
+                (batch.academic_level_id, academic_level_id),
+                (batch.curriculum_subject_id, curriculum_subject_id),
+                (batch.assessment_component_id, assessment_component_id),
+            )
+            if value is not None
+        ]
+        if query is not None:
+            terms = query.lower().split()
+            if len(query.strip()) < 2:
+                return []
+            label = func.lower(
+                func.concat_ws(
+                    " ",
                     Subject.name,
                     AssessmentComponent.name,
                     AcademicLevel.name,
-                    AcademicTerm.name,
-                    CBTResultIngestionBatch.exam_date,
-                )
-                .outerjoin(
-                    CurriculumSubject,
-                    and_(
-                        CurriculumSubject.id == CBTResultIngestionBatch.curriculum_subject_id,
-                        CurriculumSubject.tenant_id == CBTResultIngestionBatch.tenant_id,
-                    ),
-                )
-                .outerjoin(
-                    Subject,
-                    and_(
-                        Subject.id == CurriculumSubject.subject_id,
-                        Subject.tenant_id == CBTResultIngestionBatch.tenant_id,
-                    ),
-                )
-                .outerjoin(
-                    AssessmentComponent,
-                    and_(
-                        AssessmentComponent.id == CBTResultIngestionBatch.assessment_component_id,
-                        AssessmentComponent.tenant_id == CBTResultIngestionBatch.tenant_id,
-                    ),
-                )
-                .outerjoin(
-                    AcademicLevel,
-                    and_(
-                        AcademicLevel.id == CBTResultIngestionBatch.academic_level_id,
-                        AcademicLevel.tenant_id == CBTResultIngestionBatch.tenant_id,
-                    ),
-                )
-                .outerjoin(
-                    AcademicTerm,
-                    and_(
-                        AcademicTerm.id == CBTResultIngestionBatch.academic_term_id,
-                        AcademicTerm.tenant_id == CBTResultIngestionBatch.tenant_id,
-                    ),
-                )
-                .where(CBTResultIngestionBatch.tenant_id == tenant_id)
-                .distinct(CBTResultIngestionBatch.source_exam_id)
-                .order_by(
-                    CBTResultIngestionBatch.source_exam_id,
-                    CBTResultIngestionBatch.created_at.desc(),
+                    cast(AcademicTerm.name, String),
+                    cast(batch.exam_date, String),
+                    func.to_char(batch.exam_date, "DD Mon YYYY"),
                 )
             )
-        ).all()
+            scopes.extend(label.contains(word, autoescape=True) for word in terms)
 
-        exams = [
+        candidates = (
+            select(
+                CBTResultIngestionBatch.source_exam_id,
+                Subject.name,
+                AssessmentComponent.name,
+                AcademicLevel.name,
+                AcademicTerm.name,
+                CBTResultIngestionBatch.exam_date,
+            )
+            .outerjoin(
+                CurriculumSubject,
+                and_(
+                    CurriculumSubject.id == CBTResultIngestionBatch.curriculum_subject_id,
+                    CurriculumSubject.tenant_id == CBTResultIngestionBatch.tenant_id,
+                ),
+            )
+            .outerjoin(
+                Subject,
+                and_(
+                    Subject.id == CurriculumSubject.subject_id,
+                    Subject.tenant_id == CBTResultIngestionBatch.tenant_id,
+                ),
+            )
+            .outerjoin(
+                AssessmentComponent,
+                and_(
+                    AssessmentComponent.id == CBTResultIngestionBatch.assessment_component_id,
+                    AssessmentComponent.tenant_id == CBTResultIngestionBatch.tenant_id,
+                ),
+            )
+            .outerjoin(
+                AcademicLevel,
+                and_(
+                    AcademicLevel.id == CBTResultIngestionBatch.academic_level_id,
+                    AcademicLevel.tenant_id == CBTResultIngestionBatch.tenant_id,
+                ),
+            )
+            .outerjoin(
+                AcademicTerm,
+                and_(
+                    AcademicTerm.id == CBTResultIngestionBatch.academic_term_id,
+                    AcademicTerm.tenant_id == CBTResultIngestionBatch.tenant_id,
+                ),
+            )
+            .where(CBTResultIngestionBatch.tenant_id == tenant_id, *scopes)
+            .distinct(CBTResultIngestionBatch.source_exam_id)
+            .order_by(
+                CBTResultIngestionBatch.source_exam_id,
+                CBTResultIngestionBatch.created_at.desc(),
+                CBTResultIngestionBatch.id.desc(),
+            )
+        )
+        if query is not None:
+            latest = candidates.subquery()
+            candidates = (
+                select(latest)
+                .order_by(latest.c.exam_date.desc(), latest.c.source_exam_id)
+                .limit(20)
+            )
+        exam_rows = (await db.execute(candidates)).all()
+
+        return [
             CBTResultAuditFilterOption(
                 id=exam_id,
                 label=_exam_display_label(
@@ -335,20 +376,38 @@ class CBTResultIngestionAuditService:
             ) in exam_rows
         ]
 
-        async def options_for(model, id_column, label_column, ledger_column):
+    @classmethod
+    async def _filter_options(
+        cls,
+        db: AsyncSession,
+        *,
+        tenant_id: UUID,
+        academic_session_id: UUID | None = None,
+        academic_term_id: UUID | None = None,
+        academic_level_id: UUID | None = None,
+        include_exams: bool = True,
+    ) -> CBTResultAuditFilterOptionsResponse:
+        batch = CBTResultIngestionBatch
+        session_scope = (
+            [batch.academic_session_id == academic_session_id] if academic_session_id else []
+        )
+        period_scope = [*session_scope]
+        if academic_term_id:
+            period_scope.append(batch.academic_term_id == academic_term_id)
+        level_scope = [*period_scope]
+        if academic_level_id:
+            level_scope.append(batch.academic_level_id == academic_level_id)
+
+        async def options_for(model, id_column, label_column, ledger_column, scope=()):
             rows = (
                 await db.execute(
                     select(id_column, label_column)
                     .join(
-                        CBTResultIngestionBatch,
-                        and_(
-                            ledger_column == id_column,
-                            CBTResultIngestionBatch.tenant_id == model.tenant_id,
-                        ),
+                        batch, and_(ledger_column == id_column, batch.tenant_id == model.tenant_id)
                     )
-                    .where(model.tenant_id == tenant_id)
+                    .where(model.tenant_id == tenant_id, *scope)
                     .distinct()
-                    .order_by(label_column)
+                    .order_by(label_column, id_column)
                 )
             ).all()
             return [
@@ -363,65 +422,105 @@ class CBTResultIngestionAuditService:
             AcademicSession,
             AcademicSession.id,
             AcademicSession.name,
-            CBTResultIngestionBatch.academic_session_id,
+            batch.academic_session_id,
         )
-        terms = await options_for(
-            AcademicTerm,
-            AcademicTerm.id,
-            AcademicTerm.name,
-            CBTResultIngestionBatch.academic_term_id,
-        )
+        term_rows = (
+            await db.execute(
+                select(AcademicTerm.id, AcademicTerm.name, AcademicSession.name)
+                .select_from(batch)
+                .join(
+                    AcademicTerm,
+                    and_(
+                        AcademicTerm.id == batch.academic_term_id,
+                        AcademicTerm.tenant_id == batch.tenant_id,
+                    ),
+                )
+                .join(
+                    AcademicSession,
+                    and_(
+                        AcademicSession.id == batch.academic_session_id,
+                        AcademicSession.tenant_id == batch.tenant_id,
+                    ),
+                )
+                .where(batch.tenant_id == tenant_id, *session_scope)
+                .distinct()
+                .order_by(AcademicSession.name.desc(), AcademicTerm.name, AcademicTerm.id)
+            )
+        ).all()
+        terms = [
+            CBTResultAuditFilterOption(
+                id=term_id,
+                label=_enum_label(term_name)
+                if academic_session_id
+                else f"{_enum_label(term_name)} · {session_name}",
+            )
+            for term_id, term_name, session_name in term_rows
+        ]
         levels = await options_for(
             AcademicLevel,
             AcademicLevel.id,
             AcademicLevel.name,
-            CBTResultIngestionBatch.academic_level_id,
+            batch.academic_level_id,
+            period_scope,
         )
         components = await options_for(
             AssessmentComponent,
             AssessmentComponent.id,
             AssessmentComponent.name,
-            CBTResultIngestionBatch.assessment_component_id,
+            batch.assessment_component_id,
         )
-        servers = await options_for(
-            CBTServer,
-            CBTServer.id,
-            CBTServer.name,
-            CBTResultIngestionBatch.cbt_server_id,
-        )
-
+        servers = await options_for(CBTServer, CBTServer.id, CBTServer.name, batch.cbt_server_id)
         subject_rows = (
             await db.execute(
-                select(CurriculumSubject.id, Subject.name)
+                select(CurriculumSubject.id, Subject.name, AcademicLevel.id, AcademicLevel.name)
+                .select_from(batch)
                 .join(
-                    CBTResultIngestionBatch,
+                    CurriculumSubject,
                     and_(
-                        CBTResultIngestionBatch.curriculum_subject_id == CurriculumSubject.id,
-                        CBTResultIngestionBatch.tenant_id == CurriculumSubject.tenant_id,
+                        CurriculumSubject.id == batch.curriculum_subject_id,
+                        CurriculumSubject.tenant_id == batch.tenant_id,
                     ),
                 )
                 .join(
                     Subject,
                     and_(
                         Subject.id == CurriculumSubject.subject_id,
-                        Subject.tenant_id == CurriculumSubject.tenant_id,
+                        Subject.tenant_id == batch.tenant_id,
                     ),
                 )
-                .where(CurriculumSubject.tenant_id == tenant_id)
+                .join(
+                    AcademicLevel,
+                    and_(
+                        AcademicLevel.id == batch.academic_level_id,
+                        AcademicLevel.tenant_id == batch.tenant_id,
+                    ),
+                )
+                .where(batch.tenant_id == tenant_id, *level_scope)
                 .distinct()
-                .order_by(Subject.name)
+                .order_by(Subject.name, AcademicLevel.name, CurriculumSubject.id, AcademicLevel.id)
             )
         ).all()
-        subjects = [
-            CBTResultAuditFilterOption(id=row_id, label=name) for row_id, name in subject_rows
+        subject_levels = [
+            CBTResultAuditSubjectOption(
+                id=subject_id,
+                label=name,
+                academic_level_id=level_id,
+                academic_level_label=level_name,
+            )
+            for subject_id, name, level_id, level_name in subject_rows
         ]
-
         return CBTResultAuditFilterOptionsResponse(
-            exams=exams,
+            exams=await cls.search_exams(db, tenant_id=tenant_id) if include_exams else [],
             sessions=sessions,
             terms=terms,
             levels=levels,
-            subjects=subjects,
+            subjects=[
+                CBTResultAuditFilterOption(id=subject_id, label=label)
+                for subject_id, label in {
+                    option.id: option.label for option in subject_levels
+                }.items()
+            ],
+            subject_levels=subject_levels,
             assessment_components=components,
             servers=servers,
             statuses=[status.value for status in CBTResultIngestionStatus],
@@ -433,8 +532,9 @@ class CBTResultIngestionAuditService:
         db: AsyncSession,
         *,
         tenant_id: UUID,
+        **scope: Any,
     ) -> CBTResultAuditFilterOptionsResponse:
-        return await cls._filter_options(db, tenant_id=tenant_id)
+        return await cls._filter_options(db, tenant_id=tenant_id, **scope)
 
     @classmethod
     async def get_filter_options_for_superadmin(
@@ -442,8 +542,9 @@ class CBTResultIngestionAuditService:
         db: AsyncSession,
         *,
         tenant_id: UUID,
+        **scope: Any,
     ) -> CBTResultAuditFilterOptionsResponse:
-        return await cls._filter_options(db, tenant_id=tenant_id)
+        return await cls._filter_options(db, tenant_id=tenant_id, **scope)
 
     @classmethod
     async def list_batches_for_admin(
