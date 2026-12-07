@@ -156,9 +156,7 @@ class NotificationService:
         return delivery
 
     @staticmethod
-    async def dismiss_batch(
-        db: AsyncSession, *, actor, notification_ids: list[uuid.UUID]
-    ) -> None:
+    async def dismiss_batch(db: AsyncSession, *, actor, notification_ids: list[uuid.UUID]) -> None:
         actor_type = actor_type_for(actor)
         tenant_id = actor_tenant_id(actor)
         dismissed_ids = await CommunicationRepository.dismiss_notification_batch(
