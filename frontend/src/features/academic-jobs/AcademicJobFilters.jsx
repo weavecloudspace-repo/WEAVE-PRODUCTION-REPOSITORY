@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import SearchableSelect from "../../components/ui/SearchableSelect";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
 import { loadAcademicResultPeriods, termsForSession } from "../academic-admin/academicResultPeriods";
@@ -21,15 +22,19 @@ async function loadClasses() {
   }
 }
 
-function Picker({ label, all, value, onChange, options, disabled = false }) {
+function Picker({ label, all, value, onChange, options, searchPlaceholder, disabled = false }) {
   return (
-    <label className="min-w-0 space-y-1 text-sm font-medium text-text">
-      <span className="block">{label}</span>
-      <select value={value || ""} disabled={disabled} onChange={(event) => onChange(event.target.value)} className="input-base w-full">
-        <option value="">{all}</option>
-        {options.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
-      </select>
-    </label>
+    <SearchableSelect
+      label={label}
+      value={value}
+      options={[{ value: "", label: all }, ...options]}
+      placeholder={all}
+      disabled={disabled}
+      onChange={onChange}
+      searchable={Boolean(searchPlaceholder)}
+      searchPlaceholder={searchPlaceholder}
+      buttonClassName="min-h-11 rounded-full border-border bg-surface-muted/40 px-4 py-2 text-sm font-medium text-text hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+    />
   );
 }
 
@@ -51,22 +56,39 @@ export default function AcademicJobFilters({ filters, onChange }) {
   }, []);
 
   const classes = (filtersData?.classes || []).map((group) => ({
-    id: group.id,
-    name: group.display_name || [group.academic_level_name, group.arm_label || group.arm].filter(Boolean).join(" ") || "Unnamed class",
+    value: group.id,
+    label: group.display_name || [group.academic_level_name, group.arm_label || group.arm].filter(Boolean).join(" ") || "Unnamed class",
   }));
-  const terms = termsForSession(filtersData?.terms || [], filters.academic_session_id).map((term) => ({
-    id: term.id, name: term.display_name || term.name?.replaceAll("_", " ") || "Term",
-  }));
+  const sessions = filtersData?.sessions || [];
+  const terms = filtersData?.terms || [];
+  const periods = sessions.flatMap(({ id, name }) => [
+    { value: `session:${id}`, label: `All terms · ${name}` },
+    ...termsForSession(terms, id).map((term) => ({
+      value: `term:${term.id}`,
+      label: `${term.display_name || term.name?.replaceAll("_", " ") || "Term"} · ${name}`,
+    })),
+  ]);
+  const periodValue = filters.academic_term_id ? `term:${filters.academic_term_id}` :
+    filters.academic_session_id ? `session:${filters.academic_session_id}` : "";
+
+  function setPeriod(value) {
+    const [scope, id] = value.split(":");
+    const term = scope === "term" ? terms.find((item) => item.id === id) : null;
+    onChange({
+      ...filters,
+      academic_session_id: term?.academic_session_id || (scope === "session" ? id : ""),
+      academic_term_id: term?.id || "",
+    });
+  }
 
   return (
-    <div className="rounded-2xl border border-border bg-surface p-3">
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <Picker label="Class" all="All classes" value={filters.class_id} disabled={!classes.length} onChange={(class_id) => onChange({ ...filters, class_id })} options={classes} />
-        <Picker label="Session" all="All sessions" value={filters.academic_session_id} disabled={!filtersData?.sessions.length} onChange={(academic_session_id) => onChange({ ...filters, academic_session_id, academic_term_id: "" })} options={filtersData?.sessions || []} />
-        <Picker label="Term" all={filters.academic_session_id ? "All terms" : "Select session first"} value={filters.academic_term_id} disabled={!terms.length} onChange={(academic_term_id) => onChange({ ...filters, academic_term_id })} options={terms} />
-        <Picker label="Status" all="All statuses" value={filters.status} onChange={(status) => onChange({ ...filters, status })} options={statuses} />
+    <div className="space-y-2">
+      <div className="grid max-w-3xl grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:grid-cols-3" aria-label="Filter job list" role="group">
+        <Picker label="Class" all="All classes" searchPlaceholder="Find a class" value={filters.class_id} disabled={!classes.length} onChange={(class_id) => onChange({ ...filters, class_id })} options={classes} />
+        <Picker label="Academic period" all="All periods" searchPlaceholder="Find a session or term" value={periodValue} disabled={!periods.length} onChange={setPeriod} options={periods} />
+        <Picker label="Status" all="All statuses" value={filters.status} onChange={(status) => onChange({ ...filters, status })} options={statuses.map(({ id, name }) => ({ value: id, label: name }))} />
       </div>
-      {filtersData?.unavailable ? <p className="mt-2 text-xs text-text-muted">Some filters couldn’t be loaded. You can still view jobs.</p> : null}
+      {filtersData?.unavailable ? <p className="text-xs text-text-muted">Some filters couldn’t be loaded. You can still view jobs.</p> : null}
     </div>
   );
 }

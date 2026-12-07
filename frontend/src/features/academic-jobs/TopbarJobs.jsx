@@ -1,4 +1,4 @@
-import { ChevronRight, ListTodo } from "lucide-react";
+import { ChevronRight, Layers, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -123,31 +123,41 @@ export default function TopbarJobs({ academic, imports }) {
           aria-label={`Academic jobs, ${jobs.length} active`}
           className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-header-surface/90 px-2 text-header-muted hover:bg-header-hover hover:text-header-text sm:gap-2 sm:px-3"
         >
-          <ListTodo aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <Layers aria-hidden="true" strokeWidth={2.25} className="h-4 w-4 shrink-0" />
           <span className="hidden text-xs font-semibold lg:inline">Jobs</span>
           <span className="rounded-full bg-primary-soft px-1.5 text-xs font-semibold text-primary">{jobs.length}</span>
         </button>
       }
     >
-      <div className="px-2 pb-2 pt-1">
-        <p className="text-sm font-semibold text-text">Background jobs</p>
-        <p className="text-xs text-text-muted" role="status">
-          {reconnecting ? "Live updates disconnected. Reconnecting…" : "Select a job to open its page."}
-        </p>
+      <div className="flex items-start justify-between gap-2 px-2 pb-2 pt-1">
+        <div>
+          <p className="text-sm font-semibold text-text">Academic jobs</p>
+          <p className="text-xs text-text-muted" role="status">
+            {reconnecting ? "Live updates disconnected. Reconnecting…" : "Select a job to open its page."}
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="Close jobs"
+          onClick={() => setOpen(false)}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-muted hover:text-text"
+        >
+          <X aria-hidden="true" className="h-4 w-4" />
+        </button>
       </div>
       <ul className="max-h-[50dvh] divide-y divide-border overflow-y-auto">
         {jobs.map((job) => (
           <li key={`${job.kind}:${job.id}`}>
             <Link to={jobPath(job)} onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-sm font-semibold text-text">{jobLabel(job)}</span>
+                <p className="text-sm font-semibold text-text">{jobLabel(job)}</p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 truncate text-xs text-text-muted">
+                    {[job.class_name || job.class_label || (job.kind === "import" ? "Import History" : "Class"), job.term_name || job.term_label].filter(Boolean).join(" · ")}
+                  </span>
                   <JobStatus job={job} />
                 </div>
-                <p className="truncate text-xs text-text-muted">
-                  {[job.class_name || job.class_label || (job.kind === "import" ? "Import History" : "Class"), job.term_name || job.term_label].filter(Boolean).join(" · ")}
-                </p>
-                <JobProgress job={job} compact />
+                {job.status === "running" ? <JobProgress job={job} compact /> : null}
               </div>
               <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-text-muted" />
             </Link>

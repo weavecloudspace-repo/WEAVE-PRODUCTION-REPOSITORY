@@ -48,6 +48,7 @@ function useMobileViewport() {
 
 function SearchableSelect({
   label,
+  ariaLabel,
   value = "",
   onChange,
   options = [],
@@ -136,7 +137,7 @@ function SearchableSelect({
       data-modal-popover="true"
       id={`${id}-listbox`}
       role="listbox"
-      aria-label={label || placeholder}
+      aria-label={ariaLabel || label || placeholder}
       onClick={(event) => event.stopPropagation()}
       style={mobile ? undefined : { ...placement, visibility: placement ? "visible" : "hidden" }}
       className={cn(
@@ -246,6 +247,7 @@ function SearchableSelect({
           disabled={disabled}
           ref={triggerRef}
           role="combobox"
+          aria-label={ariaLabel || label}
           aria-expanded={open}
           aria-controls={`${id}-listbox`}
           aria-haspopup="listbox"

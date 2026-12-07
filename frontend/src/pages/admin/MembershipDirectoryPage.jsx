@@ -30,6 +30,7 @@ import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
 import Dropdown from "../../components/ui/Dropdown";
+import SearchableSelect from "../../components/ui/SearchableSelect";
 import Input from "../../components/ui/Input";
 import Modal from "../../components/ui/Modal";
 import { useToast } from "../../hooks/useToast";
@@ -1116,19 +1117,17 @@ function MembershipDirectoryPage({ role }) {
                   className="!min-h-9 !rounded-lg !py-1.5 pl-9"
                 />
               </div>
-              <select
-                aria-label="Filter by status"
-                className="input-base !min-h-9 !rounded-lg !py-1.5"
+              <SearchableSelect
+                ariaLabel="Filter by status"
+                buttonClassName="!min-h-9 !rounded-lg !py-1.5"
                 value={draftStatus}
-                onChange={(event) => setDraftStatus(event.target.value)}
-              >
-                <option value="">All statuses</option>
-                {statusOptions.map((status) => (
-                  <option key={status} value={status}>
-                    {titleCase(status)}
-                  </option>
-                ))}
-              </select>
+                onChange={setDraftStatus}
+                searchable={false}
+                options={[
+                  { value: "", label: "All statuses" },
+                  ...statusOptions.map((status) => ({ value: status, label: titleCase(status) })),
+                ]}
+              />
               <Button
                 type="button"
                 variant="outline"
