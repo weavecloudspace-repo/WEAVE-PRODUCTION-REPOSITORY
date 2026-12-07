@@ -6,19 +6,27 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 
 from app.config.settings import settings
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_teacher
 from app.core.exceptions import ConflictException, ForbiddenException, NotFoundException
+from app.modules.academic_jobs.cancellation import (
+    busy_cancel_error,
+    cancel_locked_job,
+    is_lock_timeout,
+    set_lock_timeout,
+)
 from app.modules.academic_jobs.dispatch import dispatch, publish_teacher_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.operations import ensure_entitlement
-from app.modules.academic_jobs.router import job_detail, job_scope_names
+from app.modules.academic_jobs.router import job_detail, job_scope_names, job_summary
 from app.modules.academic_jobs.schemas import (
     AcademicJobDetail,
     AcademicJobHistoryClear,
     AcademicJobList,
+    AcademicJobStatus,
     AcademicJobSummary,
 )
 from app.modules.academic_jobs.teacher_comments import (
@@ -31,6 +39,7 @@ from app.modules.academic_jobs.teacher_comments import (
     scope_from_payload,
     validate_scope,
 )
+from app.modules.academic_jobs.worker import wake_next_schools
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.subscriptions.service import SubscriptionFeatureService
@@ -115,7 +124,7 @@ async def create_teacher_comment_job(
     if prior is not None:
         if prior.kind != body.kind or scope_from_payload(prior.payload) != payload:
             raise ConflictException("This request ID was already used for another academic action.")
-        return AcademicJobSummary.model_validate(prior)
+        return job_summary(prior)
 
     snapshot = payload.model_dump(mode="json")
     frozen = await freeze_submission_targets(db, actor, payload) if is_submit else {}
@@ -149,7 +158,7 @@ async def create_teacher_comment_job(
         )
         if prior is None or prior.kind != body.kind or scope_from_payload(prior.payload) != payload:
             raise ConflictException("This request ID was already used for another academic action.")
-        return AcademicJobSummary.model_validate(prior)
+        return job_summary(prior)
 
     targets = list(frozen)
     for start in range(0, len(targets), 1000):
@@ -158,7 +167,7 @@ async def create_teacher_comment_job(
             [{"job_id": job_id, "target_id": UUID(item)} for item in targets[start : start + 1000]],
         )
     job = await _lookup(db, actor, job_id)
-    summary = AcademicJobSummary.model_validate(job)
+    summary = job_summary(job)
     await db.commit()
     background.add_task(_schedule, actor.tenant_id, actor.id, job.id, job.revision)
     return summary
@@ -173,9 +182,7 @@ async def list_teacher_comment_jobs(
     class_id: UUID | None = None,
     academic_session_id: UUID | None = None,
     academic_term_id: UUID | None = None,
-    status_filter: Literal["queued", "running", "completed", "failed"] | None = Query(
-        default=None, alias="status"
-    ),
+    status_filter: AcademicJobStatus | None = Query(default=None, alias="status"),
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
 ) -> AcademicJobList:
@@ -199,7 +206,7 @@ async def list_teacher_comment_jobs(
         .limit(limit)
     )
     return AcademicJobList(
-        total=total or 0, items=[AcademicJobSummary.model_validate(job) for job in jobs]
+        total=total or 0, items=[job_summary(job) for job in jobs]
     )
 
 
@@ -244,6 +251,33 @@ async def get_teacher_comment_job(
     return await job_detail(db, job, offset=offset, limit=limit, outcome_status=outcome_status)
 
 
+async def _notify_cancellation(tenant_id: UUID, actor_id: UUID, job_id: UUID) -> None:
+    await publish_teacher_change(tenant_id, actor_id, job_id=job_id, status="cancelled")
+    await wake_next_schools()
+
+
+@router.post("/{job_id}/cancel")
+async def cancel_teacher_comment_job(
+    job_id: UUID, db: DbSession, actor: TeacherActor, background: BackgroundTasks
+) -> AcademicJobSummary:
+    await _require_view(db, actor)
+    try:
+        await set_lock_timeout(db)
+        job = await _lookup(db, actor, job_id, lock=True)
+        changed = await cancel_locked_job(db, job, actor_id=actor.id, actor_type="teacher")
+        if changed:
+            await db.flush()
+        response = job_summary(job)
+        await db.commit()
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):
+            raise busy_cancel_error() from exc
+        raise
+    if changed:
+        background.add_task(_notify_cancellation, actor.tenant_id, actor.id, job_id)
+    return response
+
+
 @router.post("/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)
 async def retry_teacher_comment_job(
     job_id: UUID, db: DbSession, actor: TeacherActor, background: BackgroundTasks
@@ -256,7 +290,7 @@ async def retry_teacher_comment_job(
         db, actor, scope_from_payload(job.payload), require_current=job.kind == SUBMIT_KIND
     )
     if job.status in ("queued", "running"):
-        return AcademicJobSummary.model_validate(job)
+        return job_summary(job)
     if job.status != "failed" or not job.retryable:
         raise ConflictException("This teacher comment job cannot be retried.")
     job.status = "queued"
@@ -265,7 +299,7 @@ async def retry_teacher_comment_job(
     job.finished_at = None
     job.revision += 1
     await db.flush()
-    summary = AcademicJobSummary.model_validate(job)
+    summary = job_summary(job)
     await db.commit()
     background.add_task(_schedule, actor.tenant_id, actor.id, job.id, job.revision)
     return summary

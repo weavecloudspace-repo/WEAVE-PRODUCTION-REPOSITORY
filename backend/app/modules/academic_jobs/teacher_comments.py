@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundException
+from app.modules.academic_jobs.cancellation import draft_evidence
 from app.modules.report_cards.comment_models import (
     CommentTemplate,
     CommentTemplateOwnerType,
@@ -131,6 +132,8 @@ async def execute_batch(
     teacher: TeacherMembership,
     scope: TeacherCommentDraftScope,
     target_ids: list[UUID],
+    *,
+    undo_evidence: dict[UUID, dict] | None = None,
 ) -> dict[UUID, str | None]:
     await ensure_academic_write_window(db, tenant_id=teacher.tenant_id)
     await TMAAcademicGuard.lock(db, teacher.tenant_id)
@@ -248,14 +251,27 @@ async def execute_batch(
     if rows:
         # Share the worker's transaction with job-item checkpoints. A newly
         # written manual comment is preserved even on a unique-key collision.
-        created = set(
-            await db.scalars(
-                insert(StudentTermTeacherComment)
-                .values(list(rows.values()))
-                .on_conflict_do_nothing(constraint="uq_student_term_teacher_comment_context")
-                .returning(StudentTermTeacherComment.student_id)
-            )
+        statement = (
+            insert(StudentTermTeacherComment)
+            .values(list(rows.values()))
+            .on_conflict_do_nothing(constraint="uq_student_term_teacher_comment_context")
         )
+        if undo_evidence is None:
+            created = set(
+                await db.scalars(statement.returning(StudentTermTeacherComment.student_id))
+            )
+        else:
+            inserted = await db.execute(
+                statement.returning(
+                    StudentTermTeacherComment.student_id,
+                    StudentTermTeacherComment.id,
+                    StudentTermTeacherComment.updated_at,
+                )
+            )
+            created = set()
+            for student_id, draft_id, updated_at in inserted:
+                undo_evidence[student_id] = draft_evidence(draft_id, updated_at)
+                created.add(student_id)
         for student_id in rows:
             outcomes[student_id] = None if student_id in created else "A comment already exists."
     # Drafts do not change an effective submitted comment or any report snapshot.

@@ -17,7 +17,8 @@ class AcademicJob(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "request_id", name="uq_academic_jobs_tenant_request"),
         CheckConstraint(
-            "status IN ('queued','running','completed','failed')", name="ck_academic_jobs_status"
+            "status IN ('queued','running','completed','failed','cancelled')",
+            name="ck_academic_jobs_status",
         ),
         CheckConstraint(
             "total >= 0 AND processed >= 0 AND skipped >= 0 AND processed + skipped <= total",
@@ -26,6 +27,10 @@ class AcademicJob(TimestampMixin, Base):
         CheckConstraint(
             "NOT targets_pending OR (status IN ('queued','failed') AND total = 0)",
             name="ck_academic_jobs_pending_targets",
+        ),
+        CheckConstraint(
+            "undoable_processed >= 0 AND undoable_processed <= processed",
+            name="ck_academic_jobs_undoable_counts",
         ),
         Index("ix_academic_jobs_tenant_created", "tenant_id", "created_at"),
         Index("ix_academic_jobs_dispatch", "status", "created_at", "id"),
@@ -73,6 +78,9 @@ class AcademicJob(TimestampMixin, Base):
     attempt: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Every committed execution step advances this fencing token.
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    undoable_processed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cancelled_by_id: Mapped[UUID | None] = mapped_column(Uuid)
+    cancelled_by_actor_type: Mapped[str | None] = mapped_column(String(16))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     history_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -92,3 +100,4 @@ class AcademicJobItem(Base):
     target_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
     reason: Mapped[str | None] = mapped_column(String(500))
+    undo_evidence: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))

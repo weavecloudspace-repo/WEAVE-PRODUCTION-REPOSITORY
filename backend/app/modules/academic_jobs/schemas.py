@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+AcademicJobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+
 AcademicJobKind = Literal[
     "result.transition",
     "result.reopen",
@@ -27,7 +29,8 @@ class AcademicJobSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     kind: AcademicJobKind | Literal["teacher_comment.draft", "teacher_comment.submit"]
-    status: Literal["queued", "running", "completed", "failed"]
+    status: AcademicJobStatus
+    can_cancel: bool = False
     total: int
     targets_pending: bool = False
     processed: int

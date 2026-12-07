@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
+from app.modules.academic_jobs.cancellation import draft_evidence
 from app.modules.classes.models import ClassRoom
 from app.modules.report_cards.bulk_schemas import (
     BulkActionResponse,
@@ -173,6 +174,8 @@ async def execute_batch(
     kind: str,
     payload: AcademicJobPayload,
     target_ids: list[UUID],
+    *,
+    undo_evidence: dict[UUID, dict] | None = None,
 ) -> dict[UUID, str | None]:
     """Apply a bounded batch; the caller commits changes and checkpoints together."""
     await ensure_entitlement(db, actor.tenant_id)
@@ -217,7 +220,7 @@ async def execute_batch(
     for student_id in target_ids:
         try:
             async with db.begin_nested():
-                await ReportCardService.generate_for_student(
+                card = await ReportCardService.generate_for_student(
                     db,
                     actor,
                     student_id=student_id,
@@ -232,6 +235,8 @@ async def execute_batch(
             outcomes[student_id] = exc.detail
         else:
             outcomes[student_id] = None
+            if undo_evidence is not None:
+                undo_evidence[student_id] = draft_evidence(card.id, card.updated_at)
     return outcomes
 
 

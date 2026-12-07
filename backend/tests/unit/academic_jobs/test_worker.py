@@ -29,6 +29,7 @@ def _job(**kwargs):
                 total=2,
                 targets_pending=False,
                 processed=1,
+                undoable_processed=0,
                 skipped=0,
                 created_at=datetime.now(timezone.utc),
             )
