@@ -22,6 +22,14 @@ import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
 import { BroadsheetResultDrawer } from "./TeacherBroadsheetResultPage";
 
 const PAGE_SIZE = 50;
+const STATUS_OPTIONS = [
+  { value: "all", label: "All statuses" },
+  { value: "waiting_for_results", label: "Waiting for results" },
+  { value: "ready_for_comment", label: "Ready for comment" },
+  { value: "draft", label: "Draft" },
+  { value: "submitted", label: "Submitted" },
+  { value: "needs_review", label: "Needs review" },
+];
 
 const asItems = (response) =>
   Array.isArray(response)
@@ -49,7 +57,7 @@ const statusVariant = (status) => {
   return "default";
 };
 
-function SelectField({ label, value, options, onChange, placeholder, disabled }) {
+function SelectField({ label, value, options, onChange, placeholder, disabled, searchable = true }) {
   return (
     <SearchableSelect
       label={label}
@@ -57,6 +65,8 @@ function SelectField({ label, value, options, onChange, placeholder, disabled })
       options={options}
       placeholder={placeholder || "Select"}
       clearable={false}
+      searchable={searchable}
+      buttonClassName="rounded-lg"
       disabled={disabled}
       onChange={onChange}
     />
@@ -93,6 +103,7 @@ function TeacherStudentCommentsPage() {
   const [resultStudentId, setResultStudentId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [studentStatus, setStudentStatus] = useState("all");
   const [studentSearch, setStudentSearch] = useState(() => state?.broadsheetSearch || "");
 
   useEffect(() => {
@@ -217,8 +228,8 @@ function TeacherStudentCommentsPage() {
   );
   const readinessStudent = readinessStudentId ? rows.find((row) => row.student_id === readinessStudentId) : null;
   const filteredRows = useMemo(() => {
-    return filterStudentCommentRows(rows, studentSearch);
-  }, [rows, studentSearch]);
+    return filterStudentCommentRows(rows, studentSearch, studentStatus);
+  }, [rows, studentSearch, studentStatus]);
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visibleRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -351,22 +362,24 @@ function TeacherStudentCommentsPage() {
                 ["Needs review", summary.needs_review_comments],
                 ["Completion", `${summary.comment_completion_percent}%`],
               ].map(([label, value]) => (
-                <Card key={label} className="p-4">
+                <Card key={label} className="rounded-lg p-4">
                   <p className="text-xs font-semibold uppercase text-text-muted">{label}</p>
                   <p className="mt-2 text-2xl font-semibold text-text">{value}</p>
                 </Card>
               ))}
             </section>
 
-            <Card className="p-4 sm:p-5">
-              <div className="grid gap-4 lg:grid-cols-3">
+            <Card className="rounded-lg p-4 sm:p-5">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <SelectField label="Class" value={classId} options={classOptions} onChange={(value) => { setPage(1); setClassId(value); }} />
                 <SelectField label="Academic session" value={sessionId} options={sessionOptions} onChange={(value) => { setPage(1); setTerms([]); setTermId(""); setSessionId(value); }} />
                 <SelectField label="Academic term" value={termId} options={termOptions} onChange={(value) => { setPage(1); setTermId(value); }} disabled={!sessionId} />
+                <SelectField label="Comment status" value={studentStatus} options={STATUS_OPTIONS} searchable={false}
+                  onChange={(value) => { setPage(1); setStudentStatus(value); }} />
               </div>
             </Card>
 
-            <Card className="overflow-hidden">
+            <Card className="overflow-hidden rounded-lg">
               <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
                   <p className="font-semibold text-text">Class results and comments</p>
@@ -378,7 +391,7 @@ function TeacherStudentCommentsPage() {
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
                     <input
                       type="search"
-                      className="input-base w-full pl-9"
+                      className="input-base w-full rounded-lg pl-9"
                       value={studentSearch}
                       onChange={(event) => { setPage(1); setStudentSearch(event.target.value); }}
                       placeholder="Search name or admission number"
@@ -394,10 +407,10 @@ function TeacherStudentCommentsPage() {
               ) : rows.length === 0 ? (
                 <div className="p-6"><EmptyState title="No students in scope" description="No students matched this class, session, and term." /></div>
               ) : filteredRows.length === 0 ? (
-                <div className="p-6"><EmptyState title="No students match your search" description="Try a different student name or admission number." /></div>
+                <div className="p-6"><EmptyState title="No students match these filters" description="Try a different search or comment status." /></div>
               ) : (
                 <div className="overflow-x-auto">
-                  {studentSearch.trim() ? (
+                  {studentSearch.trim() || studentStatus !== "all" ? (
                     <p className="border-b border-border px-4 py-2 text-xs text-text-muted sm:px-5">
                       Showing {filteredRows.length} of {rows.length} students
                     </p>

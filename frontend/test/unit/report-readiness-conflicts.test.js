@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { filterStudentCommentRows } from "../../src/features/report-comments/filterStudentCommentRows.js";
 import { reportReadinessConflicts, teacherReadinessConflicts } from "../../src/features/academic-admin/reportReadinessConflicts.js";
 
 test("only server-confirmed ready rows have no conflict action", () => {
@@ -81,4 +82,16 @@ test("class teachers see the locked results and missing subjects without admin o
   assert.equal(teacherReadinessConflicts({
     academic_ready: false, locked_count: 0, expected_count: 0,
   }).gradingUnavailable, false);
+});
+
+test("teacher status composes with student search before the roster is paginated", () => {
+  const rows = [
+    { student_name: "Ada", admission_number: "A-1", comment_status: "draft" },
+    { student_name: "Ada", admission_number: "A-2", comment_status: "submitted" },
+    { student_name: "Kemi", admission_number: "A-3", comment_status: "draft" },
+  ];
+  assert.deepEqual(filterStudentCommentRows(rows, " Ada ", "draft"), [rows[0]]);
+  assert.deepEqual(filterStudentCommentRows(rows, "a-2"), [rows[1]]);
+  assert.deepEqual(filterStudentCommentRows(rows, "", "draft"), [rows[0], rows[2]]);
+  assert.equal(filterStudentCommentRows(rows), rows);
 });

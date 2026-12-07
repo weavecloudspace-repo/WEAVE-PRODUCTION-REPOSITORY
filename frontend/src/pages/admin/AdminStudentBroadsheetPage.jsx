@@ -24,6 +24,13 @@ import { BroadsheetRosterIdentity } from "../teacher/BroadsheetStudentPortrait";
 import { BroadsheetResultDrawer } from "../teacher/TeacherBroadsheetResultPage";
 
 const PAGE_SIZE = 30;
+const READINESS_OPTIONS = [
+  { value: "", label: "All statuses" },
+  { value: "ready", label: "Ready" },
+  { value: "waiting_for_results", label: "Waiting for results" },
+  { value: "override_required", label: "Teacher comment needs attention" },
+];
+const READINESS_VALUES = new Set(READINESS_OPTIONS.map(({ value }) => value));
 const classLabel = (row) => row.display_name || [row.academic_level_name, row.arm_label].filter(Boolean).join(" ");
 const termLabel = (row) => row.display_name || row.name?.replaceAll("_", " ");
 const teacherCommentLabel = {
@@ -78,6 +85,8 @@ export default function AdminStudentBroadsheetPage() {
 
   const classId = params.get("class_id") || "";
   const levelId = params.get("academic_level_id") || "";
+  const statusParam = params.get("readiness_status") || "";
+  const readinessStatus = READINESS_VALUES.has(statusParam) ? statusParam : "";
   const { session, term } = resolveAcademicResultPeriod(base?.sessions || [], base?.terms || [], {
     academic_session_id: params.get("academic_session_id"),
     academic_term_id: params.get("academic_term_id"),
@@ -86,8 +95,8 @@ export default function AdminStudentBroadsheetPage() {
   const termId = term?.id || "";
   const request = useMemo(() => ({
     class_id: classId, academic_level_id: levelId, academic_session_id: sessionId, academic_term_id: termId,
-    search, offset: page * PAGE_SIZE, limit: PAGE_SIZE,
-  }), [classId, levelId, sessionId, termId, search, page]);
+    search, readiness_status: readinessStatus, offset: page * PAGE_SIZE, limit: PAGE_SIZE,
+  }), [classId, levelId, sessionId, termId, search, readinessStatus, page]);
   const requestKey = JSON.stringify([request, loadVersion]);
   useEffect(() => {
     if (!sessionId || !termId) return undefined;
@@ -117,7 +126,7 @@ export default function AdminStudentBroadsheetPage() {
   const clear = () => {
     setQuery("");
     setSearch("");
-    selections({ class_id: "", academic_level_id: "", search: "" });
+    selections({ class_id: "", academic_level_id: "", search: "", readiness_status: "" });
   };
   const submitOverride = async (event) => {
     event.preventDefault();
@@ -152,24 +161,28 @@ export default function AdminStudentBroadsheetPage() {
           </div>
         </header>
         {baseError ? <p className="rounded-xl border border-error/30 bg-error-soft p-4 text-error" role="alert">{baseError}</p> : null}
-        <section aria-label="Broadsheet filters" className="rounded-2xl border border-border bg-surface p-4 sm:p-6">
-          <div className="grid min-w-0 grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-6">
+        <section aria-label="Broadsheet filters" className="rounded-lg border border-border bg-surface p-4 sm:p-6">
+          <div className="grid min-w-0 grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4 2xl:grid-cols-7">
             <div className="col-span-2">
-              <Input label="Search student" placeholder="Name or admission number" value={query} maxLength={120}
+              <Input label="Search student" className="rounded-lg" placeholder="Name or admission number" value={query} maxLength={120}
                 onChange={(event) => setQuery(event.target.value)} />
             </div>
-            <SelectControl label="Level" value={levelId} placeholder="All levels" clearable
+            <SelectControl label="Level" buttonClassName="rounded-lg" value={levelId} placeholder="All levels" clearable
               options={[...levels].map(([value, label]) => ({ value, label }))}
               onChange={(value) => selections({ academic_level_id: value, class_id: "" })} />
-            <SelectControl label="Class" value={classId} placeholder="All classes" clearable
+            <SelectControl label="Class" buttonClassName="rounded-lg" value={classId} placeholder="All classes" clearable
               options={classOptions.map((item) => ({ value: item.id, label: classLabel(item) }))}
               onChange={(value) => selections({ class_id: value })} />
-            <SelectControl label="Session" value={sessionId} required
+            <SelectControl label="Session" buttonClassName="rounded-lg" value={sessionId} required
               options={(base?.sessions || []).map((item) => ({ value: item.id, label: item.name }))}
               onChange={(value) => selections({ academic_session_id: value, academic_term_id: termForSession(base?.terms || [], value)?.id || "" })} />
-            <SelectControl label="Term" value={termId} required
+            <SelectControl label="Term" buttonClassName="rounded-lg" value={termId} required
               options={termsForSession(base?.terms || [], sessionId).map((item) => ({ value: item.id, label: termLabel(item) }))}
               onChange={(value) => selections({ academic_term_id: value })} />
+            <SelectControl label="Readiness status" buttonClassName="rounded-lg" value={readinessStatus}
+              placeholder="All statuses" searchable={false} clearable
+              options={READINESS_OPTIONS.filter(({ value }) => value)}
+              onChange={(value) => selections({ readiness_status: value })} />
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <Button variant="outline" type="button" onClick={clear} className="min-h-11"><RotateCcw className="h-4 w-4" /> Clear filters</Button>
@@ -180,7 +193,7 @@ export default function AdminStudentBroadsheetPage() {
           </div>
         </section>
 
-        <section aria-label="Student readiness" className="overflow-hidden rounded-2xl border border-border bg-surface">
+        <section aria-label="Student readiness" className="overflow-hidden rounded-lg border border-border bg-surface">
           <div className="border-b border-border px-4 py-4 sm:px-6">
             <h2 className="font-semibold text-text">Student readiness</h2>
             {current?.value ? <p className="mt-1 text-sm text-text-muted">{total} students match. On this page: {readyOnPage} ready · {rows.length - readyOnPage} need attention.</p> : null}
