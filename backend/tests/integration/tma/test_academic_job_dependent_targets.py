@@ -118,14 +118,12 @@ async def test_publish_materializes_created_or_replacement_draft(tma_world, monk
     monkeypatch.setattr(router.operations, "ensure_entitlement", AsyncMock())
     monkeypatch.setattr(worker, "_load_actor", AsyncMock(return_value=w.admin))
     student, _, _ = await seed_locked(w)
-    student.class_id = w.rooms[0].id
-    await w.db.flush()
     await ReportCommentService.save_teacher_comment(
         w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
     )
     previous = None
     if refresh:
-        previous = await ReportCardService.generate_for_student(
+        prior = await ReportCardService.generate_for_student(
             w.db,
             w.admin,
             student_id=student.id,
@@ -133,6 +131,8 @@ async def test_publish_materializes_created_or_replacement_draft(tma_world, monk
             academic_term_id=w.term.id,
             principal_comment="Fixture principal comment",
         )
+        previous = await w.db.get(ReportCard, prior.id)
+        assert previous is not None
         previous.is_outdated = True
         await w.db.flush()
 
