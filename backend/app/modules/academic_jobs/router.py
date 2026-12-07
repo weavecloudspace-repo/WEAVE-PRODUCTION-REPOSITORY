@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.config.settings import settings
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_tenant_admin
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
@@ -88,10 +89,18 @@ async def create_job(
             raise ConflictException("This request ID was already used for another academic action.")
         return _summary(prior)
 
-    # Freeze target IDs during submission; the worker revalidates each target.
-    # Existing authoritative write lock is only held for the database transaction.
     await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
-    targets = list(dict.fromkeys(await operations.select_targets(db, actor, body.kind, payload)))
+    targets_pending = (
+        settings.ACADEMIC_JOB_DEFER_RESULT_TARGETS and body.kind == "result.transition"
+    )
+    if targets_pending:
+        # The earlier same-class job may still be changing eligibility.
+        await operations.validate_target_scope(db, actor, payload)
+        targets = []
+    else:
+        targets = list(
+            dict.fromkeys(await operations.select_targets(db, actor, body.kind, payload))
+        )
     names = (
         await db.execute(
             select(AcademicLevel.name, ArmLabel.label, AcademicSession.name, AcademicTerm.name)
@@ -147,6 +156,7 @@ async def create_job(
             session_name=session_name,
             term_name=term_name.value.replace("_", " ").capitalize(),
             total=len(targets),
+            targets_pending=targets_pending,
         )
         .on_conflict_do_nothing(constraint="uq_academic_jobs_tenant_request")
         .returning(AcademicJob.id)
@@ -174,7 +184,7 @@ async def create_job(
         )
     job = await _lookup(db, actor, created_id)
     summary = _summary(job)
-    # Do not expose an acknowledgement until both job and targets are durable.
+    # Acknowledge only after the job and any preselected targets are durable.
     await db.commit()
     background.add_task(_schedule, actor.tenant_id, job.id, job.revision)
     return summary

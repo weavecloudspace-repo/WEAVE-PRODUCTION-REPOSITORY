@@ -23,6 +23,10 @@ class AcademicJob(TimestampMixin, Base):
             "total >= 0 AND processed >= 0 AND skipped >= 0 AND processed + skipped <= total",
             name="ck_academic_jobs_counts",
         ),
+        CheckConstraint(
+            "NOT targets_pending OR (status IN ('queued','failed') AND total = 0)",
+            name="ck_academic_jobs_pending_targets",
+        ),
         Index("ix_academic_jobs_tenant_created", "tenant_id", "created_at"),
         Index("ix_academic_jobs_dispatch", "status", "created_at", "id"),
         Index(
@@ -58,6 +62,9 @@ class AcademicJob(TimestampMixin, Base):
     session_name: Mapped[str] = mapped_column(String(150))
     term_name: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued")
+    targets_pending: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     total: Mapped[int] = mapped_column(Integer)
     processed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

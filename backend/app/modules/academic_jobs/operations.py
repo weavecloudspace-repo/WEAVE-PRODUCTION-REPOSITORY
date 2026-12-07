@@ -74,13 +74,12 @@ async def ensure_entitlement(db: AsyncSession, tenant_id: UUID) -> None:
     )
 
 
-async def select_targets(
+async def validate_target_scope(
     db: AsyncSession,
     actor: TenantAdmin,
-    kind: str,
     payload: AcademicJobPayload,
-) -> list[UUID]:
-    """Freeze IDs at acceptance. Never add newly eligible rows on a retry."""
+) -> None:
+    """Validate immutable job scope without loading any student results."""
     await ensure_entitlement(db, actor.tenant_id)
     class_id = payload.class_id
     if class_id is None:
@@ -92,6 +91,25 @@ async def select_targets(
         raise NotFoundException("Class not found.")
     if isinstance(payload, ResultBulkScope):
         await BulkResultLifecycleService._validate_period(db, actor.tenant_id, payload)
+        return
+
+    term = await StudentAcademicRepository.get_term_by_id(
+        db, actor.tenant_id, payload.academic_term_id
+    )
+    if term is None or term.academic_session_id != payload.academic_session_id:
+        raise NotFoundException("Academic session or term is invalid.")
+
+
+async def select_targets(
+    db: AsyncSession,
+    actor: TenantAdmin,
+    kind: str,
+    payload: AcademicJobPayload,
+) -> list[UUID]:
+    """Select IDs for a single durable snapshot; never reselect on a retry."""
+    await validate_target_scope(db, actor, payload)
+    class_id = payload.class_id
+    if isinstance(payload, ResultBulkScope):
         source = (
             BulkResultLifecycleService._PREVIOUS_STATUS[AcademicResultStatus(payload.target_status)]
             if isinstance(payload, AdminBulkTransitionRequest)
@@ -107,12 +125,6 @@ async def select_targets(
             .order_by(StudentSubjectResult.created_at, StudentSubjectResult.id)
         )
         return list((await db.scalars(stmt)).all())
-
-    term = await StudentAcademicRepository.get_term_by_id(
-        db, actor.tenant_id, payload.academic_term_id
-    )
-    if term is None or term.academic_session_id != payload.academic_session_id:
-        raise NotFoundException("Academic session or term is invalid.")
 
     if isinstance(payload, ReportCardGenerateRequest):
         stmt = (

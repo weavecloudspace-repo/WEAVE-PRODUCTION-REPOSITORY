@@ -151,3 +151,12 @@ test("View details is a local modal action, independent of list and outcome requ
   assert.match(modal, /Loading outcomes/u);
   assert.match(modal, /Try again/u);
 });
+
+
+test("a delayed result transition with no targets is not announced as a success", () => {
+  assert.deepEqual(completionCopy({ kind: "result.transition", status: "completed", target_status: "locked", total: 0 }), {
+    title: "No eligible results",
+    detail: "No approved results were available to lock.",
+    tone: "warning",
+  });
+});
