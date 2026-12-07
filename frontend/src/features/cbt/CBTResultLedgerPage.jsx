@@ -312,6 +312,7 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const [error, setError] = useState("");
   const [lookups, setLookups] = useState([]);
   const [lookupError, setLookupError] = useState("");
@@ -401,7 +402,10 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
           : getErrorMessage(requestError, "Could not load the CBT result ledger."),
       );
     } finally {
-      if (requestId === listRequestRef.current) setLoading(false);
+      if (requestId === listRequestRef.current) {
+        setLoading(false);
+        setInitialLoadComplete(true);
+      }
     }
   }, [appliedFilters, page, role, roleApi]);
 
@@ -654,6 +658,10 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
   const detailPresentation = batchDetail
     ? batchPresentation(batchDetail, selectedScopeName)
     : null;
+
+  if (!initialLoadComplete) {
+    return <LoadingState label="Loading dashboard..." />;
+  }
 
   return (
     <DashboardLayout role={role}>

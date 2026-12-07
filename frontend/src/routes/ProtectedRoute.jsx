@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 
-import Spinner from "../components/ui/Spinner";
+import LoadingState from "../components/shared/LoadingState";
 import { authSession } from "../services/api";
 import { authService } from "../services/auth.service";
 import { getValidTokenPayload } from "../utils/auth";
@@ -26,11 +26,7 @@ const isRetryableBootstrapError = (error) => {
 function RestoringSessionScreen() {
   return (
     <main className="flex min-h-[100dvh] items-center justify-center bg-background px-6">
-      <section className="flex w-full max-w-sm flex-col items-center rounded-2xl border border-border bg-surface px-6 py-8 text-center shadow-premium">
-        <Spinner className="h-12 w-12" />
-        <h1 className="mt-5 text-base font-semibold text-text">Restoring session</h1>
-        <p className="mt-1 text-sm text-text-muted">Getting your workspace ready...</p>
-      </section>
+      <LoadingState label="Loading dashboard..." />
     </main>
   );
 }

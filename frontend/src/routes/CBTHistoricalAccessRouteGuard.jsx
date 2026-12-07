@@ -7,7 +7,7 @@ export default function CBTHistoricalAccessRouteGuard({ children }) {
   const access = useCbtHistoricalAccess();
 
   if (access.pending) {
-    return <LoadingState label="Checking CBT access..." />;
+    return <LoadingState label="Loading dashboard..." />;
   }
 
   if (access.error) {
