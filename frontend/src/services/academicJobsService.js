@@ -67,6 +67,7 @@ const jobService = (root) => ({
   ),
 
   retry: async (id) => announce(await api.post(`${root}/${encodeURIComponent(id)}/retry`)),
+  cancel: async (id) => announce(await api.post(`${root}/${encodeURIComponent(id)}/cancel`)),
 });
 
 export const academicJobsService = jobService(ROOT);

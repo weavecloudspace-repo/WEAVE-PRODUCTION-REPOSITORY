@@ -41,7 +41,7 @@ def dispatch_priority() -> ColumnElement:
         select(func.max(previous.finished_at))
         .where(
             previous.tenant_id == AcademicJob.tenant_id,
-            previous.status.in_(("completed", "failed")),
+            previous.status.in_(("completed", "failed", "cancelled")),
             tuple_(previous.created_at, previous.id)
             < tuple_(AcademicJob.created_at, AcademicJob.id),
         )

@@ -6,12 +6,22 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 
+from app.config.logging import get_logger
 from app.config.settings import settings
+from app.core.cache.events import flush_cache_invalidation_events
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_tenant_admin
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.academic_jobs import operations
+from app.modules.academic_jobs.cancellation import (
+    busy_cancel_error,
+    can_cancel,
+    cancel_locked_job,
+    is_lock_timeout,
+    set_lock_timeout,
+)
 from app.modules.academic_jobs.dispatch import dispatch, publish_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.outcome_labels import label_outcomes
@@ -20,9 +30,11 @@ from app.modules.academic_jobs.schemas import (
     AcademicJobDetail,
     AcademicJobHistoryClear,
     AcademicJobList,
+    AcademicJobStatus,
     AcademicJobSummary,
 )
 from app.modules.academic_jobs.teacher_comments import TEACHER_COMMENT_KINDS
+from app.modules.academic_jobs.worker import wake_next_schools
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
 from app.modules.student_academics.models import AcademicSession, AcademicTerm
 from app.modules.student_academics.write_guard import ensure_academic_write_window
@@ -31,14 +43,17 @@ from app.modules.tenant_admins.models import TenantAdmin
 router = APIRouter(prefix="/tenant-admin/academic/jobs", tags=["Academic Jobs"])
 Admin = Annotated[TenantAdmin, Depends(get_current_tenant_admin)]
 Category = Literal["results", "reports"]
+logger = get_logger(__name__)
 
 
 def _category_filter(category: Category):
     return AcademicJob.kind.startswith("result." if category == "results" else "report.")
 
 
-def _summary(job: AcademicJob) -> AcademicJobSummary:
-    response = AcademicJobSummary.model_validate(job)
+def job_summary(job: AcademicJob) -> AcademicJobSummary:
+    response = AcademicJobSummary.model_validate(job).model_copy(
+        update={"can_cancel": can_cancel(job)}
+    )
     if job.kind == "result.transition":
         return response.model_copy(update={"target_status": job.payload.get("target_status")})
     return response
@@ -148,7 +163,7 @@ async def create_job(
             or prior.payload != snapshot
         ):
             raise ConflictException("This request ID was already used for another academic action.")
-        return _summary(prior)
+        return job_summary(prior)
 
     await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
     targets_pending = (
@@ -198,7 +213,7 @@ async def create_job(
             or prior.payload != snapshot
         ):
             raise ConflictException("This request ID was already used for another academic action.")
-        return _summary(prior)
+        return job_summary(prior)
 
     if targets:
         await db.execute(
@@ -206,7 +221,7 @@ async def create_job(
             [{"job_id": created_id, "target_id": target} for target in targets],
         )
     job = await _lookup(db, actor, created_id)
-    summary = _summary(job)
+    summary = job_summary(job)
     # Acknowledge only after the job and any preselected targets are durable.
     await db.commit()
     background.add_task(_schedule, actor.tenant_id, job.id, job.revision)
@@ -223,9 +238,7 @@ async def list_jobs(
     class_id: UUID | None = None,
     academic_session_id: UUID | None = None,
     academic_term_id: UUID | None = None,
-    status_filter: Literal["queued", "running", "completed", "failed"] | None = Query(
-        default=None, alias="status"
-    ),
+    status_filter: AcademicJobStatus | None = Query(default=None, alias="status"),
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
 ) -> AcademicJobList:
@@ -254,7 +267,7 @@ async def list_jobs(
         .offset(offset)
         .limit(limit),
     )
-    return AcademicJobList(items=[_summary(job) for job in pages], total=total or 0)
+    return AcademicJobList(items=[job_summary(job) for job in pages], total=total or 0)
 
 
 @router.delete("/history")
@@ -324,10 +337,41 @@ async def job_detail(
         )
     ).all()
     return AcademicJobDetail(
-        **_summary(job).model_dump(),
+        **job_summary(job).model_dump(),
         outcomes=await label_outcomes(db, job, items),
         outcomes_total=total,
     )
+
+
+async def notify_cancellation(tenant_id: UUID) -> None:
+    await publish_change(tenant_id)
+    await wake_next_schools()
+
+
+@router.post("/{job_id}/cancel")
+async def cancel_job(
+    job_id: UUID, db: DbSession, actor: Admin, background: BackgroundTasks
+) -> AcademicJobSummary:
+    await operations.ensure_entitlement(db, actor.tenant_id)
+    try:
+        await set_lock_timeout(db)
+        job = await _lookup(db, actor, job_id, lock=True)
+        changed = await cancel_locked_job(db, job, actor_id=actor.id, actor_type="tenant_admin")
+        if changed:
+            await db.flush()
+        response = job_summary(job)
+        await db.commit()
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):
+            raise busy_cancel_error() from exc
+        raise
+    if changed:
+        try:
+            await flush_cache_invalidation_events(db)
+        except Exception:
+            logger.warning("Academic cancellation cache invalidation unavailable")
+        background.add_task(notify_cancellation, actor.tenant_id)
+    return response
 
 
 @router.post("/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)
@@ -340,7 +384,7 @@ async def retry_job(
     await operations.ensure_entitlement(db, actor.tenant_id)
     job = await _lookup(db, actor, job_id, lock=True)
     if job.status in ("queued", "running"):
-        return _summary(job)
+        return job_summary(job)
     if job.status != "failed" or not job.retryable:
         raise ConflictException("This academic job cannot be retried.")
     # The authorized operator who explicitly retries the remaining work owns its audit attribution.
@@ -351,7 +395,7 @@ async def retry_job(
     job.finished_at = None
     job.revision += 1
     await db.flush()
-    summary = _summary(job)
+    summary = job_summary(job)
     await db.commit()
     background.add_task(_schedule, actor.tenant_id, job.id, job.revision)
     return summary

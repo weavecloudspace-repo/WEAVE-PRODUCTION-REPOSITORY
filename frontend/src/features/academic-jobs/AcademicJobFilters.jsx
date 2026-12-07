@@ -11,6 +11,7 @@ const statuses = [
   { id: "running", name: "Running" },
   { id: "completed", name: "Completed" },
   { id: "failed", name: "Failed" },
+  { id: "cancelled", name: "Cancelled" },
 ];
 
 async function loadClasses() {

@@ -281,6 +281,7 @@ async def tma_committed_world(_create_test_tables, test_engine):
                 "academic_lifecycle_audits",
                 "report_cards",
                 "student_term_teacher_comments",
+                "comment_templates",
                 "student_assessment_scores",
                 "student_subject_results",
                 "grading_scales",

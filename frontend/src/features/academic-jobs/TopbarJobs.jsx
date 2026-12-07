@@ -2,7 +2,9 @@ import { ChevronRight, X } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
+import Button from "../../components/ui/Button";
 import Dropdown from "../../components/ui/Dropdown";
+import Modal from "../../components/ui/Modal";
 import { ACADEMIC_JOBS_CHANGED, TEACHER_COMMENT_JOB_FINISHED, academicJobsService, teacherCommentJobsService } from "../../services/academicJobsService";
 import { bulkImportService } from "../../services/bulkImport.service";
 import { playDashboardSound } from "../../utils/dashboardSounds";
@@ -14,7 +16,7 @@ import { useJobCatchUp, useNoticeDialogAvailability } from "./useJobCatchUp";
 import JobCompletionNotice from "./JobCompletionNotice";
 import { completionCopy, isJobOutcome, latestJobOutcome } from "./jobCompletion";
 import JobProgress, { JobStatus } from "./JobProgress";
-import { importJobForDisplay, isActiveJob, isTeacherCommentJob, jobLabel, jobPath } from "./jobDisplay";
+import { canCancelAcademicJob, importJobForDisplay, isActiveJob, isTeacherCommentJob, jobLabel, jobPath } from "./jobDisplay";
 import { waitForJobAcknowledgements, waitForJobPresentation } from "./jobPresentation";
 import { subscribeJobUpdates } from "./useJobEvents";
 
@@ -38,6 +40,9 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
   const [jobs, setJobs] = useState([]);
   const [reconnecting, setReconnecting] = useState(false);
   const [open, setOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
   const [checkingCount, setCheckingCount] = useState(0);
   const [latest, setLatest] = useState(null);
   const [progress, setProgress] = useState(() => createJobBatchProgress().snapshot());
@@ -166,6 +171,11 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
       if (!detail?.id) return;
       const isImport = detail.kind === "import";
       if (!isImport && isTeacherCommentJob(detail) !== (role === "teacher")) return;
+      if (!isImport && academic && detail.status === "cancelled") {
+        checkTerminal(detail.id);
+        refresh();
+        return;
+      }
       if ((isImport && !imports) || (!isImport && (!academic || !isActiveJob(detail)))) return;
       const category = isImport ? "imports" : "academic";
       const job = isImport
@@ -185,7 +195,7 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
     }, (message) => {
       // A short teacher job can finish between active-list reads on another device.
       if (role === "teacher" && academic && message?.type === "academic_job.changed" &&
-          message.data?.job_id && ["completed", "failed"].includes(message.data.status)) {
+          message.data?.job_id && ["completed", "failed", "cancelled"].includes(message.data.status)) {
         checkTerminal(message.data.job_id);
       }
       // A short import can finish before its first active-list refresh.
@@ -201,12 +211,49 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
     };
   }, [academic, imports, jobsService, role]);
 
-  if (!jobs.length && !completion && !checkingCount && !catchUp.length) return null;
+  const closeCancel = () => {
+    if (cancelling) return;
+    setCancelTarget(null);
+    setCancelError("");
+  };
+  const confirmCancel = async () => {
+    if (cancelling || !canCancelAcademicJob(cancelTarget)) return;
+    setCancelling(true);
+    setCancelError("");
+    try {
+      await jobsService.cancel(cancelTarget.id);
+      setCancelTarget(null);
+    } catch (err) {
+      setCancelError(err?.message || "Could not safely cancel this job. No earlier jobs were changed.");
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  if (!jobs.length && !completion && !checkingCount && !catchUp.length && !cancelTarget) return null;
 
   const summary = jobBatchLabel(progress);
 
   return (
     <>
+    <Modal
+      open={Boolean(cancelTarget)}
+      title="Cancel this job?"
+      description={cancelTarget ? jobLabel(cancelTarget) : undefined}
+      onClose={closeCancel}
+      closeOnOverlay={!cancelling}
+      footer={(
+        <>
+          <Button type="button" variant="outline" disabled={cancelling} onClick={closeCancel}>Keep job</Button>
+          <Button type="button" variant="danger" disabled={cancelling} aria-busy={cancelling} onClick={confirmCancel}>
+            {cancelling ? "Cancelling…" : "Cancel this job"}
+          </Button>
+        </>
+      )}
+    >
+      <p className="text-sm text-text-soft">This stops the selected job and undoes changes from this run only. Earlier jobs are not affected.</p>
+      {cancelError ? <p role="alert" className="mt-3 text-sm text-error">{cancelError}</p> : null}
+    </Modal>
     {!blocked ? <JobCatchUpModal items={catchUp} onClose={closeCatchUp} onView={viewCatchUp} /> : null}
     {jobs.length || completion || checkingCount ? <div ref={anchorRef} data-job-motion="button" className="shrink-0">
       {jobs.length ? (
@@ -252,8 +299,8 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
           ) : null}
           <ul className="max-h-[50dvh] divide-y divide-border overflow-y-auto">
             {jobs.map((job) => (
-              <li key={`${job.kind}:${job.id}`}>
-                <Link to={jobPath(job)} onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <li key={`${job.kind}:${job.id}`} className="flex items-start gap-1">
+                <Link to={jobPath(job)} onClick={() => setOpen(false)} className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-text">{jobLabel(job)}</p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -266,6 +313,19 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
                   </div>
                   <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-text-muted" />
                 </Link>
+                {canCancelAcademicJob(job) ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-2 shrink-0"
+                    aria-label={`Cancel ${jobLabel(job)}`}
+                    onClick={() => {
+                      setCancelError("");
+                      setCancelTarget(job);
+                    }}
+                  >Cancel</Button>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -15,6 +15,12 @@ from app.core.cache.events import flush_cache_invalidation_events
 from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
 from app.core.exceptions import AppException, ForbiddenException
 from app.modules.academic_jobs import operations, teacher_comments
+from app.modules.academic_jobs.cancellation import (
+    MAX_UNDO_ITEMS,
+    add_draft_sql_versions,
+    reopen_after,
+    reopen_before,
+)
 from app.modules.academic_jobs.dispatch import dispatch, publish_change, publish_teacher_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.scheduling import dispatch_priority, unfinished_predecessor
@@ -133,6 +139,8 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
         )
     )
     ids = [item.target_id for item in items]
+    undo_evidence: dict[UUID, dict] = {}
+    record_undo = job.total <= MAX_UNDO_ITEMS and job.undoable_processed == job.processed
     if ids:
         if isinstance(actor, TeacherMembership):
             teacher_scope = teacher_comments.scope_from_payload(job.payload)
@@ -144,10 +152,27 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                     db, actor, teacher_scope, ids, draft_versions=versions
                 )
             else:
-                outcomes = await teacher_comments.execute_batch(db, actor, teacher_scope, ids)
+                outcomes = await teacher_comments.execute_batch(
+                    db,
+                    actor,
+                    teacher_scope,
+                    ids,
+                    undo_evidence=undo_evidence if record_undo else None,
+                )
         else:
             payload = operations.validate_payload(job.kind, job.payload)
-            outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
+            if job.kind == "result.reopen" and record_undo:
+                before = await reopen_before(db, job, ids)
+                outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
+                undo_evidence = await reopen_after(db, job, before, outcomes)
+            elif job.kind == "report.generate" and record_undo:
+                outcomes = await operations.execute_batch(
+                    db, actor, job.kind, payload, ids, undo_evidence=undo_evidence
+                )
+            else:
+                outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
+        if job.kind in {"report.generate", teacher_comments.KIND}:
+            undo_evidence = await add_draft_sql_versions(db, job, undo_evidence)
         if outcomes.keys() != set(ids):
             raise RuntimeError("A job chunk did not report exactly one outcome per target")
         for item in items:
@@ -155,6 +180,9 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
             if reason is None:
                 item.status = "processed"
                 job.processed += 1
+                if item.target_id in undo_evidence:
+                    item.undo_evidence = undo_evidence[item.target_id]
+                    job.undoable_processed += 1
             else:
                 item.status = "skipped"
                 item.reason = reason[:500]
@@ -283,6 +311,10 @@ async def process_academic_job(
     else:
         # Offer available schools a turn before this school's next job.
         await _wake_next_schools(ctx)
+
+
+async def wake_next_schools() -> None:
+    await _wake_next_schools({})
 
 
 async def _wake_next_schools(ctx: dict[str, Any]) -> None:

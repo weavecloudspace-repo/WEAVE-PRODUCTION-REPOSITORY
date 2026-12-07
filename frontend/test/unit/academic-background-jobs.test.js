@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  canCancelAcademicJob,
   importJobForDisplay,
   isActiveJob,
   jobLabel,
@@ -58,7 +59,7 @@ test("all bulk academic UI operations enqueue, but single generation keeps its e
 test("active-only jobs listen for WebSocket events and reconnect without polling", () => {
   const topbar = source("features/academic-jobs/TopbarJobs.jsx");
   assert.match(topbar, /active: true/);
-  assert.match(topbar, /if \(!jobs.length && !completion && !checkingCount && !catchUp.length\) return null/);
+  assert.match(topbar, /if \(!jobs.length && !completion && !checkingCount && !catchUp.length && !cancelTarget\) return null/);
   const updates = source("features/academic-jobs/useJobEvents.js");
   assert.match(updates, /academic_job.changed/);
   assert.match(updates, /bulk_import.changed/);
@@ -162,3 +163,16 @@ test("a delayed result transition with no targets is not announced as a success"
   });
 });
 
+test("only server-authorized active academic jobs offer cancel and undo", () => {
+  for (const kind of ["result.reopen", "report.generate", "teacher_comment.draft"]) {
+    assert.equal(canCancelAcademicJob({ id: "job", kind, status: "running", can_cancel: true }), true);
+  }
+  assert.equal(canCancelAcademicJob({ id: "import", kind: "import", status: "running", can_cancel: true }), false);
+  assert.equal(canCancelAcademicJob({ id: "job", kind: "result.reopen", status: "running", can_cancel: false }), false);
+  assert.equal(canCancelAcademicJob({ id: "job", kind: "result.reopen", status: "cancelled", can_cancel: true }), false);
+  assert.equal(jobStatusLabel({ status: "cancelled" }), "Cancelled");
+  const topbar = source("features/academic-jobs/TopbarJobs.jsx");
+  assert.match(topbar, /await jobsService\.cancel\(cancelTarget\.id\)/);
+  assert.match(topbar, /Earlier jobs are not affected/);
+  assert.match(topbar, /role === "teacher" \? teacherCommentJobsService : academicJobsService/);
+});
