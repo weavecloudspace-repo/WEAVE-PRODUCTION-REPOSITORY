@@ -8,7 +8,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { academicJobsService } from "../../services/academicJobsService";
-import { jobPath } from "../academic-jobs/jobDisplay";
 
 import {
   loadAcademicResultPeriods,
@@ -21,7 +20,6 @@ import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import ReportCardPreview from "../../components/shared/ReportCardPreview";
 import useReportCardPreview from "../../components/shared/useReportCardPreview";
-import { JOB_FEEDBACK_TOAST } from "../academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
@@ -173,7 +171,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [principalTemplateId, setPrincipalTemplateId] = useState("");
   const [principalComment, setPrincipalComment] = useState("");
   const [generationSummary, setGenerationSummary] = useState(null);
-  const [generationJob, setGenerationJob] = useState(null);
+  const [generationError, setGenerationError] = useState("");
   const preview = useReportCardPreview("admin", { enabled: activeTab === "overview" });
   const previewCard = preview.card;
   const [principalEditor, setPrincipalEditor] = useState(null);
@@ -409,13 +407,11 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
     setSaving("generate");
     setGenerationSummary(null);
-    setGenerationJob(null);
+    setGenerationError("");
     try {
       const payload = buildGenerationPayload();
       if (generationTarget === "class") {
-        const queued = await academicJobsService.enqueue("report.generate", payload);
-        setGenerationJob(queued);
-        showSuccess(queued?.status === "queued" ? "Report-card generation queued. You can keep working." : "Report-card job accepted. View its status on the Jobs page.", JOB_FEEDBACK_TOAST);
+        await academicJobsService.enqueue("report.generate", payload);
         return;
       }
       const response = await reportCardService.generateReportCard(payload);
@@ -429,7 +425,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         else selectView("overview");
       }
     } catch (requestError) {
-      showError(getErrorMessage(requestError, "Could not generate report card."));
+      if (generationTarget === "class") {
+        setGenerationError(getErrorMessage(requestError, "Could not queue report card generation."));
+      } else showError(getErrorMessage(requestError, "Could not generate report card."));
     } finally {
       setSaving("");
     }
@@ -675,6 +673,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 value={generationTarget}
                 onChange={(value) => {
                   setGenerationTarget(value);
+                  setGenerationError("");
                   resetSingleCreate();
                   if (value === "class") setPrincipalMode("default");
                 }}
@@ -745,11 +744,8 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 </Button>
               )}
 
-              {generationTarget === "class" && generationJob ? (
-                <div className="rounded-xl border border-primary/30 bg-primary-soft/40 px-3 py-2 text-sm text-text">
-                  Report-card generation accepted.{" "}
-                  <Link to={jobPath(generationJob)} className="font-semibold text-primary hover:underline">View job</Link>
-                </div>
+              {generationTarget === "class" && generationError ? (
+                <p role="alert" className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{generationError}</p>
               ) : null}
               {generationSummary ? (
                 <div className="rounded-xl border border-border/70 px-4 py-3 text-sm text-text-muted">

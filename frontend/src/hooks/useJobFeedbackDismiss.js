@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
-// This is purely presentation; the server's job status is never delayed.
-export function useJobFeedbackDismiss(onDismiss, duration, paused = false, animate = true) {
-  const [leaving, setLeaving] = useState(false);
+export function useJobFeedbackDismiss(onDismiss, duration, paused, job) {
+  const [leavingJob, setLeavingJob] = useState(null);
+  const leaving = leavingJob === job;
   const dismiss = useCallback(() => {
-    if (!animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) onDismiss();
-    else setLeaving(true);
-  }, [animate, onDismiss]);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) onDismiss();
+    else setLeavingJob(job);
+  }, [job, onDismiss]);
 
   useEffect(() => {
     if (leaving) {

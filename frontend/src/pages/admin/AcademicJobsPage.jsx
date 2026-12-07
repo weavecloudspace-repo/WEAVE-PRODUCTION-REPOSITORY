@@ -11,7 +11,6 @@ import JobProgress, { JobStatus } from "../../features/academic-jobs/JobProgress
 import { jobLabel, jobPath } from "../../features/academic-jobs/jobDisplay";
 import { waitForJobPresentation } from "../../features/academic-jobs/jobPresentation";
 import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
-import { JOB_FEEDBACK_TOAST } from "../../features/academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
 import { getErrorMessage } from "../../services/api";
@@ -42,6 +41,7 @@ export default function AcademicJobsPage({ category }) {
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState("");
+  const [retryIssue, setRetryIssue] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const request = useRef(null);
@@ -86,11 +86,11 @@ export default function AcademicJobsPage({ category }) {
   async function retry(job) {
     if (!job.retryable || retrying || job.status !== "failed") return;
     setRetrying(job.id);
+    setRetryIssue(null);
     try {
       await academicJobsService.retry(job.id);
-      showSuccess("Job queued again. Committed work won’t be repeated.", JOB_FEEDBACK_TOAST);
     } catch (retryError) {
-      showError(getErrorMessage(retryError, "Could not retry this job."));
+      setRetryIssue({ jobId: job.id, message: getErrorMessage(retryError, "Could not retry this job.") });
     } finally {
       setRetrying("");
     }
@@ -179,6 +179,7 @@ export default function AcademicJobsPage({ category }) {
               View details
             </Link>
           </div>
+          {retryIssue?.jobId === job.id ? <p role="alert" className="mt-2 break-words text-xs text-error">{retryIssue.message}</p> : null}
         </td>
       </tr>
     );

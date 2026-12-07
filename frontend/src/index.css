@@ -1179,7 +1179,7 @@ html[data-theme="dark"][data-contrast="high"] {
 @media (prefers-reduced-motion: no-preference) {
   [data-job-motion="button"],
   [data-job-motion="drop"],
-  [data-job-motion="toast"] {
+  [data-job-motion="swap"] {
     animation: job-feedback-enter var(--job-feedback-duration, 420ms) cubic-bezier(0.2, 0.72, 0.25, 1) backwards;
   }
 
@@ -1188,12 +1188,8 @@ html[data-theme="dark"][data-contrast="high"] {
     --job-feedback-offset: -3px;
   }
 
-  [data-job-motion="button-completed"] {
-    animation: job-feedback-leave 180ms ease-in 1020ms forwards;
-  }
-
   [data-job-motion="drop"] { transform-origin: top right; }
-  [data-job-motion="toast"] { --job-feedback-offset: 8px; }
+  [data-job-motion="swap"] { --job-feedback-offset: -3px; --job-feedback-duration: 240ms; }
 
   [data-job-motion="leaving"] {
     animation: job-feedback-leave 180ms ease-in both;

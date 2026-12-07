@@ -26,7 +26,6 @@ import Card from "../../components/ui/Card";
 import Modal from "../../components/ui/Modal";
 import EmptyState from "../../components/shared/EmptyState";
 import LoadingState from "../../components/shared/LoadingState";
-import { JOB_FEEDBACK_TOAST } from "../../features/academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { getErrorMessage } from "../../services/api";
 import { bulkImportService } from "../../services/bulkImport.service";
@@ -298,6 +297,7 @@ function BulkImportPage() {
   const [validationProgress, setValidationProgress] = useState(0);
   const [pageLoading, setPageLoading] = useState(true);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
   const [deleteJob, setDeleteJob] = useState(null);
   const [criticalImportError, setCriticalImportError] = useState(null);
   const [displayStep, setDisplayStep] = useState(step);
@@ -559,15 +559,15 @@ function BulkImportPage() {
   const handleConfirm = async () => {
     if (busy || !currentJob?.id) return;
     setBusy("confirm");
+    setConfirmError("");
     try {
       const job = await bulkImportService.confirm(currentJob.id);
       currentJobRead.current += 1;
       setCurrentJob(isTerminalJob(job) ? { ...job, status: "processing", background_started: false } : job);
       setConfirmOpen(false);
-      showSuccess("Student import accepted. You can keep working.", JOB_FEEDBACK_TOAST);
       navigateSmooth(`/admin/imports/process/${job.id}`);
     } catch (error) {
-      showError(getErrorMessage(error, "Could not queue the import."));
+      setConfirmError(getErrorMessage(error, "Could not queue the import."));
     } finally {
       setBusy("");
     }
@@ -950,7 +950,7 @@ function BulkImportPage() {
             Back to validation
           </Button>
           <Button
-            onClick={() => setConfirmOpen(true)}
+            onClick={() => { setConfirmError(""); setConfirmOpen(true); }}
             disabled={!canConfirmJob(currentJob) || Boolean(busy)}
           >
             Confirm and process {currentJob.successful_rows || 0} students
@@ -1319,6 +1319,7 @@ function BulkImportPage() {
         }
       >
         <div className="space-y-3 text-sm text-text-muted">
+          {confirmError ? <p role="alert" className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{confirmError}</p> : null}
           <p>
             Students to create:{" "}
             <strong className="text-text">
