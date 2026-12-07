@@ -175,7 +175,9 @@ async def test_retry_cannot_jump_a_later_started_job_in_its_academic_scope(tma_w
             attempt=1,
         )
     )
-    successor = await w.add(make_job(w.tenant.id, w.admin.id, now + timedelta(seconds=2), **scope(w)))
+    successor = await w.add(
+        make_job(w.tenant.id, w.admin.id, now + timedelta(seconds=2), **scope(w))
+    )
     first = await router.retry_job(older.id, w.db, w.admin, BackgroundTasks())
     assert first.status == "queued" and older.revision == 5
 
