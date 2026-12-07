@@ -18,6 +18,7 @@ import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
 import StudentReadinessConflictsModal from "../../features/academic-admin/StudentReadinessConflictsModal";
 import { teacherReadinessConflicts } from "../../features/academic-admin/reportReadinessConflicts.js";
+import { activeCommentTemplatesForScore } from "../../utils/scoreRanges.js";
 import { displayTeacherCommentStatus, filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
 
 import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
@@ -302,13 +303,7 @@ function TeacherStudentCommentsPage() {
 
   const portraitUrls = portraitState?.key === portraitRequestKey ? portraitState.urls : null;
   const editorTemplateOptions = useMemo(() => {
-    const score = Number(editor?.row?.average);
-    if (!Number.isFinite(score)) return [];
-    return templates
-      .filter(
-        (item) =>
-          Number(item.minimum_score) <= score && score <= Number(item.maximum_score),
-      )
+    return activeCommentTemplatesForScore(templates, editor?.row?.average)
       .sort((left, right) => Number(right.is_default) - Number(left.is_default))
       .map((item) => ({
         value: item.id,
@@ -398,7 +393,7 @@ function TeacherStudentCommentsPage() {
           <>
             <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
               {[
-                ["Require comments", summary.students_requiring_comments],
+                ["Comments to submit", summary.students_requiring_comments],
                 ["Draft", summary.draft_comments],
                 ["Submitted", summary.submitted_comments],
                 ["Needs review", summary.needs_review_comments],
