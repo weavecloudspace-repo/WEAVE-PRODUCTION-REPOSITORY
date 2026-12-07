@@ -106,9 +106,15 @@ class CBTResultAuditFilterOption(CBTResultOutputBase):
     label: str = Field(min_length=1, max_length=255)
 
 
+class CBTResultAuditSubjectOption(CBTResultAuditFilterOption):
+    academic_level_id: UUID
+    academic_level_label: str
+
+
 class CBTResultAuditFilterOptionsResponse(CBTResultOutputBase):
     """Tenant-scoped filter metadata for the CBT ingestion audit UI."""
 
+    subject_levels: list[CBTResultAuditSubjectOption] = Field(default_factory=list)
     exams: list[CBTResultAuditFilterOption] = Field(default_factory=list)
     sessions: list[CBTResultAuditFilterOption] = Field(default_factory=list)
     terms: list[CBTResultAuditFilterOption] = Field(default_factory=list)

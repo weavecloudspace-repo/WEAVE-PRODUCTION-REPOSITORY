@@ -192,7 +192,7 @@ export default function SidebarContent({
                   <Link
                     key={`${group.label}-${item.label}`}
                     to={item.to}
-                    data-tour-target={item.to}
+                    data-tour-target={item.tourTarget === false ? undefined : item.to}
                     onClick={() => {
                       persistSidebarScroll();
                       onNavigate?.();

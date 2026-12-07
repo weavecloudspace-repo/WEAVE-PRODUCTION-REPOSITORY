@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import Button from "./Button";
 import { cn } from "../../utils/cn";
+import "./modalDrawer.css";
 import { modalWidthClass } from "../../utils/modalSizing";
 
 const MODAL_LOCKS_KEY = "__weaveModalScrollLocks";
@@ -216,6 +217,7 @@ function Modal({
       }
     : undefined;
   const bottomPlacement = placement === "bottom";
+  const rightPlacement = placement === "right";
 
   return (
     <div
@@ -223,10 +225,11 @@ function Modal({
       data-modal-placement={placement}
       data-modal-visual-viewport="true"
       className={cn(
-        "fixed inset-x-0 top-0 z-[100] flex h-[100dvh] min-h-0 justify-center overflow-hidden bg-slate-950/35 backdrop-blur-sm",
-        bottomPlacement
+        "fixed inset-x-0 top-0 z-[100] flex h-[100dvh] min-h-0 overflow-hidden bg-slate-950/35 backdrop-blur-sm",
+        rightPlacement ? "items-stretch justify-end" : "justify-center",
+        !rightPlacement && (bottomPlacement
           ? "items-end px-0 pb-0 pt-3 sm:items-center sm:px-4 sm:py-6"
-          : "items-center px-4 py-4 sm:px-4 sm:py-6",
+          : "items-center px-4 py-4 sm:px-4 sm:py-6"),
       )}
       style={visualViewportStyle}
       onClick={handleOverlayClick}
@@ -240,11 +243,14 @@ function Modal({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          "flex min-h-0 min-w-0 w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface animate-fadein",
-          modalWidthClass(className),
-          bottomPlacement
+          "flex min-h-0 min-w-0 w-full flex-col overflow-hidden border-border bg-surface",
+          rightPlacement
+            ? "weave-modal-drawer h-full sm:max-w-3xl sm:border-l sm:shadow-premium"
+            : "rounded-2xl border animate-fadein",
+          !rightPlacement && modalWidthClass(className),
+          !rightPlacement && (bottomPlacement
             ? "max-h-[min(90dvh,100%)] rounded-b-none border-b-0 shadow-none sm:max-h-full sm:rounded-2xl sm:border-b sm:shadow-premium"
-            : "max-h-[min(82dvh,calc(100%_-_1rem))] shadow-premium sm:max-h-[min(90dvh,100%)]",
+            : "max-h-[min(82dvh,calc(100%_-_1rem))] shadow-premium sm:max-h-[min(90dvh,100%)]"),
           className,
         )}
         onClick={(event) => event.stopPropagation()}

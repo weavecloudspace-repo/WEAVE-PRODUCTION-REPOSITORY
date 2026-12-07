@@ -106,6 +106,7 @@ export const navGroups = {
           featureCode: FEATURE_CODES.BULK_IMPORT,
         },
         { label: "Classes", to: "/admin/academic/classes", icon: Library },
+        { label: "Broadsheet", to: "/admin/academic/results/broadsheet", icon: BarChart3, tourTarget: false },
         { label: "Subjects", to: "/admin/academic/subjects", icon: BookOpen },
         {
           label: "Attendance",

@@ -5,10 +5,15 @@ import { createBroadsheetPortraitQueue } from "../../features/report-comments/br
 import { reportCommentService } from "../../services/reportCommentService.js";
 import { authSession } from "../../services/api.js";
 
-const portraits = createBroadsheetPortraitQueue(reportCommentService.getTeacherBroadsheetPassports);
-authSession.subscribeToken(() => portraits.clear());
+const teacherPortraits = createBroadsheetPortraitQueue(reportCommentService.getTeacherBroadsheetPassports);
+const adminPortraits = createBroadsheetPortraitQueue(reportCommentService.getAdminBroadsheetPassports);
+authSession.subscribeToken(() => {
+  teacherPortraits.clear();
+  adminPortraits.clear();
+});
 
-function useBroadsheetPortrait({ url, studentId, classId, sessionId, termId }) {
+function useBroadsheetPortrait({ url, studentId, classId, sessionId, termId, role }) {
+  const portraits = role === "admin" ? adminPortraits : teacherPortraits;
   const scope = { class_id: classId, academic_session_id: sessionId, academic_term_id: termId };
   const [src, setSrc] = useState(() => portraits.get(scope, studentId, url) || url);
   const attempt = useRef(null);
@@ -61,8 +66,8 @@ function PortraitImage(props) {
   );
 }
 
-function portraitKey({ url, studentId, classId, sessionId, termId }) {
-  return JSON.stringify([url, studentId, classId, sessionId, termId]);
+function portraitKey({ url, studentId, classId, sessionId, termId, role }) {
+  return JSON.stringify([role, url, studentId, classId, sessionId, termId]);
 }
 
 export function BroadsheetRosterIdentity(props) {

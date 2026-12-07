@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 
+import Modal from "../../components/ui/Modal";
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
 import EmptyState from "../../components/shared/EmptyState";
@@ -14,14 +15,8 @@ import BroadsheetStudentPortrait from "./BroadsheetStudentPortrait";
 
 const termLabels = { first_term: "First term", second_term: "Second term", third_term: "Third term" };
 
-export default function TeacherBroadsheetResultPage() {
-  const { studentId } = useParams();
-  const [searchParams] = useSearchParams();
-  const { state } = useLocation();
-  const classId = searchParams.get("class_id");
-  const sessionId = searchParams.get("academic_session_id");
-  const termId = searchParams.get("academic_term_id");
-  const requestKey = JSON.stringify([studentId, classId, sessionId, termId]);
+function BroadsheetResultContent({ role, studentId, classId, sessionId, termId }) {
+  const requestKey = JSON.stringify([role, studentId, classId, sessionId, termId]);
   const [loaded, setLoaded] = useState(null);
   const result = loaded?.key === requestKey ? loaded.value : null;
   const [error, setError] = useState("");
@@ -37,7 +32,10 @@ export default function TeacherBroadsheetResultPage() {
     }
     const controller = new AbortController();
     setLoading(true);
-    reportCommentService.getTeacherBroadsheetStudent(
+    const load = role === "admin"
+      ? reportCommentService.getAdminBroadsheetStudent
+      : reportCommentService.getTeacherBroadsheetStudent;
+    load(
       studentId,
       { class_id: classId, academic_session_id: sessionId, academic_term_id: termId },
       { signal: controller.signal },
@@ -54,20 +52,9 @@ export default function TeacherBroadsheetResultPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [studentId, classId, sessionId, termId, requestKey]);
-
-  const returnQuery = searchParams.toString();
-  const back = useMemo(() => (
-    <PageBackAction
-      to={`/teacher/student-comments${returnQuery ? `?${returnQuery}` : ""}`}
-      state={state}
-    >
-      Back to Broadsheet
-    </PageBackAction>
-  ), [returnQuery, state]);
+  }, [role, studentId, classId, sessionId, termId, requestKey]);
 
   return (
-    <DashboardLayout role="teacher" title="Student Result" actions={back}>
       <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5">
         {loading ? <LoadingState label="Loading student result..." /> : null}
         {error ? <div role="alert" className="rounded-xl border border-error/30 bg-error-soft p-4 text-error">{error}</div> : null}
@@ -75,6 +62,7 @@ export default function TeacherBroadsheetResultPage() {
           <>
             <header className="flex min-w-0 items-center gap-4 rounded-xl border border-border bg-surface p-4 sm:gap-5 sm:p-5">
               <BroadsheetStudentPortrait
+                role={role}
                 url={result.passport_photo_url}
                 studentId={studentId}
                 classId={classId}
@@ -109,6 +97,34 @@ export default function TeacherBroadsheetResultPage() {
           </>
         ) : null}
       </div>
+  );
+}
+
+export function BroadsheetResultDrawer({ role, studentId, classId, sessionId, termId, onClose }) {
+  return (
+    <Modal open={Boolean(studentId)} title="Student result" placement="right" onClose={onClose}>
+      {studentId ? <BroadsheetResultContent {...{ role, studentId, classId, sessionId, termId }} /> : null}
+    </Modal>
+  );
+}
+
+export default function TeacherBroadsheetResultPage() {
+  const { studentId } = useParams();
+  const [searchParams] = useSearchParams();
+  const { state } = useLocation();
+  const returnQuery = searchParams.toString();
+  const back = useMemo(() => (
+    <PageBackAction to={`/teacher/student-comments${returnQuery ? `?${returnQuery}` : ""}`} state={state}>
+      Back to Broadsheet
+    </PageBackAction>
+  ), [returnQuery, state]);
+
+  return (
+    <DashboardLayout role="teacher" title="Student Result" actions={back}>
+      <BroadsheetResultContent
+        role="teacher" studentId={studentId} classId={searchParams.get("class_id")}
+        sessionId={searchParams.get("academic_session_id")} termId={searchParams.get("academic_term_id")}
+      />
     </DashboardLayout>
   );
 }

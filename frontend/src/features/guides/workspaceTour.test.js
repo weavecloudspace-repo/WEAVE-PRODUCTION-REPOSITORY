@@ -92,7 +92,8 @@ test("school year progress counts guided milestones, not unrelated entities or v
 
 test("tour copy covers every sidebar destination for all four roles", () => {
   const source = readFileSync(new URL("../../components/layout/navConfig.js", import.meta.url), "utf8");
-  const items = [...source.matchAll(/label: "([^"]+)",\s*to: "([^"]+)"/g)];
+  const items = [...source.matchAll(/label: "([^"]+)",\s*to: "([^"]+)"([^}]*?)}/g)]
+    .filter(([, , , metadata]) => !metadata.includes("tourTarget: false"));
   for (const role of ["admin", "teacher", "student", "parent"]) {
     const matching = items.filter(([, , to]) => to.startsWith(`/${role}/`));
     assert.ok(matching.length > 5);
