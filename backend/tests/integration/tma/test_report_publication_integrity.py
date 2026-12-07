@@ -19,6 +19,7 @@ from app.modules.report_cards.repository import ReportCardRepository
 from app.modules.report_cards.schemas import ReportCardGenerateRequest
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.models import AcademicSession, AcademicSessionStatus
+from app.modules.tenant_admins.models import TenantAdminStatus
 from app.shared.mixins import utc_now
 from tests.integration.tma.test_academic_job_school_fifo import make_job
 from tests.integration.tma.test_comment_authoritative_transactions import payload, seed_locked
@@ -29,6 +30,8 @@ async def test_committed_prefix_cannot_publish_until_generation_retry_finalizes(
     tma_committed_world, test_engine, monkeypatch
 ):
     w = tma_committed_world
+    w.admin.account_status = TenantAdminStatus.ACTIVE
+    w.admin.is_verified = True
     student, _, _ = await seed_locked(w)
     await save_comment(w, student.id)
     scope = {
