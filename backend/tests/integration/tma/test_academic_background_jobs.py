@@ -8,12 +8,15 @@ from arq.constants import result_key_prefix
 from arq.worker import Worker, func
 from fastapi import BackgroundTasks, Response
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.config.settings import settings
 from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings
-from app.modules.academic_jobs import operations
+from app.modules.academic_jobs import operations, worker as academic_worker
+from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.router import create_job, get_job
 from app.modules.academic_jobs.schemas import AcademicJobCreate
-from app.modules.academic_jobs.worker import process_academic_job, recover_academic_jobs
+from app.modules.academic_jobs.worker import _step, process_academic_job, recover_academic_jobs
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
 from app.modules.student_academics.models import AcademicResultStatus, StudentSubjectResult
@@ -127,3 +130,85 @@ async def test_bulk_academic_lifecycle_runs_on_heavy_queue(tma_committed_world, 
     await run("report.publish", confirmation="BULK_PUBLISH_REPORT_CARDS")
     await w.db.refresh(card)
     assert card.status == ReportCardStatus.PUBLISHED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "order, processed, final_status",
+    [
+        (("submitted", "approved", "locked"), (1, 1, 1), AcademicResultStatus.LOCKED),
+        (("approved", "submitted", "locked"), (0, 1, 0), AcademicResultStatus.SUBMITTED),
+    ],
+)
+async def test_queued_transitions_select_at_their_turn(
+    tma_committed_world, monkeypatch, order, processed, final_status
+):
+    w = tma_committed_world
+
+    async def approved_plan(*_args):
+        return None
+
+    monkeypatch.setattr(settings, "ACADEMIC_JOB_DEFER_RESULT_TARGETS", True)
+    monkeypatch.setattr(
+        academic_worker, "AsyncSessionLocal", async_sessionmaker(w.db.bind, expire_on_commit=False)
+    )
+    monkeypatch.setattr(operations, "ensure_entitlement", approved_plan)
+    w.admin.is_active = True
+    w.admin.is_verified = True
+    w.admin.account_status = TenantAdminStatus.ACTIVE
+    student, _, _ = await seed_locked(w)
+    student.class_id = w.rooms[0].id
+    result = (
+        await w.db.scalars(
+            select(StudentSubjectResult).where(StudentSubjectResult.student_id == student.id)
+        )
+    ).one()
+    result.status = AcademicResultStatus.DRAFT
+    result.approved_at = result.approved_by_admin_id = None
+    result.locked_at = result.locked_by_admin_id = None
+    result.submitted_at = result.submitted_by_actor_id = result.submitted_by_actor_type = None
+    await w.db.commit()
+
+    jobs = []
+    for action in order:
+        tasks = BackgroundTasks()
+        job = await create_job(
+            AcademicJobCreate(
+                request_id=uuid4(),
+                kind="result.transition",
+                payload={
+                    "class_id": str(w.rooms[0].id),
+                    "academic_session_id": str(w.session.id),
+                    "academic_term_id": str(w.term.id),
+                    "confirmation": "BULK_TRANSITION_RESULTS",
+                    "target_status": action,
+                },
+            ),
+            w.db,
+            w.admin,
+            tasks,
+        )
+        jobs.append(job)
+        assert job.status == "queued" and job.total == 0 and job.targets_pending
+    assert not (
+        await w.db.scalars(
+            select(AcademicJobItem).where(AcademicJobItem.job_id.in_([job.id for job in jobs]))
+        )
+    ).all()
+    await w.db.commit()
+
+    # Simulate a later delivery arriving first. An earlier same-scope job blocks it.
+    assert await _step(w.tenant.id, jobs[-1].id, 0) is None
+
+    for job, expected in zip(jobs, processed, strict=True):
+        assert await _step(w.tenant.id, job.id, 0) == ("running", 1)
+        assert await _step(w.tenant.id, job.id, 1) == ("completed", 2)
+        row = await w.db.get(AcademicJob, job.id, populate_existing=True)
+        assert (row.total, row.processed, row.skipped, row.targets_pending) == (
+            expected,
+            expected,
+            0,
+            False,
+        )
+    await w.db.refresh(result)
+    assert result.status == final_status

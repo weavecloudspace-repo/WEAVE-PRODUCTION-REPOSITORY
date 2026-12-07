@@ -4,7 +4,7 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import and_, func, insert, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -68,6 +68,21 @@ async def _claim(db: AsyncSession, job: AcademicJob) -> bool:
     )
     if blocking_job is not None:
         return False
+
+    if job.targets_pending:
+        # Same-class predecessors are terminal now. Select under the existing
+        # lifecycle write lock and persist the IDs in this claim transaction.
+        actor = await _load_actor(db, job)
+        await ensure_academic_write_window(db, tenant_id=job.tenant_id)
+        payload = operations.validate_payload(job.kind, job.payload)
+        ids = list(dict.fromkeys(await operations.select_targets(db, actor, job.kind, payload)))
+        for offset in range(0, len(ids), 1000):
+            await db.execute(
+                insert(AcademicJobItem),
+                [{"job_id": job.id, "target_id": target} for target in ids[offset : offset + 1000]],
+            )
+        job.total = len(ids)
+        job.targets_pending = False
     job.status = "running"
     job.attempt += 1
     job.revision += 1
@@ -92,7 +107,7 @@ async def _locked_job(
     )
 
 
-async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
+async def _load_actor(db: AsyncSession, job: AcademicJob) -> TenantAdmin:
     actor = await db.scalar(
         select(TenantAdmin).where(
             TenantAdmin.id == job.actor_id,
@@ -104,6 +119,11 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
 
         raise ForbiddenException("The requesting administrator no longer has access.")
     await get_current_tenant_admin(actor, db)
+    return actor
+
+
+async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
+    actor = await _load_actor(db, job)
     await operations.ensure_entitlement(db, job.tenant_id)
     await ensure_academic_write_window(db, tenant_id=job.tenant_id)
     payload = operations.validate_payload(job.kind, job.payload)

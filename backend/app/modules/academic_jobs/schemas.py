@@ -29,6 +29,7 @@ class AcademicJobSummary(BaseModel):
     kind: AcademicJobKind
     status: Literal["queued", "running", "completed", "failed"]
     total: int
+    targets_pending: bool = False
     processed: int
     skipped: int
     error: str | None

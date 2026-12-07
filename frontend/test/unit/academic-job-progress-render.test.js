@@ -5,12 +5,12 @@ import { runInNewContext } from "node:vm";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transformWithOxc } from "vite";
-import { jobProgress, jobStatusLabel } from "../../src/features/academic-jobs/jobDisplay.js";
+import { isEmptyResultJob, jobProgress, jobStatusLabel } from "../../src/features/academic-jobs/jobDisplay.js";
 
 const source = await readFile(new URL("../../src/features/academic-jobs/JobProgress.jsx", import.meta.url), "utf8");
 const snippet = source.slice(source.indexOf("export function JobStatus")).replace("export function ", "function ").replace("export default function ", "function ");
 const { code } = await transformWithOxc(snippet, "JobProgress.jsx", { jsx: { runtime: "classic" } });
-const JobProgress = runInNewContext(`${code}\nJobProgress`, { React, jobProgress, jobStatusLabel });
+const JobProgress = runInNewContext(`${code}\nJobProgress`, { React, isEmptyResultJob, jobProgress, jobStatusLabel });
 const render = (job) => renderToStaticMarkup(React.createElement(JobProgress, { job }));
 
 test("running job displays accessible determinate progress", () => {
@@ -27,4 +27,13 @@ test("queued and unknown-total running states do not show made-up percentages", 
   assert.match(html, /role="progressbar"/);
   assert.doesNotMatch(html, /aria-valuenow|width:/);
   assert.match(html, /Processing/);
+});
+
+
+test("a completed transition that found no targets is shown as no work", () => {
+  const job = { kind: "result.transition", status: "completed", total: 0 };
+  assert.equal(jobStatusLabel(job), "No eligible results");
+  assert.match(render(job), /No results changed/);
+  assert.doesNotMatch(render(job), /0 processed/);
+  assert.match(render({ ...job, status: "queued", targets_pending: true }), /Checks eligible results/);
 });

@@ -27,6 +27,7 @@ def _job(**kwargs):
                 attempt=1,
                 status="running",
                 total=2,
+                targets_pending=False,
                 processed=1,
                 skipped=0,
                 created_at=datetime.now(timezone.utc),
@@ -146,3 +147,27 @@ async def test_closed_academic_window_is_retryable_not_a_silent_skip(monkeypatch
     monkeypatch.setattr(worker, "publish_change", AsyncMock())
     await worker.process_academic_job({}, str(tenant_id), str(job_id), 1)
     assert failure.await_args.kwargs == {"message": "Writes paused.", "retryable": True}
+
+
+@pytest.mark.asyncio
+async def test_targets_are_frozen_only_when_admitted_then_reused(monkeypatch):
+    job = _job(status="queued", targets_pending=True, total=0, processed=0, attempt=0)
+    db = SimpleNamespace(
+        execute=AsyncMock(), scalar=AsyncMock(side_effect=[1, uuid4(), 0, None, 0, None])
+    )
+    actor = object()
+    targets = AsyncMock(return_value=[uuid4(), uuid4()])
+    monkeypatch.setattr(worker, "_load_actor", AsyncMock(return_value=actor))
+    monkeypatch.setattr(worker, "ensure_academic_write_window", AsyncMock())
+    monkeypatch.setattr(worker.operations, "validate_payload", lambda *_: object())
+    monkeypatch.setattr(worker.operations, "select_targets", targets)
+
+    assert not await worker._claim(db, job)
+    assert job.targets_pending
+    targets.assert_not_awaited()
+    assert await worker._claim(db, job)
+    assert (job.status, job.total, job.targets_pending) == ("running", 2, False)
+    assert {row["target_id"] for row in db.execute.await_args.args[1]} == set(targets.return_value)
+    job.status = "queued"  # A retry after target selection must not select again.
+    assert await worker._claim(db, job)
+    targets.assert_awaited_once()

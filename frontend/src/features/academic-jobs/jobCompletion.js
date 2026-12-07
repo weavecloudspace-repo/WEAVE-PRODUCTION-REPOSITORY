@@ -1,4 +1,4 @@
-import { jobLabel } from "./jobDisplay.js";
+import { emptyResultJobMessage, isEmptyResultJob, jobLabel } from "./jobDisplay.js";
 
 const terminal = new Set(["completed", "failed", "partially_completed", "cancelled"]);
 export const isJobOutcome = (job) => Boolean(job?.id) && terminal.has(job.status);
@@ -40,6 +40,13 @@ export function completionCopy(job) {
     return {
       title: job.status === "cancelled" ? `Cancelled: ${jobLabel(job)}` : `Couldn’t finish: ${jobLabel(job)}`,
       detail,
+      tone: "warning",
+    };
+  }
+  if (isEmptyResultJob(job)) {
+    return {
+      title: "No eligible results",
+      detail: [scope, emptyResultJobMessage(job)].filter(Boolean).join(" · "),
       tone: "warning",
     };
   }

@@ -18,7 +18,19 @@ export const jobLabel = (job) =>
     ? transitionLabels[job.target_status] || "Update result status"
     : jobLabels[job.kind] || "Academic job";
 
+export const isEmptyResultJob = (job) =>
+  job?.kind === "result.transition" && job.status === "completed" && job.total === 0;
+
+export function emptyResultJobMessage(job) {
+  return {
+    submitted: "No draft results were available to submit.",
+    approved: "No submitted results were available to approve.",
+    locked: "No approved results were available to lock.",
+  }[job.target_status] || "No eligible results when this job started.";
+}
+
 export function jobStatusLabel(job) {
+  if (isEmptyResultJob(job)) return "No eligible results";
   if (job.status === "completed") return job.skipped ? "Completed with skips" : "Completed";
   return { queued: "Queued", running: "Running", failed: "Failed" }[job.status] || "Unknown";
 }
