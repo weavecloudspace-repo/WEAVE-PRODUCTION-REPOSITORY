@@ -5,10 +5,11 @@ import { Link } from "react-router-dom";
 
 import { useFloatingMenu } from "../../components/ui/useFloatingMenu";
 import { useJobFeedbackDismiss } from "../../hooks/useJobFeedbackDismiss";
+import { countsAsNoticeActivity } from "./jobCatchUp";
 import { completionCopy } from "./jobCompletion";
 import { jobPath } from "./jobDisplay";
 
-export default function JobCompletionNotice({ anchorRef, job, onDismiss, onShown, inline = false }) {
+export default function JobCompletionNotice({ anchorRef, job, onDismiss, onShown, activity, inline = false }) {
   const panelRef = useRef(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -17,7 +18,9 @@ export default function JobCompletionNotice({ anchorRef, job, onDismiss, onShown
   const { title, detail, tone } = completionCopy(job);
   const warning = tone === "warning";
   const Icon = warning ? TriangleAlert : Check;
-  const dismissCurrent = useCallback(() => onDismiss(job), [job, onDismiss]);
+  const dismissCurrent = useCallback((reason = "manual") => {
+    onDismiss(job, reason !== "automatic" || activity.current === job);
+  }, [activity, job, onDismiss]);
 
   const { leaving, dismiss } = useJobFeedbackDismiss(dismissCurrent, 8000, !positioned || hovered || focused, job);
 
@@ -27,6 +30,30 @@ export default function JobCompletionNotice({ anchorRef, job, onDismiss, onShown
     const frame = window.requestAnimationFrame(() => onShown?.(job));
     return () => window.cancelAnimationFrame(frame);
   }, [host, inline, job, onShown, positioned]);
+
+  useEffect(() => {
+    if ((!inline && !host) || !positioned || leaving) return;
+    const remember = (event) => {
+      if (activity.current === job) return;
+      const panel = panelRef.current;
+      const bounds = panel?.getBoundingClientRect();
+      const visible = document.visibilityState === "visible"
+        && !document.querySelector('[role="dialog"][aria-modal="true"]')
+        && Boolean(bounds?.width && bounds?.height)
+        && bounds.top < window.innerHeight && bounds.bottom > 0 && bounds.left < window.innerWidth && bounds.right > 0
+        && getComputedStyle(panel).visibility === "visible"
+        && panel.contains(document.elementFromPoint(
+          Math.max(0, Math.min(window.innerWidth - 1, (bounds.left + bounds.right) / 2)),
+          Math.max(0, Math.min(window.innerHeight - 1, (bounds.top + bounds.bottom) / 2)),
+        ));
+      if (countsAsNoticeActivity(event, { visible, focused: document.hasFocus() })) activity.current = job;
+    };
+    const events = ["pointermove", "pointerdown", "keydown", "wheel"];
+    for (const type of events) window.addEventListener(type, remember, { capture: true, passive: true });
+    return () => {
+      for (const type of events) window.removeEventListener(type, remember, true);
+    };
+  }, [activity, host, inline, job, leaving, positioned]);
 
   if (!inline && !host) return null;
   const notice = (
@@ -62,11 +89,11 @@ export default function JobCompletionNotice({ anchorRef, job, onDismiss, onShown
             </div>
           ) : null}
         </div>
-        <Link to={jobPath(job)} onClick={dismissCurrent} className="mt-2 inline-flex min-h-7 items-center gap-1 rounded text-xs font-semibold text-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+        <Link to={jobPath(job)} onClick={() => dismissCurrent()} className="mt-2 inline-flex min-h-7 items-center gap-1 rounded text-xs font-semibold text-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
           View job <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
         </Link>
       </div>
-      <button type="button" aria-label="Dismiss job update" onClick={dismiss} className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+      <button type="button" aria-label="Dismiss job update" onClick={() => dismiss()} className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
         <X aria-hidden="true" className="h-4 w-4" />
       </button>
     </aside>

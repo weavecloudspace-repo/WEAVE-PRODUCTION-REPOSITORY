@@ -43,6 +43,7 @@ import {
   unlockDashboardSounds,
 } from "../../utils/dashboardSounds";
 import { cn } from "../../utils/cn";
+import { notificationInboxHref } from "../../utils/notificationDeepLink";
 import {
   getUserAvatarSrc,
   displayName as resolveDisplayName,
@@ -466,31 +467,26 @@ export default function Topbar({
                   </div>
                 ) : notifications.length > 0 ? (
                   notifications.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-border bg-surface px-3 py-2"
-                    >
-                      <div className="flex items-start gap-2">
-                        <p className="min-w-0 flex-1 line-clamp-1 text-sm font-semibold text-text">
-                          {item.title}
-                        </p>
-                        {item.status !== "unread" ? (
-                          <button
-                            type="button"
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-faint transition hover:bg-error-soft hover:text-error"
-                            aria-label="Delete notification"
-                            onClick={() => deleteReadNotification(item.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-xs text-text-muted">
-                        {item.preview}
-                      </p>
-                      <p className="mt-1 text-[11px] text-text-faint">
-                        {notificationTimestamp(item.delivered_at)}
-                      </p>
+                    <div key={item.id} className="flex items-start gap-1 rounded-xl border border-border bg-surface">
+                      <Link
+                        to={notificationInboxHref(notificationPath, item.id)}
+                        onClick={() => setNotificationsOpen(false)}
+                        className="block min-h-11 min-w-0 flex-1 rounded-xl px-3 py-2 transition hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <p className="line-clamp-1 text-sm font-semibold text-text">{item.title}</p>
+                        <p className="mt-1 line-clamp-2 text-xs text-text-muted">{item.preview}</p>
+                        <p className="mt-1 text-[11px] text-text-faint">{notificationTimestamp(item.delivered_at)}</p>
+                      </Link>
+                      {item.status !== "unread" ? (
+                        <button
+                          type="button"
+                          className="m-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-text-faint transition hover:bg-error-soft hover:text-error sm:h-8 sm:w-8"
+                          aria-label="Delete notification"
+                          onClick={() => deleteReadNotification(item.id)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      ) : null}
                     </div>
                   ))
                 ) : (

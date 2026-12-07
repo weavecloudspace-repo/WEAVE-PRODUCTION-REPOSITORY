@@ -8,6 +8,9 @@ import { bulkImportService } from "../../services/bulkImport.service";
 import { playDashboardSound } from "../../utils/dashboardSounds";
 import { createJobBatchProgress, jobBatchLabel } from "./jobBatchProgress";
 import JobsRingButtonContent from "./JobsRingButtonContent";
+import JobCatchUpModal from "./JobCatchUpModal";
+import { receiptForJob } from "./jobCatchUp";
+import { useJobCatchUp, useNoticeDialogAvailability } from "./useJobCatchUp";
 import JobCompletionNotice from "./JobCompletionNotice";
 import { completionCopy, isJobOutcome, latestJobOutcome } from "./jobCompletion";
 import JobProgress, { JobStatus } from "./JobProgress";
@@ -39,16 +42,22 @@ export default function TopbarJobs({ academic, imports }) {
   const [progress, setProgress] = useState(() => createJobBatchProgress().snapshot());
   const anchorRef = useRef(null);
   const presented = useRef(new WeakSet());
+  const activity = useRef(null);
+  const blocked = useNoticeDialogAvailability();
+  const { items: catchUp, close: closeCatchUp, view: viewCatchUp, acknowledge, reserveLive } = useJobCatchUp(blocked);
   const onNoticeShown = useCallback((job) => {
     if (presented.current.has(job)) return;
     presented.current.add(job);
     playDashboardSound(completionCopy(job).tone === "warning" ? "attention" : "job");
   }, []);
   const completion = latest?.dismissed ? null : latest?.job;
-  const dismissCompletion = useCallback((job) => {
+  const dismissCompletion = useCallback((job, shouldAcknowledge = true) => {
+    if (shouldAcknowledge) acknowledge([receiptForJob(job)]);
     setLatest((current) => current?.job === job ? { ...current, dismissed: true } : current);
-  }, []);
-  const showCompletion = useEffectEvent((job) => setLatest((current) => latestJobOutcome(current, job)));
+  }, [acknowledge]);
+  const showCompletion = useEffectEvent((job) => {
+    if (reserveLive(receiptForJob(job))) setLatest((current) => latestJobOutcome(current, job));
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -182,12 +191,14 @@ export default function TopbarJobs({ academic, imports }) {
     };
   }, [academic, imports]);
 
-  if (!jobs.length && !completion && !checkingCount) return null;
+  if (!jobs.length && !completion && !checkingCount && !catchUp.length) return null;
 
   const summary = jobBatchLabel(progress);
 
   return (
-    <div ref={anchorRef} data-job-motion="button" className="shrink-0">
+    <>
+    {!blocked ? <JobCatchUpModal items={catchUp} onClose={closeCatchUp} onView={viewCatchUp} /> : null}
+    {jobs.length || completion || checkingCount ? <div ref={anchorRef} data-job-motion="button" className="shrink-0">
       {jobs.length ? (
         <Dropdown
           align="right"
@@ -227,7 +238,7 @@ export default function TopbarJobs({ academic, imports }) {
             </button>
           </div>
           {completion && open ? (
-            <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} onShown={onNoticeShown} inline />
+            <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} onShown={onNoticeShown} activity={activity} inline />
           ) : null}
           <ul className="max-h-[50dvh] divide-y divide-border overflow-y-auto">
             {jobs.map((job) => (
@@ -259,8 +270,9 @@ export default function TopbarJobs({ academic, imports }) {
         </span>
       )}
       {completion && !open ? (
-        <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} onShown={onNoticeShown} />
+        <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} onShown={onNoticeShown} activity={activity} />
       ) : null}
-    </div>
+    </div> : null}
+    </>
   );
 }
