@@ -1195,3 +1195,22 @@ html[data-theme="dark"][data-contrast="high"] {
     animation: job-feedback-leave 180ms ease-in both;
   }
 }
+
+
+/* The moving highlight is only a working indicator, not completed progress. */
+[data-job-ring-sweep] {
+  visibility: hidden;
+}
+
+@keyframes job-ring-sweep {
+  0% { stroke-dashoffset: var(--job-ring-sweep-from); opacity: 0; }
+  18%, 82% { opacity: 0.65; }
+  100% { stroke-dashoffset: var(--job-ring-sweep-to); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion="true"]) [data-job-ring-sweep] {
+    visibility: visible;
+    animation: job-ring-sweep 1.8s linear infinite;
+  }
+}

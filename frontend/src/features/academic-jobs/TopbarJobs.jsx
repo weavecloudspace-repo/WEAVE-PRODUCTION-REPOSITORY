@@ -201,7 +201,11 @@ export default function TopbarJobs({ academic, imports }) {
               aria-label={`Background jobs, ${jobs.length} active. ${summary}`}
               className={ringButton}
             >
-              <JobsRingButtonContent progress={progress} active={jobs.length} />
+              <JobsRingButtonContent
+                progress={progress}
+                active={jobs.length}
+                running={jobs.some(({ status }) => status === "running")}
+              />
             </button>
           }
         >
