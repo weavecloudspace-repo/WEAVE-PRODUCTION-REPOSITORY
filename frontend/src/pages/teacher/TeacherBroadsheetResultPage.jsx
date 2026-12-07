@@ -102,7 +102,13 @@ function BroadsheetResultContent({ role, studentId, classId, sessionId, termId }
 
 export function BroadsheetResultDrawer({ role, studentId, classId, sessionId, termId, onClose }) {
   return (
-    <Modal open={Boolean(studentId)} title="Student result" placement="right" onClose={onClose}>
+    <Modal
+      open={Boolean(studentId)}
+      title="Student result"
+      placement="right"
+      className="sm:!max-w-[52rem]"
+      onClose={onClose}
+    >
       {studentId ? <BroadsheetResultContent {...{ role, studentId, classId, sessionId, termId }} /> : null}
     </Modal>
   );
