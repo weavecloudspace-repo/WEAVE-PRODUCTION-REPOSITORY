@@ -1073,12 +1073,7 @@ class ReportCommentService:
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
     ) -> None:
-        await ReportReadinessCache.invalidate_context(
-            tenant_id=tenant_id,
-            student_id=student_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
+        """Invalidate stored comments; the score writer owns cache invalidation."""
         comments = list(
             (
                 await db.execute(

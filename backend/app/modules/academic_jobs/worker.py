@@ -4,12 +4,14 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy import and_, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config.database import AsyncSessionLocal
 from app.config.logging import get_logger
+from app.config.sentry import capture_exception
 from app.config.settings import settings
 from app.core.cache.events import flush_cache_invalidation_events
 from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
@@ -23,9 +25,14 @@ from app.modules.academic_jobs.cancellation import (
 )
 from app.modules.academic_jobs.dispatch import dispatch, publish_change, publish_teacher_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
-from app.modules.academic_jobs.scheduling import dispatch_priority, unfinished_predecessor
+from app.modules.academic_jobs.scheduling import (
+    dispatch_priority,
+    lock_school_admission,
+    unfinished_predecessor,
+)
 from app.modules.realtime.publisher import RealtimePublisher
 from app.modules.student_academics.write_guard import ensure_academic_write_window
+from app.modules.subscriptions.subscription_enums import FeatureCode
 from app.modules.teachers.models import TeacherMembership
 from app.modules.tenant_admins.models import TenantAdmin
 from app.shared.mixins import utc_now
@@ -39,13 +46,7 @@ RECOVERY_BATCH_SIZE = 25
 async def _claim(db: AsyncSession, job: AcademicJob) -> bool:
     # Serialize admission for a tenant across worker replicas; this is not a
     # school-wide execution lock. It is released before any academic work.
-    await db.execute(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtextextended(f"academic-job-admission:{job.tenant_id}", 0),
-            )
-        )
-    )
+    await lock_school_admission(db, job.tenant_id)
     blocking_job = await db.scalar(
         select(AcademicJob.id).where(
             AcademicJob.id == job.id,
@@ -213,7 +214,7 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                 db, actor, job.kind, operations.validate_payload(job.kind, job.payload)
             )
         job.status = "completed"
-        job.finished_at = utc_now()
+        job.finished_at = await _completion_time(db, job)
     elif not items:
         raise RuntimeError("Academic job counters do not match their durable targets")
     job.revision += 1
@@ -253,6 +254,14 @@ async def _publish_job_change(
         await publish_teacher_change(tenant_id, teacher_id, job_id=job_id, status=status)
 
 
+async def _completion_time(db: AsyncSession, job: AcademicJob):
+    # Successful ranking finalization and failed partial generations can come
+    # from different worker replicas. Compare them against one database clock.
+    if job.kind == "report.generate":
+        return await db.scalar(select(func.clock_timestamp()))
+    return utc_now()
+
+
 async def _mark_failed(
     tenant_id: UUID,
     job_id: UUID,
@@ -268,7 +277,7 @@ async def _mark_failed(
         job.status = "failed"
         job.error = message[:500]
         job.retryable = retryable
-        job.finished_at = utc_now()
+        job.finished_at = await _completion_time(db, job)
         job.revision += 1
         await db.commit()
         teacher_id = job.actor_id if job.kind in teacher_comments.TEACHER_COMMENT_KINDS else None
@@ -299,24 +308,42 @@ async def process_academic_job(
             await _wake_next_schools(ctx)
         return
     except Exception as exc:
-        logger.error(
-            "Academic job chunk failed",
-            extra={"job_id": job_id, "error_type": type(exc).__name__},
+        entitlement_denied = (
+            isinstance(exc, HTTPException)
+            and exc.status_code == status.HTTP_403_FORBIDDEN
+            and isinstance(exc.detail, dict)
+            and exc.detail.get("feature") == FeatureCode.BULK_ACADEMIC_OPERATIONS.value
         )
+        if entitlement_denied:
+            message = "Bulk academic operations are not available on your current plan."
+        else:
+            message = "The job could not finish. Retry to resume the remaining records."
+            logger.error(
+                "Academic job chunk failed",
+                extra={"job_id": job_id, "error_type": type(exc).__name__},
+            )
+            # Raw exception strings or chained exceptions can embed SQL and
+            # academic data. Report the stack, never the original exception.
+            capture_exception(
+                RuntimeError("Unexpected academic job chunk failure").with_traceback(
+                    exc.__traceback__
+                ),
+                tags={"operation": "academic_job_chunk", "error_type": type(exc).__name__},
+            )
         failed = await _mark_failed(
             tenant,
             job,
             revision,
-            message="The job could not finish. Retry to resume the remaining records.",
-            retryable=True,
+            message=message,
+            retryable=not entitlement_denied,
         )
         if failed:
             await _wake_next_schools(ctx)
         return
     if next_step is None:
         return
-    status, version = next_step
-    if status == "running":
+    next_status, version = next_step
+    if next_status == "running":
         # Dispatch a separate ARQ job to release the shared Heavy slot between chunks.
         await dispatch(tenant, job, version, pool=ctx.get("redis"))
     else:

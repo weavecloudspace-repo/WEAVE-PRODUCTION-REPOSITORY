@@ -23,6 +23,7 @@ from app.modules.academic_jobs.cancellation import (
 from app.modules.academic_jobs.dispatch import dispatch, publish_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.outcome_labels import label_outcomes
+from app.modules.academic_jobs.scheduling import has_started_successor, lock_school_admission
 from app.modules.academic_jobs.schemas import (
     AcademicJobCreate,
     AcademicJobDetail,
@@ -163,7 +164,13 @@ async def create_job(
         return job_summary(prior)
 
     await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
-    targets_pending = (
+    # These class actions mean "operate on what is eligible when my FIFO
+    # turn starts." Publish may need drafts created/replaced by Generate,
+    # and Reopen may need results locked by a previous transition.
+    # Generate, archive and report revision reopen retain their existing
+    # request-time student or report identity snapshots. The active staging
+    # worker's generic targets_pending claim supports both of these actions.
+    targets_pending = body.kind in {"result.reopen", "report.publish"} or (
         settings.ACADEMIC_JOB_DEFER_RESULT_TARGETS and body.kind == "result.transition"
     )
     if targets_pending:
@@ -380,6 +387,14 @@ async def retry_job(
         return job_summary(job)
     if job.status != "failed" or not job.retryable:
         raise ConflictException("This academic job cannot be retried.")
+    # Take the locks in the same order as a worker claim: job row, then
+    # school admission. No newer worker can start between the check and commit.
+    await lock_school_admission(db, actor.tenant_id)
+    if await has_started_successor(db, job):
+        raise ConflictException(
+            "A newer academic job already started for this class and period. "
+            "Review the current state and queue a fresh action instead."
+        )
     # The authorized operator who explicitly retries the remaining work owns its audit attribution.
     job.actor_id = actor.id
     job.status = "queued"
