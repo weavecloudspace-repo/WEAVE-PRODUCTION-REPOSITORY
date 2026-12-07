@@ -180,6 +180,8 @@ class TeacherCommentOverrideResponse(OutputBase):
     comment_text: str
     reason: str
     created_at: datetime
+    withdrawn_at: datetime | None = None
+    withdrawn_by_admin_id: uuid.UUID | None = None
 
 
 class TeacherBroadsheetSubject(BaseModel):

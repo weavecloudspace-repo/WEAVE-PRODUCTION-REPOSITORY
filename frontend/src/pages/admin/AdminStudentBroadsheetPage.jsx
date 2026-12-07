@@ -128,9 +128,55 @@ export default function AdminStudentBroadsheetPage() {
     setSearch("");
     selections({ class_id: "", academic_level_id: "", search: "", readiness_status: "" });
   };
+  const overrideStudentId = override?.student.student_id;
+  const overrideSessionId = override?.sessionId;
+  const overrideTermId = override?.termId;
+  useEffect(() => {
+    if (!overrideStudentId || !overrideSessionId || !overrideTermId) return undefined;
+    const controller = new AbortController();
+    reportCommentService.getActiveTeacherCommentOverride({
+      student_id: overrideStudentId,
+      academic_session_id: overrideSessionId,
+      academic_term_id: overrideTermId,
+    }, { signal: controller.signal })
+      .then((active) => {
+        if (!controller.signal.aborted) {
+          setOverride((current) => current ? { ...current, active, loading: false } : null);
+        }
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          setOverride((current) => current ? {
+            ...current,
+            loading: false,
+            loadError: getErrorMessage(error, "Could not check the current override. Close and reopen to retry."),
+          } : null);
+        }
+      });
+    return () => controller.abort();
+  }, [overrideStudentId, overrideSessionId, overrideTermId]);
+
+  const withdrawOverride = async () => {
+    if (!override?.active?.id || !override.confirmWithdrawal) return;
+    setSaving(true);
+    try {
+      await reportCommentService.withdrawTeacherCommentOverride(override.active.id);
+      setOverride(null);
+      setLoadVersion((n) => n + 1);
+      showSuccess("Override withdrawn. Report cards will use the valid teacher submission, if available.");
+    } catch (error) {
+      showError(getErrorMessage(error, "Could not withdraw the teacher comment override."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const submitOverride = async (event) => {
     event.preventDefault();
-    if (!override?.comment_text.trim() || !override?.reason.trim()) return;
+    if (
+      !override || override.loading || override.loadError || override.confirmWithdrawal
+      || !override.comment_text.trim() || override.reason.trim().length < 3
+    ) return;
     setSaving(true);
     try {
       await reportCommentService.overrideTeacherComment({
@@ -215,10 +261,10 @@ export default function AdminStudentBroadsheetPage() {
                     ...(!ready ? [{
                       label: "View conflicts", icon: TriangleAlert, warning: true, run: () => setConflict(row),
                     }] : []),
-                    ...(["missing", "needs_review"].includes(row.teacher_comment_status) ? [{
+                    {
                       label: "Override comment", icon: MessageSquareWarning,
-                      run: () => setOverride({ student: row, sessionId, termId, comment_text: "", reason: "" }),
-                    }] : []),
+                      run: () => setOverride({ student: row, sessionId, termId, comment_text: "", reason: "", loading: true }),
+                    },
                   ];
                   return (
                     <li key={row.student_id} className={`${rosterGrid} space-y-2 px-4 py-3.5 sm:space-y-0 sm:px-6`}>
@@ -258,7 +304,7 @@ export default function AdminStudentBroadsheetPage() {
       <BroadsheetResultDrawer role="admin" {...result} onClose={() => setResult(null)} />
       <StudentReadinessConflictsModal row={conflict} onClose={() => setConflict(null)} />
       <TeacherCommentOverrideModal state={override} saving={saving} onChange={setOverride}
-        onClose={() => setOverride(null)} onSubmit={submitOverride} />
+        onClose={() => setOverride(null)} onSubmit={submitOverride} onWithdraw={withdrawOverride} />
     </DashboardLayout>
   );
 }

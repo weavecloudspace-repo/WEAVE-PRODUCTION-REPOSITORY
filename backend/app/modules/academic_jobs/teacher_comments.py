@@ -161,15 +161,23 @@ async def execute_batch(
     existing = set(
         await db.scalars(
             union(
-                *(
-                    select(model.student_id).where(
-                        model.tenant_id == tenant_id,
-                        model.academic_session_id == scope.academic_session_id,
-                        model.academic_term_id == scope.academic_term_id,
-                        model.student_id.in_(in_class),
-                    )
-                    for model in (StudentTermTeacherComment, TeacherCommentOverride)
-                )
+                select(StudentTermTeacherComment.student_id).where(
+                    StudentTermTeacherComment.tenant_id == tenant_id,
+                    StudentTermTeacherComment.academic_session_id == scope.academic_session_id,
+                    StudentTermTeacherComment.academic_term_id == scope.academic_term_id,
+                    StudentTermTeacherComment.student_id.in_(in_class),
+                ),
+                select(TeacherCommentOverride.student_id).where(
+                    TeacherCommentOverride.tenant_id == tenant_id,
+                    TeacherCommentOverride.academic_session_id == scope.academic_session_id,
+                    TeacherCommentOverride.academic_term_id == scope.academic_term_id,
+                    TeacherCommentOverride.class_id == scope.class_id,
+                    TeacherCommentOverride.student_enrollment_id.in_(
+                        {enrollments[student_id].id for student_id in in_class}
+                    ),
+                    TeacherCommentOverride.student_id.in_(in_class),
+                    TeacherCommentOverride.withdrawn_at.is_(None),
+                ),
             )
         )
     )
@@ -354,6 +362,7 @@ async def execute_submission_batch(
                 TeacherCommentOverride.academic_session_id == scope.academic_session_id,
                 TeacherCommentOverride.academic_term_id == scope.academic_term_id,
                 TeacherCommentOverride.student_id.in_(ids),
+                TeacherCommentOverride.withdrawn_at.is_(None),
             )
         )
     )

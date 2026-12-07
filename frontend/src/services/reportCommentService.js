@@ -64,6 +64,15 @@ export const reportCommentService = {
     api.get(
       `/tenant-admin/academic/report-cards/teacher-comment-overrides${queryString(params)}`,
     ),
+  getActiveTeacherCommentOverride: (params, options) =>
+    api.get(
+      `/tenant-admin/academic/report-cards/teacher-comment-overrides/active${queryString(params)}`,
+      { ...options, cache: "no-store" },
+    ),
+  withdrawTeacherCommentOverride: (overrideId) =>
+    api.delete(
+      `/tenant-admin/academic/report-cards/teacher-comment-overrides/${encodeURIComponent(overrideId)}`,
+    ),
   overrideTeacherComment: (payload) =>
     api.post(
       "/tenant-admin/academic/report-cards/teacher-comment-overrides",

@@ -317,6 +317,14 @@ class TeacherCommentOverride(BaseModel):
     )
     comment_text: Mapped[str] = mapped_column(Text, nullable=False)
     reason: Mapped[str] = mapped_column(String(1000), nullable=False)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    withdrawn_by_admin_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "tenant_admins.id", name="fk_teacher_override_withdrawn_by_admin", ondelete="RESTRICT"
+        ),
+        nullable=True,
+    )
 
     __table_args__ = (
         CheckConstraint("length(trim(comment_text)) > 0", name="ck_teacher_override_text_nonempty"),
