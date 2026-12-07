@@ -168,7 +168,8 @@ async def create_job(
     # turn starts." Publish may need drafts created/replaced by Generate,
     # and Reopen may need results locked by a previous transition.
     # Generate, archive and report revision reopen retain their existing
-    # request-time student or report identity snapshots.
+    # request-time student or report identity snapshots. The active staging
+    # worker's generic targets_pending claim supports both of these actions.
     targets_pending = body.kind in {"result.reopen", "report.publish"} or (
         settings.ACADEMIC_JOB_DEFER_RESULT_TARGETS and body.kind == "result.transition"
     )

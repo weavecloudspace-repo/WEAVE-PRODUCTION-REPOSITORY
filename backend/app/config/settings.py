@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     ENV: EnvironmentType = EnvironmentType.DEVELOPMENT
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] | None = None
     # Enable on the API only after every Heavy worker supports deferred targets.
-    ACADEMIC_JOB_DEFER_RESULT_TARGETS: bool = True
+    ACADEMIC_JOB_DEFER_RESULT_TARGETS: bool = False
     ACADEMIC_JOB_TEACHER_COMMENT_DRAFTS_ENABLED: bool = False
     ACADEMIC_JOB_TEACHER_COMMENT_SUBMISSION_ENABLED: bool = False
     HEAVY_WORKER_MAX_JOBS: int = Field(default=1, ge=1, le=5)

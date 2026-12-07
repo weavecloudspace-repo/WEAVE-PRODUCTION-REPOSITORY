@@ -1,5 +1,7 @@
 """PostgreSQL regressions for dependent jobs and durable target materialization."""
 
+import asyncio
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -7,6 +9,7 @@ from uuid import uuid4
 import pytest
 from fastapi import BackgroundTasks
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.exceptions import ConflictException
 from app.modules.academic_jobs import router, worker
@@ -51,9 +54,8 @@ async def perform(world, job, expected_target):
     assert locked is job and await worker._claim(world.db, locked)
     assert not job.targets_pending and job.total == 1
     await world.db.commit()
-    assert (
-        await world.db.get(AcademicJobItem, (job.id, expected_target))
-    ).status == "pending"
+    item = await world.db.get(AcademicJobItem, (job.id, expected_target))
+    assert item is not None and item.status == "pending"
     await worker._run_chunk(world.db, job)
     await world.db.commit()
     assert job.status == "completed" and job.processed == 1
@@ -135,9 +137,7 @@ async def test_publish_materializes_created_or_replacement_draft(tma_world, monk
         await w.db.flush()
 
     generation = await enqueue(w, "report.generate", 0)
-    publication = await enqueue(
-        w, "report.publish", 1, confirmation="BULK_PUBLISH_REPORT_CARDS"
-    )
+    publication = await enqueue(w, "report.publish", 1, confirmation="BULK_PUBLISH_REPORT_CARDS")
     assert not generation.targets_pending and generation.total == 1
     assert publication.targets_pending and publication.total == 0
     assert not await worker._claim(w.db, publication)
@@ -188,3 +188,54 @@ async def test_retry_cannot_jump_a_later_started_job_in_its_academic_scope(tma_w
     with pytest.raises(ConflictException, match="queue a fresh action"):
         await router.retry_job(older.id, w.db, w.admin, background)
     assert older.status == "failed" and older.revision == 5 and not background.tasks
+
+
+@pytest.mark.asyncio
+async def test_stale_retry_cannot_race_a_successor_claim(
+    tma_committed_world, test_engine, monkeypatch
+):
+    w = tma_committed_world
+    monkeypatch.setattr(router.operations, "ensure_entitlement", AsyncMock())
+    now = datetime.now(timezone.utc)
+    older = await w.add(
+        make_job(w.tenant.id, w.admin.id, now, status="failed", retryable=True, **scope(w))
+    )
+    successor = await w.add(
+        make_job(w.tenant.id, w.admin.id, now + timedelta(seconds=1), **scope(w))
+    )
+    await w.db.commit()
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    entered = asyncio.Event()
+    acquire_from_retry = router.lock_school_admission
+
+    async def observed_retry_lock(db, tenant_id):
+        entered.set()
+        await acquire_from_retry(db, tenant_id)
+
+    monkeypatch.setattr(router, "lock_school_admission", observed_retry_lock)
+
+    async def retry_older():
+        async with sessions() as db:
+            with pytest.raises(ConflictException, match="queue a fresh action"):
+                await router.retry_job(older.id, db, w.admin, BackgroundTasks())
+
+    async with sessions() as db:
+        candidate = await worker._locked_job(db, w.tenant.id, successor.id, 0)
+        assert candidate is not None and await worker._claim(db, candidate)
+        # The newer worker holds admission across its uncommitted claim. The
+        # retry must wait and then observe the claim, rather than jump the queue.
+        request = asyncio.create_task(retry_older())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            assert not request.done()
+            await db.commit()
+            await asyncio.wait_for(request, timeout=5)
+        finally:
+            if not request.done():
+                request.cancel()
+                with suppress(asyncio.CancelledError):
+                    await request
+
+    async with sessions() as db:
+        actual = await db.get(AcademicJob, older.id)
+        assert actual.status == "failed" and actual.revision == 0
