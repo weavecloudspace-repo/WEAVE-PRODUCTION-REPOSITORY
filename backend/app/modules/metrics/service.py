@@ -397,7 +397,8 @@ class MetricsService:
                 round(sum(float(row.maximum_score) for row in finalized_rows) / finalized_count, 2)
                 if finalized_count
                 and all(
-                    row.maximum_score is not None and row.maximum_score > 0 for row in finalized_rows
+                    row.maximum_score is not None and row.maximum_score > 0
+                    for row in finalized_rows
                 )
                 else None
             ),
