@@ -34,6 +34,7 @@ class AcademicJobSummary(BaseModel):
     total: int
     targets_pending: bool = False
     processed: int
+    refreshed: int | None = None
     skipped: int
     error: str | None
     retryable: bool

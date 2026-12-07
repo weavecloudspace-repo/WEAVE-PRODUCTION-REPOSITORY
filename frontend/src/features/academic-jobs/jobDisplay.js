@@ -70,6 +70,14 @@ export function importJobForDisplay(record) {
   };
 }
 
+export function reportGenerationCounts(job) {
+  if (job.kind !== "report.generate" || job.refreshed == null || job.status === "cancelled") return null;
+  const processed = Math.max(0, Number(job.processed) || 0);
+  const refreshed = Math.min(processed, Math.max(0, Number(job.refreshed) || 0));
+  const skipped = Math.max(0, Number(job.skipped) || 0);
+  return `${processed - refreshed} created · ${refreshed} refreshed · ${skipped} skipped`;
+}
+
 export function jobProgress(job) {
   const total = job.total == null ? null : Number(job.total);
   const done = Math.max(0, (Number(job.processed) || 0) + (Number(job.skipped) || 0));

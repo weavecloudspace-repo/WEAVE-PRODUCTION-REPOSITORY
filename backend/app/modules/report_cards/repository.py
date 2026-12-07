@@ -74,19 +74,20 @@ class ReportCardRepository:
         student_id: uuid.UUID,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
+        *,
+        lock: bool = False,
     ) -> ReportCard | None:
-        return (
-            await db.execute(
-                select(ReportCard).where(
-                    ReportCard.tenant_id == tenant_id,
-                    ReportCard.student_id == student_id,
-                    ReportCard.academic_session_id == academic_session_id,
-                    ReportCard.academic_term_id == academic_term_id,
-                    ReportCard.status == ReportCardStatus.DRAFT,
-                    ReportCard.superseded_at.is_(None),
-                )
-            )
-        ).scalar_one_or_none()
+        query = select(ReportCard).where(
+            ReportCard.tenant_id == tenant_id,
+            ReportCard.student_id == student_id,
+            ReportCard.academic_session_id == academic_session_id,
+            ReportCard.academic_term_id == academic_term_id,
+            ReportCard.status == ReportCardStatus.DRAFT,
+            ReportCard.superseded_at.is_(None),
+        )
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return (await db.execute(query)).scalar_one_or_none()
 
     @staticmethod
     async def get_current_published(

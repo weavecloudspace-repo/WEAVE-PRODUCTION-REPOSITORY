@@ -68,7 +68,7 @@ const REPORT_CARD_ACTIONS = [
     id: "generate",
     title: "Generate class report cards",
     description:
-      "Create draft report cards for eligible students in the selected class and period. Students with blockers are listed in the job outcome.",
+      "Create missing drafts and refresh outdated drafts for eligible students in the selected class and period. Review skipped students in the job outcome.",
     icon: FilePlus2,
   },
   {

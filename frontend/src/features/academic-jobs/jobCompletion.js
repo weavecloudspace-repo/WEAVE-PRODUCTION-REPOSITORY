@@ -1,4 +1,4 @@
-import { emptyResultJobMessage, isEmptyResultJob, isTeacherCommentJob, jobLabel } from "./jobDisplay.js";
+import { emptyResultJobMessage, isEmptyResultJob, isTeacherCommentJob, jobLabel, reportGenerationCounts } from "./jobDisplay.js";
 
 const terminal = new Set(["completed", "failed", "partially_completed", "cancelled"]);
 export const isJobOutcome = (job) => Boolean(job?.id) && terminal.has(job.status);
@@ -72,7 +72,7 @@ export function completionCopy(job) {
   }
   const action = job.kind === "result.transition" ? transitions[job.target_status] : results[job.kind];
   const skipped = count(job.skipped);
-  const summary = `${count(job.processed)} succeeded · ${skipped} skipped`;
+  const summary = reportGenerationCounts(job) ?? `${count(job.processed)} succeeded · ${skipped} skipped`;
   return {
     title: skipped ? `${action || "Job completed"} with skips` : (action || "Academic job completed"),
     detail: [scope, summary].filter(Boolean).join(" · "),

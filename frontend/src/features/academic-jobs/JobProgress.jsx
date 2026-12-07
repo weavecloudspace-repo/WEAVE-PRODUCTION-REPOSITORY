@@ -1,6 +1,6 @@
 import { Check, CircleAlert, CircleDashed, Clock3 } from "lucide-react";
 import Badge from "../../components/ui/Badge";
-import { isEmptyResultJob, jobProgress, jobStatusLabel } from "./jobDisplay";
+import { isEmptyResultJob, jobProgress, jobStatusLabel, reportGenerationCounts } from "./jobDisplay";
 
 export function JobStatus({ job }) {
   const empty = isEmptyResultJob(job);
@@ -17,11 +17,13 @@ export default function JobProgress({ job, compact = false, showBar = true }) {
   if (job.status === "queued") return <p className="text-xs text-text-muted">{job.targets_pending ? "Checks eligible results when the job starts" : "Waiting for the worker"}</p>;
   if (job.status === "cancelled") return <p className="text-xs text-text-muted">{Number(job.processed) > 0 ? "Changes from this run were undone" : "No changes were applied"}</p>;
   if (isEmptyResultJob(job)) return <p className="text-xs text-text-muted">No results changed</p>;
+  const counts = reportGenerationCounts(job);
   const { total, done, percent } = jobProgress(job);
+  const caption = total ? `${done} of ${total} processed` : "Processing…";
   if (percent == null && job.status !== "running") {
-    return <p className="text-xs text-text-muted">{done} processed</p>;
+    return <p className="text-xs text-text-muted">{counts ?? `${done} processed`}</p>;
   }
-  if (!showBar) return <p className="text-sm tabular-nums text-text-soft">{total ? `${done} of ${total} processed` : "Processing…"}</p>;
+  if (!showBar) return <p className="text-sm tabular-nums text-text-soft">{counts ?? caption}</p>;
   return (
     <div className={compact ? "mt-1.5 space-y-1" : "space-y-2"}>
       <div
@@ -38,7 +40,8 @@ export default function JobProgress({ job, compact = false, showBar = true }) {
         />
       </div>
       <p className="text-xs tabular-nums text-text-muted">
-        {total ? `${done} of ${total} processed` : "Processing…"}
+        {caption}
+        {counts ? <span className="block">{counts}</span> : null}
       </p>
     </div>
   );

@@ -9,6 +9,7 @@ import {
   jobLabel,
   jobPath,
   jobProgress,
+  reportGenerationCounts,
   jobStatusLabel,
 } from "../../src/features/academic-jobs/jobDisplay.js";
 
@@ -175,4 +176,14 @@ test("only server-authorized active academic jobs offer cancel and undo", () => 
   assert.match(topbar, /await jobsService\.cancel\(cancelTarget\.id\)/);
   assert.match(topbar, /Earlier jobs are not affected/);
   assert.match(topbar, /role === "teacher" \? teacherCommentJobsService : academicJobsService/);
+});
+
+
+test("bulk report outcomes distinguish created, refreshed, and skipped drafts", () => {
+  const job = { kind: "report.generate", status: "completed", processed: 8, refreshed: 3, skipped: 2 };
+  assert.equal(reportGenerationCounts(job), "5 created · 3 refreshed · 2 skipped");
+  assert.match(completionCopy(job).detail, /5 created · 3 refreshed · 2 skipped/u);
+  assert.equal(reportGenerationCounts({ ...job, refreshed: null }), null);
+  assert.equal(reportGenerationCounts({ ...job, status: "cancelled" }), null);
+  assert.equal(reportGenerationCounts({ ...job, kind: "import" }), null);
 });
