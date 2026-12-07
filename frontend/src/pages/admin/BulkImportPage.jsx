@@ -128,6 +128,12 @@ const formatBytes = (value) => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+const percent = (value, total) => {
+  const safeTotal = Number(total || 0);
+  if (!safeTotal) return 0;
+  return Math.min(100, Math.round((Number(value || 0) / safeTotal) * 100));
+};
+
 const getFailedResultRows = (job) =>
   getResultRows(job).filter(
     (row) =>
@@ -980,12 +986,13 @@ function BulkImportPage() {
               </div>
             </div>
           )}
-          <div className="mt-4 rounded-xl border border-border/70 bg-surface-muted/30 p-3">
-            <JobProgress job={importJobForDisplay(currentJob) || {
-              status: terminal ? "completed" : "running",
-              processed: currentJob.processed_rows,
-              total: currentJob.total_rows,
-            }} />
+          <div className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted">
+            <div
+              className="h-full rounded-full bg-primary"
+              style={{
+                width: `${percent(currentJob.processed_rows, currentJob.total_rows)}%`,
+              }}
+            />
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <MetricCard label="Processed" value={currentJob.processed_rows} />

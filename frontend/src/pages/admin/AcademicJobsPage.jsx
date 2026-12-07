@@ -1,4 +1,4 @@
-import { ArrowLeft, ListTodo, RotateCw } from "lucide-react";
+import { ArrowLeft, Layers, RotateCw, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -17,11 +17,10 @@ const OUTCOME_PAGE_SIZE = 25;
 const empty = { items: [], total: 0 };
 const recordList = (value) => Array.isArray(value) ? value : [];
 
-function Scope({ job }) {
+function JobPeriod({ job }) {
   const period = [job.session_name || job.session_label, job.term_name || job.term_label].filter(Boolean).join(" · ");
-  const name = job.class_name || job.class_label || "Selected class";
   const created = job.created_at ? new Date(job.created_at).toLocaleString() : "";
-  return <p className="text-xs text-text-muted">{[name, period, created].filter(Boolean).join(" · ")}</p>;
+  return <span className="mt-0.5 block text-xs font-normal text-text-muted">{[period, created].filter(Boolean).join(" · ")}</span>;
 }
 
 function OutcomeDetails({ details, offset, onOffsetChange }) {
@@ -56,7 +55,7 @@ export default function AcademicJobsPage({ category }) {
   const isReport = category === "reports";
   const title = isReport ? "Report Card Jobs" : "Result Jobs";
   const workspace = isReport ? "/admin/academic/report-cards" : "/admin/academic/results";
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const selectedId = params.get("job");
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState({});
@@ -67,7 +66,6 @@ export default function AcademicJobsPage({ category }) {
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState("");
   const request = useRef(null);
-  const selectedHeading = useRef(null);
   const { showSuccess, showError } = useToast();
 
   const refresh = useCallback(async () => {
@@ -90,10 +88,16 @@ export default function AcademicJobsPage({ category }) {
   useJobEvents(refresh);
   useEffect(() => () => request.current?.abort(), []);
 
-  const focusedId = selected?.id;
-  useEffect(() => {
-    if (focusedId === selectedId) selectedHeading.current?.focus({ preventScroll: true });
-  }, [focusedId, selectedId]);
+  function updateFilters(nextFilters) {
+    setFilters(nextFilters);
+    setPage(0);
+    if (selectedId) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("job");
+      nextParams.delete("details");
+      setParams(nextParams, { replace: true });
+    }
+  }
 
   async function retry(job) {
     if (!job.retryable || retrying || job.status !== "failed") return;
@@ -109,59 +113,112 @@ export default function AcademicJobsPage({ category }) {
   }
 
   const shown = selected?.id === selectedId ? selected : null;
-  const jobs = recordList(list?.items).filter(({ id }) => id !== shown?.id);
+  const jobs = recordList(list?.items);
+  const visibleJobs = shown && !jobs.some(({ id }) => id === shown.id) ? [shown, ...jobs] : jobs;
   const count = list?.total ?? 0;
-  const renderJob = (job, isSelected = false) => (
-    <article key={job.id} className={`space-y-3 rounded-2xl border p-4 ${isSelected ? "border-primary/50 bg-primary-soft/40" : "border-border bg-surface"}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 break-words">
-          <h3 ref={isSelected ? selectedHeading : undefined} tabIndex={isSelected ? -1 : undefined} className="text-sm font-semibold text-text">
-            {jobLabel(job)}
-          </h3>
-          <Scope job={job} />
-        </div>
-        <JobStatus job={job} />
-      </div>
-      <JobProgress job={job} compact />
-      {isSelected ? <OutcomeDetails details={job} offset={outcomeOffset} onOffsetChange={(offset) => setOutcomePage({ id: job.id, offset })} /> : null}
-      <div className="flex flex-wrap items-center gap-2">
-        {!isSelected ? <Link to={jobPath(job)} className="rounded-md px-2 py-2 text-sm font-semibold text-primary hover:underline">View details</Link> : null}
-        {job.retryable && job.status === "failed" ? (
-          <Button type="button" variant="outline" size="sm" disabled={Boolean(retrying)} onClick={() => retry(job)}>
-            <RotateCw aria-hidden="true" className="h-4 w-4" /> {retrying === job.id ? "Queueing…" : "Retry"}
-          </Button>
-        ) : null}
-      </div>
-    </article>
-  );
+  const showDetails = Boolean(shown && params.get("details") === "1");
+  const workspaceTitle = isReport ? "Report Cards" : "Results";
+  const cell = "min-w-0 break-words px-3 py-1.5 lg:table-cell lg:px-4 lg:py-3.5";
+  const mobileLabel = "mb-1 block text-xs font-medium text-text-muted lg:hidden";
+  const navItem = "rounded-lg px-3 py-2 text-sm font-semibold text-text-muted transition hover:bg-surface-muted hover:text-text";
+
+  function renderJob(job) {
+    const isSelected = job.id === selectedId;
+    const detailOpen = isSelected && showDetails;
+    return (
+      <tr
+        role="row"
+        key={job.id}
+        data-selected={isSelected ? "true" : undefined}
+        className={`grid grid-cols-2 gap-x-2 rounded-xl border-b border-border/70 px-1 py-2 align-middle lg:table-row lg:p-0 ${isSelected ? "bg-primary-soft/45 outline outline-1 -outline-offset-1 outline-primary/50" : "bg-surface"}`}
+      >
+        <th role="rowheader" scope="row" className={`${cell} col-span-2 text-left text-sm font-semibold text-text`}>
+          {jobLabel(job)}
+          <JobPeriod job={job} />
+        </th>
+        <td role="cell" className={`${cell} text-sm text-text`}>
+          <span aria-hidden="true" className={mobileLabel}>Class</span>
+          {job.class_name || job.class_label || "Selected class"}
+        </td>
+        <td role="cell" className={cell}>
+          <span aria-hidden="true" className={mobileLabel}>Status</span>
+          <JobStatus job={job} />
+        </td>
+        <td role="cell" className={cell}>
+          <span aria-hidden="true" className={mobileLabel}>Progress</span>
+          <JobProgress job={job} showBar={false} />
+        </td>
+        <td role="cell" className={cell}>
+          <span aria-hidden="true" className={mobileLabel}>Action</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            {job.retryable && job.status === "failed" ? (
+              <button
+                type="button"
+                disabled={Boolean(retrying)}
+                onClick={() => retry(job)}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-primary/60 px-2.5 text-sm font-semibold text-primary hover:bg-primary-soft disabled:opacity-60"
+              >
+                <RotateCw aria-hidden="true" className="h-3.5 w-3.5" /> {retrying === job.id ? "Queueing…" : "Retry"}
+              </button>
+            ) : null}
+            <Link
+              to={`${jobPath(job)}${detailOpen ? "" : "&details=1"}`}
+              preventScrollReset
+              className={`inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-semibold text-primary hover:underline ${job.retryable && job.status === "failed" ? "text-xs" : ""}`}
+              aria-expanded={detailOpen}
+            >
+              {detailOpen ? "Hide details" : "View details"}
+            </Link>
+          </div>
+        </td>
+      </tr>
+    );
+  }
 
   return (
-    <DashboardLayout role="admin" title={title} description="Follow background progress, review outcomes, and retry eligible failures.">
-      <section aria-label={title} className="space-y-4">
-        <Link to={workspace} className="inline-flex items-center gap-2 rounded-lg py-2 text-sm font-semibold text-primary hover:underline">
-          <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to {isReport ? "Report Cards" : "Results"}
-        </Link>
-        {error ? <p role="alert" className="rounded-xl border border-error/40 bg-error/10 p-3 text-sm text-error">{error}</p> : null}
-        {shown ? (
-          <section aria-label="Selected job" className="space-y-2">
-            <h2 className="text-sm font-semibold text-text">Selected job</h2>
-            {renderJob(shown, true)}
-          </section>
-        ) : null}
-        <section aria-label="Recent jobs" className="space-y-2">
-          <h2 className="text-sm font-semibold text-text">Recent jobs</h2>
-          <AcademicJobFilters filters={filters} onChange={(value) => { setFilters(value); setPage(0); }} />
+    <DashboardLayout role="admin" title={workspaceTitle}>
+      <div className="min-w-0 space-y-4">
+        <nav aria-label={`${workspaceTitle} navigation`} className="flex flex-wrap items-center gap-1 border-b border-border px-0.5 pb-1">
+          <Link to={workspace} className={navItem}><ArrowLeft aria-hidden="true" className="mr-1.5 inline h-3.5 w-3.5" />Overview</Link>
+          <Link to={`${workspace}?view=bulk-actions`} className={navItem}>Bulk Actions</Link>
+          <Link to={`${workspace}/jobs`} aria-current="page" className="rounded-lg bg-primary-soft px-3 py-2 text-sm font-semibold text-primary">Jobs</Link>
+        </nav>
+        <section aria-labelledby="academic-job-heading" className="min-w-0 space-y-4 rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-5">
+          <h2 id="academic-job-heading" className="text-lg font-bold text-text sm:text-xl">{title}</h2>
+          <div className="border-b border-border pb-4">
+            <AcademicJobFilters filters={filters} onChange={updateFilters} />
+          </div>
+          {error ? <p role="alert" className="rounded-xl border border-error/40 bg-error/10 p-3 text-sm text-error">{error}</p> : null}
           {!list && !error ? <p className="text-sm text-text-muted" role="status">Loading jobs…</p> : null}
-          {list && !jobs.length && !shown ? (
-            <div className="flex items-start gap-3 rounded-2xl border border-border bg-surface p-4">
-              <ListTodo aria-hidden="true" className="h-5 w-5 text-primary" />
+          {list && !visibleJobs.length ? (
+            <div className="flex items-start gap-3 border-t border-border pt-4">
+              <Layers aria-hidden="true" className="h-5 w-5 text-primary" />
               <div>
                 <p className="text-sm font-semibold text-text">{Object.values(filters).some(Boolean) ? "No matching jobs" : "No jobs yet"}</p>
                 <p className="text-sm text-text-muted">{Object.values(filters).some(Boolean) ? "Try changing the filters." : "Only jobs started after this feature was enabled appear here."}</p>
               </div>
             </div>
           ) : null}
-          {jobs.map((job) => renderJob(job))}
+          {visibleJobs.length ? (
+            <table role="table" aria-label={title} className="block w-full text-left lg:table lg:table-fixed lg:border-separate lg:border-spacing-0">
+              <colgroup className="hidden lg:table-column-group">
+                <col className="w-[28%]" /><col className="w-[14%]" /><col className="w-[20%]" /><col className="w-[20%]" /><col className="w-[18%]" />
+              </colgroup>
+              <thead role="rowgroup" className="sr-only lg:not-sr-only">
+                <tr role="row">
+                  {["Operation", "Class", "Status", "Progress", "Action"].map((label) => (
+                    <th role="columnheader" scope="col" key={label} className="px-4 py-3 text-xs font-semibold text-text-muted">{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody role="rowgroup" className="block divide-y divide-border/70 lg:table-row-group lg:divide-y-0">
+                {visibleJobs.map((job) => renderJob(job))}
+              </tbody>
+            </table>
+          ) : null}
+          {visibleJobs.some((job) => job.status === "failed" && job.retryable) ? (
+            <p className="flex items-center gap-2 text-xs text-text-muted"><TriangleAlert aria-hidden="true" className="h-4 w-4 text-warning" /> Retry resumes unfinished records.</p>
+          ) : null}
           {count > PAGE_SIZE ? (
             <nav aria-label="Job pages" className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
@@ -170,7 +227,13 @@ export default function AcademicJobsPage({ category }) {
             </nav>
           ) : null}
         </section>
-      </section>
+        {showDetails ? (
+          <section aria-labelledby="selected-academic-job-heading" className="rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-5">
+            <h2 id="selected-academic-job-heading" className="mb-2 text-base font-semibold text-text">{jobLabel(shown)} details</h2>
+            <OutcomeDetails details={shown} offset={outcomeOffset} onOffsetChange={(offset) => setOutcomePage({ id: shown.id, offset })} />
+          </section>
+        ) : null}
+      </div>
     </DashboardLayout>
   );
 }

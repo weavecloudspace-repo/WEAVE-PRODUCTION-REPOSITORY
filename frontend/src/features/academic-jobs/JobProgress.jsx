@@ -1,16 +1,24 @@
+import { Check, CircleAlert, CircleDashed, Clock3 } from "lucide-react";
 import Badge from "../../components/ui/Badge";
 import { jobProgress, jobStatusLabel } from "./jobDisplay";
 
 export function JobStatus({ job }) {
-  return <Badge variant={{ queued: "warning", running: "info", completed: "success", failed: "error" }[job.status]}>{jobStatusLabel(job)}</Badge>;
+  const Icon = { queued: Clock3, running: CircleDashed, completed: Check, failed: CircleAlert }[job.status];
+  return (
+    <Badge variant={{ queued: "warning", running: "success", completed: "success", failed: "error" }[job.status]}>
+      {Icon ? <Icon aria-hidden="true" className="h-3 w-3 shrink-0" /> : null}
+      {jobStatusLabel(job)}
+    </Badge>
+  );
 }
 
-export default function JobProgress({ job, compact = false }) {
+export default function JobProgress({ job, compact = false, showBar = true }) {
   if (job.status === "queued") return <p className="text-xs text-text-muted">Waiting for the worker</p>;
   const { total, done, percent } = jobProgress(job);
   if (percent == null && job.status !== "running") {
     return <p className="text-xs text-text-muted">{done} processed</p>;
   }
+  if (!showBar) return <p className="text-sm tabular-nums text-text-soft">{total ? `${done} of ${total} processed` : "Processing…"}</p>;
   return (
     <div className={compact ? "mt-1.5 space-y-1" : "space-y-2"}>
       <div

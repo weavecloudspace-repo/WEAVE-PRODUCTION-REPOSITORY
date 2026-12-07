@@ -62,3 +62,15 @@ test("active-only jobs listen for WebSocket events and reconnect without polling
   assert.match(updates, /reconnected/);
   assert.doesNotMatch(updates, /setInterval/);
 });
+
+test("job filters use the shared responsive picker and stay outside selected job details", () => {
+  const filters = source("features/academic-jobs/AcademicJobFilters.jsx");
+  assert.match(filters, /<SearchableSelect\b/);
+  assert.doesNotMatch(filters, /<select\b/);
+  const page = source("pages/admin/AcademicJobsPage.jsx");
+  assert.match(page, /<AcademicJobFilters[^>]*onChange=\{updateFilters\}/);
+  assert.match(page, /<\/section>\s+\{showDetails \? \(/);
+  const detailsStart = page.indexOf('<section aria-labelledby="selected-academic-job-heading"');
+  assert.ok(detailsStart > 0);
+  assert.doesNotMatch(page.slice(detailsStart), /<AcademicJobFilters/);
+});
