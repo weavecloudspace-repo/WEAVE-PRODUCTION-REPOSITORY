@@ -114,7 +114,7 @@ async def test_public_write_validates_template_after_authoritative_read(
         AsyncMock(return_value=(SimpleNamespace(id=uuid4()), classroom)),
     )
     monkeypatch.setattr(ReportCommentService, "_require_class_teacher_capability", AsyncMock())
-    readiness = AsyncMock(return_value=(True, score, SimpleNamespace(grade="A")))
+    readiness = AsyncMock(return_value=(True, score))
     monkeypatch.setattr(ReportCommentService, "_academic_readiness", readiness)
     monkeypatch.setattr(
         ReportCommentService,
@@ -161,7 +161,6 @@ async def test_submitted_comment_snapshots_weighted_performance_percentage(monke
     )
     classroom = SimpleNamespace(id=class_id, teacher_membership_id=teacher.id)
     enrollment = SimpleNamespace(id=enrollment_id, class_id=class_id)
-    grading_scale = SimpleNamespace(id=uuid4(), grade="A")
     db = SimpleNamespace(
         execute=AsyncMock(return_value=ScalarResult(comment)),
         add=Mock(),
@@ -182,7 +181,7 @@ async def test_submitted_comment_snapshots_weighted_performance_percentage(monke
     monkeypatch.setattr(
         ReportCommentService,
         "_academic_readiness",
-        AsyncMock(return_value=(True, Decimal("84.50"), grading_scale)),
+        AsyncMock(return_value=(True, Decimal("84.50"))),
     )
     mark_outdated = AsyncMock()
     monkeypatch.setattr(
@@ -204,10 +203,10 @@ async def test_submitted_comment_snapshots_weighted_performance_percentage(monke
     )
 
     assert response.average_snapshot == Decimal("84.50")
-    assert response.grade_snapshot == "A"
+    assert response.grade_snapshot == "Pending"  # Retain the legacy value.
     assert response.status == TeacherCommentStatus.SUBMITTED.value
     assert comment.average_snapshot == Decimal("84.50")
-    assert comment.grade_snapshot == "A"
+    assert comment.grade_snapshot == "Pending"
     mark_outdated.assert_awaited_once_with(
         db,
         teacher.tenant_id,

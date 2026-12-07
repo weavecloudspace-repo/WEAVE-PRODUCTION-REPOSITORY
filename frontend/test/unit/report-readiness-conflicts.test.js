@@ -72,16 +72,16 @@ test("class teachers see the locked results and missing subjects without admin o
   }), {
     results: { locked: 1, expected: 2, subjects: ["Mathematics"] },
     teacherComment: null,
-    gradingUnavailable: false,
+    performanceUnavailable: false,
   });
   assert.equal(teacherReadinessConflicts({ academic_ready: true }), null);
   assert.equal(teacherReadinessConflicts({ academic_ready: false }), null);
   assert.equal(teacherReadinessConflicts({
     academic_ready: false, locked_count: 2, expected_count: 2,
-  }).gradingUnavailable, true);
+  }).performanceUnavailable, true);
   assert.equal(teacherReadinessConflicts({
     academic_ready: false, locked_count: 0, expected_count: 0,
-  }).gradingUnavailable, false);
+  }).performanceUnavailable, false);
 });
 
 test("teacher status composes with student search before the roster is paginated", () => {

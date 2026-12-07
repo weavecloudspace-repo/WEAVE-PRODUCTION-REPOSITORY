@@ -1,4 +1,4 @@
-import { emptyResultJobMessage, isEmptyResultJob, jobLabel } from "./jobDisplay.js";
+import { emptyResultJobMessage, isEmptyResultJob, isTeacherCommentJob, jobLabel } from "./jobDisplay.js";
 
 const terminal = new Set(["completed", "failed", "partially_completed", "cancelled"]);
 export const isJobOutcome = (job) => Boolean(job?.id) && terminal.has(job.status);
@@ -50,13 +50,16 @@ export function completionCopy(job) {
       tone: "warning",
     };
   }
-  if (job.kind === "teacher_comment.draft") {
-    const drafted = count(job.processed);
+  if (isTeacherCommentJob(job)) {
+    const submitting = job.kind === "teacher_comment.submit";
+    const processed = count(job.processed);
     const skipped = count(job.skipped);
     return {
-      title: drafted ? "Comment drafting finished" : "No comment drafts created",
-      detail: [scope, `${drafted} drafted · ${skipped} skipped`].filter(Boolean).join(" · "),
-      tone: !drafted || skipped ? "warning" : "success",
+      title: submitting
+        ? (processed ? "Comment submission finished" : "No comment drafts submitted")
+        : (processed ? "Comment drafting finished" : "No comment drafts created"),
+      detail: [scope, `${processed} ${submitting ? "submitted" : "drafted"} · ${skipped} skipped`].filter(Boolean).join(" · "),
+      tone: !processed || skipped ? "warning" : "success",
     };
   }
   if (job.kind === "import") {

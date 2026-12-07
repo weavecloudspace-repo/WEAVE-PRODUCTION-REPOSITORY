@@ -33,6 +33,6 @@ export function teacherReadinessConflicts(row) {
   return {
     results,
     teacherComment: null,
-    gradingUnavailable: results.expected > 0 && results.locked >= results.expected && !results.subjects.length,
+    performanceUnavailable: results.expected > 0 && results.locked >= results.expected && !results.subjects.length,
   };
 }

@@ -664,8 +664,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               <p className="font-semibold text-text">Principal comment policy</p>
               {selectedStudent ? (
                 <div className="rounded-lg bg-surface-muted/40 px-3 py-2 text-sm text-text-muted">
-                  Performance: <span className="font-semibold text-text">{formatPercent(selectedStudent.performance_percentage)}</span>{" "}
-                  · Grade: <span className="font-semibold text-text">{selectedStudent.overall_grade || "–"}</span>
+                  Overall performance: <span className="font-semibold text-text">{formatPercent(selectedStudent.performance_percentage)}</span>
                 </div>
               ) : null}
               <SelectControl

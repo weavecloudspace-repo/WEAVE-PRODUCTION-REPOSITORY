@@ -125,7 +125,7 @@ async def test_comment_reads_preserve_readiness_across_two_classes(
         statements.clear()
         warm = await TeacherCommentSummaryService.build(w.db, teacher=teacher)
         assert warm.model_dump() == cold.model_dump()
-        assert statements == ["SELECT"] * 6
+        assert statements == ["SELECT"] * 5
 
         statements.clear()
         roster = await ReportCommentService.list_teacher_students(
@@ -137,12 +137,12 @@ async def test_comment_reads_preserve_readiness_across_two_classes(
         )
         assert len(roster.items) == size // 2
         assert all(
-            row.average == Decimal("75") and row.overall_grade == "A" for row in roster.items
+            row.average == Decimal("75") and row.overall_grade is None for row in roster.items
         )
-        assert statements == ["SELECT"] * 5
+        assert statements == ["SELECT"] * 4
 
         # Simulate stale Redis repopulation after invalidation. It must not
-        # invalidate a current submission or hide the fresh grade in this read.
+        # invalidate a current submission.
         cache[first_comment.student_id]["performance_percentage"] = "74"
         corrected = await TeacherCommentSummaryService.build(w.db, teacher=teacher)
         assert corrected.model_dump() == cold.model_dump()
