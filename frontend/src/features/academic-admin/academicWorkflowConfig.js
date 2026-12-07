@@ -218,6 +218,7 @@ export const academicWorkflowConfig = {
     defaultTab: "overview",
     tabs: [
       { id: "overview", label: "Results" },
+      { id: "broadsheet", label: "Student Broadsheet", to: "/admin/academic/results/broadsheet" },
       { id: "entry", label: "Create Result" },
       { id: "bulk-actions", label: "Bulk Actions" },
     ],
@@ -232,7 +233,6 @@ export const academicWorkflowConfig = {
     defaultTab: "overview",
     tabs: [
       { id: "overview", label: "Reports" },
-      { id: "ready", label: "Student Readiness" },
       { id: "generate", label: "Generate Reports" },
       { id: "bulk-actions", label: "Bulk Actions" },
       { id: "override-audit", label: "Override Audit" },
