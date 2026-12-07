@@ -19,9 +19,7 @@ from tests.integration.tma.test_comment_authoritative_transactions import payloa
 
 
 @pytest.mark.parametrize("mode", ["bulk_draft", "published_revision", "bulk_published_revision"])
-@pytest.mark.parametrize(
-    "scenario", ["matching", "replacement", "no_matching", "manual", "absent"]
-)
+@pytest.mark.parametrize("scenario", ["matching", "replacement", "no_matching", "manual", "absent"])
 @pytest.mark.asyncio
 async def test_regeneration_revalidates_principal_comment_provenance(tma_world, mode, scenario):
     w = tma_world
