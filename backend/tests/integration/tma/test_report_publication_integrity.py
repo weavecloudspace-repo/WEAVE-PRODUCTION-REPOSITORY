@@ -303,6 +303,7 @@ async def test_sync_bulk_publish_rechecks_write_window_after_commit(
                 session = await state_writer.get(AcademicSession, w.session.id)
                 assert session is not None
                 session.status = AcademicSessionStatus.CLOSING
+                session.closing_started_at = utc_now()
                 await state_writer.commit()
 
         monkeypatch.setattr(db, "commit", close_session_between_batches)
@@ -361,6 +362,7 @@ async def test_sync_generation_refuses_a_closing_current_session(tma_world, bulk
     w = tma_world
     student, _ = await w.student()
     w.session.status = AcademicSessionStatus.CLOSING
+    w.session.closing_started_at = utc_now()
     await w.db.flush()
     target = {"class_id": w.rooms[0].id} if bulk else {"student_id": student.id}
     form = ReportCardGenerateRequest(
