@@ -21,7 +21,10 @@ def test_workers_listen_to_different_queues() -> None:
 
 
 def test_general_worker_registers_lightweight_jobs() -> None:
-    function_names = {function.__name__ for function in GeneralWorkerSettings.functions}
+    function_names = {
+        (getattr(function, "name", None) or function.__name__)
+        for function in GeneralWorkerSettings.functions
+    }
 
     assert function_names == {
         "process_email_outbox_batch",
@@ -34,9 +37,13 @@ def test_general_worker_registers_lightweight_jobs() -> None:
 
 
 def test_heavy_worker_serializes_heavy_jobs() -> None:
-    function_names = {function.__name__ for function in HeavyWorkerSettings.functions}
+    function_names = {
+        (getattr(function, "name", None) or function.__name__)
+        for function in HeavyWorkerSettings.functions
+    }
 
     assert function_names == {
+        "process_academic_job",
         "process_bulk_import_job",
         "process_session_progression_job",
         "process_cbt_result_rollback_job",

@@ -1,0 +1,159 @@
+import { ChevronRight, ListTodo } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+
+import Dropdown from "../../components/ui/Dropdown";
+import { useToast } from "../../hooks/useToast";
+import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
+import { bulkImportService } from "../../services/bulkImport.service";
+import JobProgress, { JobStatus } from "./JobProgress";
+import { importJobForDisplay, isActiveJob, jobLabel, jobPath } from "./jobDisplay";
+import { subscribeJobUpdates } from "./useJobEvents";
+
+const LIMIT = 50;
+const pageItems = (page) => Array.isArray(page?.items) ? page.items : [];
+
+async function allActive(load, signal) {
+  const rows = [];
+  for (let offset = 0; !signal.aborted; offset += LIMIT) {
+    const page = await load(offset);
+    const items = pageItems(page);
+    rows.push(...items);
+    if (items.length < LIMIT || (Number.isFinite(page.total) && rows.length >= page.total)) break;
+  }
+  return rows;
+}
+
+export default function TopbarJobs({ academic, imports }) {
+  const [jobs, setJobs] = useState([]);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [open, setOpen] = useState(false);
+  const { showSuccess, showWarning } = useToast();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let previous = { academic: [], imports: [] };
+    let loading = false;
+    let dirty = false;
+    let initialized = false;
+
+    const refresh = async () => {
+      if (loading) {
+        dirty = true;
+        return;
+      }
+      loading = true;
+      do {
+        dirty = false;
+        const [academicResult, importResult] = await Promise.allSettled([
+          academic ? allActive((offset) => academicJobsService.list({ active: true, limit: LIMIT, offset, signal }), signal) : [],
+          imports ? allActive((skip) => bulkImportService.listJobs({ active: true, limit: LIMIT, skip, signal }), signal) : [],
+        ]);
+        if (signal.aborted) return;
+        const next = {
+          academic: academicResult.status === "fulfilled" ? academicResult.value.filter(isActiveJob) : previous.academic,
+          imports: importResult.status === "fulfilled" ? importResult.value.map(importJobForDisplay).filter(Boolean) : previous.imports,
+        };
+        const active = [...next.academic, ...next.imports].sort(
+          (a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
+        );
+        setJobs(active);
+        if (!active.length) setOpen(false);
+        if (initialized) {
+          const activeIds = new Set(next.academic.map(({ id }) => id));
+          for (const old of previous.academic.filter(({ id }) => !activeIds.has(id))) {
+            academicJobsService.detail(old.id, { signal, limit: 1 }).then((current) => {
+              if (signal.aborted) return;
+              if (current.status === "failed") showWarning(`${jobLabel(current)} failed. Open its Jobs page for details.`);
+              else if (current.status === "completed") {
+                showSuccess(`${jobLabel(current)}: ${current.processed || 0} succeeded, ${current.skipped || 0} skipped.`);
+              }
+            }).catch(() => {});
+          }
+        }
+        if (initialized && importResult.status === "fulfilled") {
+          const importIds = new Set(next.imports.map(({ id }) => id));
+          for (const old of previous.imports.filter(({ id }) => !importIds.has(id))) {
+            bulkImportService.getJob(old.id, { signal, force: true }).then((current) => {
+              if (signal.aborted) return;
+              if (current.status === "completed") showSuccess("Bulk import completed. View the result in Import History.");
+              else if (["failed", "partially_completed"].includes(current.status)) {
+                showWarning("Bulk import needs attention. Open Import History for details.");
+              }
+            }).catch(() => {});
+          }
+        }
+        previous = next;
+        initialized = true;
+      } while (dirty);
+      loading = false;
+    };
+    const seedAcknowledgedJob = ({ detail: job }) => {
+      if (!academic || !job?.id || !isActiveJob(job)) return;
+      if (!previous.academic.some(({ id }) => id === job.id)) {
+        previous.academic = [job, ...previous.academic];
+        initialized = true;
+        setJobs((current) => current.some(({ id }) => id === job.id) ? current : [job, ...current]);
+      }
+    };
+    window.addEventListener(ACADEMIC_JOBS_CHANGED, seedAcknowledgedJob);
+    const stop = subscribeJobUpdates(refresh, (status) => {
+      setReconnecting(["disconnected", "error", "unavailable"].includes(status));
+    });
+    refresh();
+    return () => {
+      controller.abort();
+      window.removeEventListener(ACADEMIC_JOBS_CHANGED, seedAcknowledgedJob);
+      stop();
+    };
+  }, [academic, imports, showSuccess, showWarning]);
+
+  if (!jobs.length) return null;
+
+  return (
+    <Dropdown
+      className="w-80 max-w-[calc(100vw-1rem)]"
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`Academic jobs, ${jobs.length} active`}
+          className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-header-surface/90 px-2 text-header-muted hover:bg-header-hover hover:text-header-text sm:gap-2 sm:px-3"
+        >
+          <ListTodo aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <span className="hidden text-xs font-semibold lg:inline">Jobs</span>
+          <span className="rounded-full bg-primary-soft px-1.5 text-xs font-semibold text-primary">{jobs.length}</span>
+        </button>
+      }
+    >
+      <div className="px-2 pb-2 pt-1">
+        <p className="text-sm font-semibold text-text">Background jobs</p>
+        <p className="text-xs text-text-muted" role="status">
+          {reconnecting ? "Live updates disconnected. Reconnecting…" : "Select a job to open its page."}
+        </p>
+      </div>
+      <ul className="max-h-[50dvh] divide-y divide-border overflow-y-auto">
+        {jobs.map((job) => (
+          <li key={`${job.kind}:${job.id}`}>
+            <Link to={jobPath(job)} onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-sm font-semibold text-text">{jobLabel(job)}</span>
+                  <JobStatus job={job} />
+                </div>
+                <p className="truncate text-xs text-text-muted">
+                  {[job.class_name || job.class_label || (job.kind === "import" ? "Import History" : "Class"), job.term_name || job.term_label].filter(Boolean).join(" · ")}
+                </p>
+                <JobProgress job={job} compact />
+              </div>
+              <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-text-muted" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Dropdown>
+  );
+}

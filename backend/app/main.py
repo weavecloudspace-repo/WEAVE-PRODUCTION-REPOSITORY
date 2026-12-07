@@ -24,6 +24,7 @@ from app.core.middleware.request_timing import RequestTimingMiddleware
 from app.core.middleware.security_headers import SecurityHeadersMiddleware
 from app.core.middleware.trusted_proxy import TrustedProxyHeadersMiddleware
 from app.core.runtime_config import router as runtime_config_router
+from app.modules.academic_jobs.router import router as academic_jobs_router
 from app.modules.attendance.router import (
     parent_router as parent_attendance_router,
     student_router as student_attendance_router,
@@ -353,6 +354,7 @@ def create_app() -> FastAPI:
         prefix=API_V1_PREFIX,
         dependencies=admin_write_guard,
     )
+    app.include_router(academic_jobs_router, prefix=API_V1_PREFIX)
     app.include_router(fixed_report_card_router, prefix=API_V1_PREFIX)
     app.include_router(
         bulk_report_card_router,

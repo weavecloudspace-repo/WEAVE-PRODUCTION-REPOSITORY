@@ -7,6 +7,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { academicJobsService } from "../../services/academicJobsService";
+import { jobPath } from "../academic-jobs/jobDisplay";
 
 import {
   loadAcademicResultPeriods,
@@ -170,6 +172,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [principalTemplateId, setPrincipalTemplateId] = useState("");
   const [principalComment, setPrincipalComment] = useState("");
   const [generationSummary, setGenerationSummary] = useState(null);
+  const [generationJob, setGenerationJob] = useState(null);
   const preview = useReportCardPreview("admin", { enabled: activeTab === "overview" });
   const previewCard = preview.card;
   const [principalEditor, setPrincipalEditor] = useState(null);
@@ -405,16 +408,20 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
     setSaving("generate");
     setGenerationSummary(null);
+    setGenerationJob(null);
     try {
-      const response = await reportCardService.generateReportCard(buildGenerationPayload());
+      const payload = buildGenerationPayload();
+      if (generationTarget === "class") {
+        const queued = await academicJobsService.enqueue("report.generate", payload);
+        setGenerationJob(queued);
+        showSuccess(queued?.status === "queued" ? "Report-card generation queued. You can keep working." : "Report-card job accepted. View its status on the Jobs page.");
+        return;
+      }
+      const response = await reportCardService.generateReportCard(payload);
       const generated = Array.isArray(response?.generated) ? response.generated : [response];
       const skipped = Array.isArray(response?.skipped) ? response.skipped : [];
       setGenerationSummary({ generated, skipped });
-      showSuccess(
-        generationTarget === "class"
-          ? `${generated.length} report card${generated.length === 1 ? "" : "s"} generated.`
-          : "Report card generated as a draft.",
-      );
+      showSuccess("Report card generated as a draft.");
       await Promise.all([loadCards(), loadOverview()]);
       if (generationTarget === "student") {
         if (addMore) resetSingleCreate();
@@ -711,7 +718,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 </>
               ) : (
                 <div className="rounded-xl border border-border/70 bg-surface-muted/30 px-4 py-3 text-sm leading-6 text-text-muted">
-                  The backend freezes the class population at the start of generation and processes it in bounded batches. Students with blockers are skipped and returned in the generation summary.
+                  The backend freezes the class population at the start of generation and processes it in bounded batches. Students with blockers are skipped and returned in the job outcome.
                 </div>
               )}
 
@@ -733,10 +740,16 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               ) : (
                 <Button type="button" onClick={() => generate()} disabled={saving === "generate"}>
                   <FilePlus2 className="h-4 w-4" />
-                  {saving === "generate" ? "Generating..." : "Generate class reports"}
+                  {saving === "generate" ? "Queueing…" : "Queue class reports"}
                 </Button>
               )}
 
+              {generationTarget === "class" && generationJob ? (
+                <div className="rounded-xl border border-primary/30 bg-primary-soft/40 px-3 py-2 text-sm text-text">
+                  Report-card generation accepted.{" "}
+                  <Link to={jobPath(generationJob)} className="font-semibold text-primary hover:underline">View job</Link>
+                </div>
+              ) : null}
               {generationSummary ? (
                 <div className="rounded-xl border border-border/70 px-4 py-3 text-sm text-text-muted">
                   Generated <span className="font-semibold text-text">{generationSummary.generated.length}</span>{" "}

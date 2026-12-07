@@ -522,3 +522,27 @@ async def test_websocket_refresh_closes_when_identity_changes(monkeypatch):
     assert socket.sent[-1]["code"] == "identity_change_rejected"
     assert socket.closed[-1][0] == 4403
     assert await manager.get_all_connections() == []
+
+
+async def test_tenant_admin_jobs_signal_excludes_other_roles_and_tenants():
+    manager = RealtimeConnectionManager()
+    tenant = uuid4()
+    eligible, teacher, other_tenant = (FakeWebSocket() for _ in range(3))
+    await manager.register(eligible, identity=identity(tenant_id=tenant, actor_type="tenant_admin"))
+    await manager.register(teacher, identity=identity(tenant_id=tenant, actor_type="teacher"))
+    await manager.register(
+        other_tenant, identity=identity(tenant_id=uuid4(), actor_type="tenant_admin")
+    )
+
+    await manager.dispatch(
+        event=RealtimeEvent(type="academic_job.changed"),
+        audience=RealtimeAudience(kind="tenant_admins", tenant_id=tenant),
+    )
+
+    assert [len(socket.sent) for socket in (eligible, teacher, other_tenant)] == [1, 0, 0]
+    assert eligible.sent[0]["data"] == {}
+
+
+def test_tenant_admin_jobs_audience_requires_tenant():
+    with pytest.raises(ValidationError, match="requires tenant_id"):
+        RealtimeAudience(kind="tenant_admins")

@@ -61,5 +61,8 @@ test("teacher guide exposes class-teacher comments without score-entry authority
     ROLE_GUIDES.teacher.steps.map((step) => step.id),
     ["classes", "comments", "attendance", "calendar"],
   );
-  assert.equal(ROLE_GUIDES.teacher.steps[1].to, "/teacher/student-comments");
+  const broadsheet = ROLE_GUIDES.teacher.steps[1];
+  assert.equal(broadsheet.shortLabel, "Broadsheet");
+  assert.equal(broadsheet.actionLabel, "Open Broadsheet");
+  assert.equal(broadsheet.to, "/teacher/student-comments");
 });

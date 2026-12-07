@@ -6,6 +6,7 @@ import {
   Send,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
@@ -13,7 +14,8 @@ import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
 import { getErrorMessage } from "../../services/api";
-import { bulkAcademicService } from "../../services/bulkAcademicService";
+import { academicJobsService } from "../../services/academicJobsService";
+import { jobPath } from "../academic-jobs/jobDisplay";
 import { SelectControl, WorkspacePanel } from "./AcademicWorkspacePrimitives";
 
 const asItems = (response) =>
@@ -103,7 +105,7 @@ function BulkAcademicActionsWorkspace({
   });
   const [pendingAction, setPendingAction] = useState(null);
   const [reason, setReason] = useState("");
-  const [summary, setSummary] = useState(null);
+  const [queuedJob, setQueuedJob] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { showSuccess, showError, showWarning } = useToast();
@@ -197,7 +199,7 @@ function BulkAcademicActionsWorkspace({
     }
 
     setSaving(true);
-    setSummary(null);
+    setQueuedJob(null);
     try {
       const base = {
         ...filters,
@@ -206,12 +208,12 @@ function BulkAcademicActionsWorkspace({
       let response;
       if (domain === "results") {
         if (pendingAction.id === "reopen") {
-          response = await bulkAcademicService.reopenClassResults({
+          response = await academicJobsService.enqueue("result.reopen", {
             ...base,
             confirmation: "BULK_REOPEN_RESULTS",
           });
         } else {
-          response = await bulkAcademicService.transitionClassResults({
+          response = await academicJobsService.enqueue("result.transition", {
             ...base,
             target_status: {
               submit: "submitted",
@@ -222,32 +224,28 @@ function BulkAcademicActionsWorkspace({
           });
         }
       } else if (pendingAction.id === "publish") {
-        response = await bulkAcademicService.publishClassReportCards({
+        response = await academicJobsService.enqueue("report.publish", {
           ...base,
           confirmation: "BULK_PUBLISH_REPORT_CARDS",
         });
       } else if (pendingAction.id === "archive") {
-        response = await bulkAcademicService.archiveClassReportCards({
+        response = await academicJobsService.enqueue("report.archive", {
           ...base,
           confirmation: "BULK_ARCHIVE_REPORT_CARDS",
         });
       } else {
-        response = await bulkAcademicService.reopenClassReportCards({
+        response = await academicJobsService.enqueue("report.reopen", {
           ...base,
           confirmation: "BULK_REOPEN_REPORT_CARDS",
         });
       }
 
-      setSummary(response);
-      showSuccess(
-        `${response?.processed || 0} record${
-          response?.processed === 1 ? "" : "s"
-        } updated.`,
-      );
+      setQueuedJob(response);
+      showSuccess(response?.status === "queued" ? "Bulk action queued. You can keep working." : "Job accepted. View its status on the Jobs page.");
       setPendingAction(null);
       setReason("");
     } catch (error) {
-      showError(getErrorMessage(error, "Could not complete the bulk action."));
+      showError(getErrorMessage(error, "Could not queue the bulk action."));
     } finally {
       setSaving(false);
     }
@@ -356,31 +354,11 @@ function BulkAcademicActionsWorkspace({
         })}
       </div>
 
-      {summary ? (
-        <WorkspacePanel
-          title="Last bulk action result"
-          description="The backend returns partial-success details so skipped records remain visible."
-        >
-          <div className="grid gap-3 sm:grid-cols-3">
-            <SummaryValue label="Matched" value={summary.matched || 0} />
-            <SummaryValue label="Updated" value={summary.processed || 0} />
-            <SummaryValue
-              label="Skipped"
-              value={summary.skipped?.length || 0}
-            />
-          </div>
-          {summary.skipped?.length ? (
-            <div className="mt-4 space-y-2 text-sm text-text-muted">
-              {summary.skipped.slice(0, 10).map((item) => (
-                <p
-                  key={item.id}
-                  className="rounded-xl bg-surface-muted/40 px-3 py-2"
-                >
-                  {item.id}: {item.reason}
-                </p>
-              ))}
-            </div>
-          ) : null}
+      {queuedJob ? (
+        <WorkspacePanel title="Bulk action accepted" description="Track progress and see the outcome on its Jobs page.">
+          <Link to={jobPath(queuedJob)} className="text-sm font-semibold text-primary hover:underline">
+            View job
+          </Link>
         </WorkspacePanel>
       ) : null}
 
@@ -410,7 +388,7 @@ function BulkAcademicActionsWorkspace({
               disabled={saving || !paidAccess}
               onClick={runAction}
             >
-              {saving ? "Applying..." : "Apply to eligible records"}
+              {saving ? "Queueing…" : "Queue action"}
             </Button>
           </div>
         }
@@ -436,13 +414,5 @@ function BulkAcademicActionsWorkspace({
   );
 }
 
-function SummaryValue({ label, value }) {
-  return (
-    <div className="rounded-xl border border-border px-4 py-3">
-      <p className="text-xs text-text-muted">{label}</p>
-      <p className="mt-1 text-xl font-semibold text-text">{value}</p>
-    </div>
-  );
-}
 
 export default BulkAcademicActionsWorkspace;

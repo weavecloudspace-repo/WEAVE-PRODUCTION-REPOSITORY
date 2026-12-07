@@ -150,6 +150,22 @@ class RealtimePublisher:
         return await realtime_broker.publish(message)
 
     @staticmethod
+    async def to_tenant_admins(
+        *,
+        event_type: str,
+        tenant_id: UUID,
+        data: dict[str, Any],
+    ) -> bool:
+        """Notify just the authenticated tenant-admin audience of a tenant."""
+
+        return await realtime_broker.publish(
+            RealtimeBrokerMessage(
+                event=RealtimeEvent(type=event_type, data=data),
+                audience=RealtimeAudience(kind="tenant_admins", tenant_id=tenant_id),
+            )
+        )
+
+    @staticmethod
     async def broadcast(
         *,
         event_type: str,

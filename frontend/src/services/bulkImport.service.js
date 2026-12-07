@@ -50,6 +50,7 @@ const invalidateImportRelatedCaches = () => {
   clearImportRequestCaches();
   clearDashboardMetricsCache();
   window.dispatchEvent(new Event("weave:dashboard-cache-clear"));
+  window.dispatchEvent(new Event("weave:academic-jobs-changed"));
 };
 
 export const bulkImportService = {
@@ -112,12 +113,13 @@ export const bulkImportService = {
     });
   },
 
-  listJobs: ({ skip = 0, limit = 20, status, search, signal } = {}) => {
+  listJobs: ({ skip = 0, limit = 20, status, search, active, signal } = {}) => {
     const params = new URLSearchParams({
       skip: String(skip),
       limit: String(limit),
     });
     if (status) params.set("status", status);
+    if (active) params.set("active", "true");
     if (search?.trim()) params.set("search", search.trim());
     return api.get(`/tenant-admin/imports?${params.toString()}`, { signal });
   },

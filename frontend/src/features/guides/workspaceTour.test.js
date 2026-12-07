@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { canAutoShowTour, queueInitialTour, TOUR_QUEUED_STEP, tourKeyForRole } from "./workspaceTourState.js";
+import { canAutoShowTour, queueInitialTour, TEACHER_CLASS_DUTY_ROUTES, TOUR_QUEUED_STEP, tourKeyForRole } from "./workspaceTourState.js";
 import { schoolYearProgress } from "./schoolYearProgress.js";
 import { tourContentForItem } from "./workspaceTourContent.js";
 
@@ -106,6 +106,35 @@ test("tour copy covers every sidebar destination for all four roles", () => {
       if (!to.endsWith("/dashboard")) assert.notEqual(content.title, "Your everyday starting point", to);
     }
   }
+});
+
+test("admin welcome tour highlights the existing Admin Broadsheet destination", () => {
+  const nav = readFileSync(new URL("../../components/layout/navConfig.js", import.meta.url), "utf8");
+  const sidebar = readFileSync(new URL("../../components/layout/Sidebar.jsx", import.meta.url), "utf8");
+  const to = "/admin/academic/results/broadsheet";
+  const itemMetadata = nav.match(/label: "Broadsheet",\s*to: "\/admin\/academic\/results\/broadsheet"([^}]*)}/)?.[1];
+  assert.ok(itemMetadata);
+  assert.doesNotMatch(itemMetadata, /tourTarget: false/);
+  assert.match(sidebar, /data-tour-target=\{item\.tourTarget === false \? undefined : item\.to\}/);
+  const guide = tourContentForItem("admin", { label: "Broadsheet", to });
+  assert.equal(guide.to, to);
+  assert.match(guide.title, /Broadsheet/);
+  assert.match(guide.description, /ready for report cards/);
+});
+
+test("class-teacher elevation calls the student comments destination Broadsheet", () => {
+  const to = "/teacher/student-comments";
+  assert.ok(TEACHER_CLASS_DUTY_ROUTES.includes(to));
+  const nav = readFileSync(new URL("../../components/layout/navConfig.js", import.meta.url), "utf8");
+  assert.match(nav, /label: "Broadsheet",\s*to: "\/teacher\/student-comments"[^}]*requiresClassTeacher: true/);
+  const guide = tourContentForItem("teacher", { label: "Broadsheet", to }, {
+    dedicated: true,
+    dedicatedKind: "class-duties",
+  });
+  assert.equal(guide.to, to);
+  assert.match(guide.title, /Broadsheet/);
+  assert.match(guide.description, /locked marks/);
+  assert.match(guide.description, /class-teacher comment/);
 });
 
 test("dedicated upgrade tours explain newly unlocked plan features", () => {

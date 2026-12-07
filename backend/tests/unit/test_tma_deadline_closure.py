@@ -169,7 +169,7 @@ async def test_reopening_expired_assignment_requires_new_deadline(monkeypatch):
 def test_worker_cron_preserves_cbts_and_tma_cancellation_jobs():
     from app.core.queue.heavy_worker import WorkerSettings
 
-    names = {fn.__name__ for fn in WorkerSettings.functions}
+    names = {(getattr(fn, "name", None) or fn.__name__) for fn in WorkerSettings.functions}
     cron_names = {job.coroutine.__name__ for job in WorkerSettings.cron_jobs}
     assert {"process_cbt_result_rollback_job", "process_tma_cancellation_job"} <= names
     assert {

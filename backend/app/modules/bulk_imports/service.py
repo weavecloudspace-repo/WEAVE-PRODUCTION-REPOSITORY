@@ -1293,6 +1293,7 @@ class BulkImportService:
         resource_type: ImportResourceType | None = None,
         status: ImportJobStatus | None = None,
         search: str | None = None,
+        active: bool = False,
     ) -> ImportJobListResponse:
         """List tenant import jobs."""
 
@@ -1304,12 +1305,16 @@ class BulkImportService:
             resource_type=resource_type,
             status=status,
             search=search,
+            active=active,
         )
 
-        return ImportJobListResponse(
-            items=[ImportJobSummaryResponse.model_validate(job) for job in jobs],
-            total=total,
-        )
+        items = [ImportJobSummaryResponse.model_validate(job) for job in jobs]
+        if active:
+            for job, item in zip(jobs, items, strict=True):
+                item.background_started = bool(
+                    (job.metadata_json or {}).get("background_import_started_at")
+                )
+        return ImportJobListResponse(items=items, total=total)
 
     @staticmethod
     async def get_job(
