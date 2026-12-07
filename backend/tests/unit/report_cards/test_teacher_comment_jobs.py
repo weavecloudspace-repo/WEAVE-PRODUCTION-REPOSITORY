@@ -48,7 +48,7 @@ async def test_drafts_skip_existing_missing_and_unqualified_students(monkeypatch
     )
     db = SimpleNamespace(
         scalars=AsyncMock(
-            side_effect=[valid_students, [existing], [template, next_template], [ready]]
+            side_effect=[valid_students, [existing], [], [template, next_template], [ready]]
         )
     )
     monkeypatch.setattr(teacher_comments, "ensure_academic_write_window", AsyncMock())

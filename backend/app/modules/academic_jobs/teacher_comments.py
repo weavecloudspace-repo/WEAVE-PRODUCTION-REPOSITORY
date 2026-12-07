@@ -1,4 +1,4 @@
-"""Create missing teacher drafts or submit explicitly confirmed, unchanged drafts."""
+"""Prepare teacher drafts or submit explicitly confirmed, unchanged drafts."""
 
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -160,7 +160,9 @@ async def execute_batch(
     if not in_class:
         return outcomes
 
-    # Do not put a draft alongside any prior comment or admin override for this period.
+    # Prior comments still block creation. Only this teacher's stale comment
+    # for the current placement can be reopened below.
+    enrollment_ids = {enrollments[student_id].id for student_id in in_class}
     existing = set(
         await db.scalars(
             union(
@@ -175,19 +177,61 @@ async def execute_batch(
                     TeacherCommentOverride.academic_session_id == scope.academic_session_id,
                     TeacherCommentOverride.academic_term_id == scope.academic_term_id,
                     TeacherCommentOverride.class_id == scope.class_id,
-                    TeacherCommentOverride.student_enrollment_id.in_(
-                        {enrollments[student_id].id for student_id in in_class}
-                    ),
+                    TeacherCommentOverride.student_enrollment_id.in_(enrollment_ids),
                     TeacherCommentOverride.student_id.in_(in_class),
                     TeacherCommentOverride.withdrawn_at.is_(None),
                 ),
             )
         )
     )
-    for student_id in existing:
+    reopened: dict[UUID, StudentTermTeacherComment] = {}
+    if existing:
+        # Keep row locks narrow, and re-read after any concurrent row update.
+        # The academic lifecycle/TMA guards also serialize result, placement
+        # and comment mutations over the fresh readiness check below.
+        stale_comments = await db.scalars(
+            select(StudentTermTeacherComment)
+            .join(AcademicTerm, AcademicTerm.id == StudentTermTeacherComment.academic_term_id)
+            .join(AcademicSession, AcademicSession.id == AcademicTerm.academic_session_id)
+            .where(
+                *_comment_scope(teacher, scope),
+                StudentTermTeacherComment.status == TeacherCommentStatus.NEEDS_REVIEW,
+                StudentTermTeacherComment.student_id.in_(existing),
+                StudentTermTeacherComment.student_enrollment_id.in_(enrollment_ids),
+                AcademicTerm.tenant_id == tenant_id,
+                AcademicTerm.status == AcademicTermStatus.OPEN,
+                AcademicTerm.is_current.is_(True),
+                AcademicSession.id == scope.academic_session_id,
+                AcademicSession.tenant_id == tenant_id,
+                AcademicSession.status == AcademicSessionStatus.OPEN,
+                AcademicSession.is_current.is_(True),
+                ~select(TeacherCommentOverride.id)
+                .where(
+                    TeacherCommentOverride.tenant_id == tenant_id,
+                    TeacherCommentOverride.academic_session_id == scope.academic_session_id,
+                    TeacherCommentOverride.academic_term_id == scope.academic_term_id,
+                    TeacherCommentOverride.class_id == scope.class_id,
+                    TeacherCommentOverride.student_id == StudentTermTeacherComment.student_id,
+                    TeacherCommentOverride.student_enrollment_id
+                    == StudentTermTeacherComment.student_enrollment_id,
+                    TeacherCommentOverride.withdrawn_at.is_(None),
+                )
+                .exists(),
+            )
+            .order_by(StudentTermTeacherComment.id)
+            .with_for_update(of=StudentTermTeacherComment)
+            .execution_options(populate_existing=True)
+        )
+        reopened = {
+            row.student_id: row
+            for row in stale_comments
+            if enrollments[row.student_id].id == row.student_enrollment_id
+        }
+
+    for student_id in existing - reopened.keys():
         outcomes[student_id] = "A comment or admin override already exists."
 
-    remaining = in_class - existing
+    remaining = (in_class - existing) | reopened.keys()
     if not remaining:
         return outcomes
 
@@ -222,6 +266,18 @@ async def execute_batch(
             continue
         score = snapshot.performance_percentage
         matches = matching_templates(templates, score, minima)
+        prior = reopened.get(student_id)
+        if prior is not None:
+            # Preserve teacher-authored wording even if its original template
+            # is inactive or in a different band after the correction.
+            if prior.source_template_id not in {item.id for item in matches}:
+                prior.source_template_id = None
+            prior.average_snapshot = score
+            prior.status = TeacherCommentStatus.DRAFT
+            prior.submitted_at = None
+            outcomes[student_id] = None
+            continue
+
         defaults = [item for item in matches if item.is_default]
         if not defaults:
             outcomes[student_id] = "No default teacher comment matches this performance."
@@ -278,13 +334,19 @@ async def execute_batch(
     return outcomes
 
 
-def _draft_scope(teacher: TeacherMembership, scope: TeacherCommentDraftScope):
+def _comment_scope(teacher: TeacherMembership, scope: TeacherCommentDraftScope):
     return (
         StudentTermTeacherComment.tenant_id == teacher.tenant_id,
         StudentTermTeacherComment.teacher_membership_id == teacher.id,
         StudentTermTeacherComment.class_id == scope.class_id,
         StudentTermTeacherComment.academic_session_id == scope.academic_session_id,
         StudentTermTeacherComment.academic_term_id == scope.academic_term_id,
+    )
+
+
+def _draft_scope(teacher: TeacherMembership, scope: TeacherCommentDraftScope):
+    return (
+        *_comment_scope(teacher, scope),
         StudentTermTeacherComment.status == TeacherCommentStatus.DRAFT,
     )
 
