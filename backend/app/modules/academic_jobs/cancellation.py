@@ -261,6 +261,13 @@ async def _undo_reopen(
         record = records[row.id]
         if version != record["result_version"] or context.get(row.id) != record["context"]:
             raise ConflictException(PROTECTED)
+    # Reopening a TMA may not touch the journaled result or score rows. The
+    # caller holds the same academic guard as TMA lifecycle and result locking.
+    # One lookup per class/subject/period suffices, not one per student.
+    # This job already freezes class, session and term, so group by subject.
+    scopes = {row.curriculum_subject_id: row for row, _ in rows}
+    for row in scopes.values():
+        await TMAAcademicGuard.require_grading_finalized(db, row)
     # No state is written until every target and dependency has been checked.
     for row, _ in rows:
         record = records[row.id]

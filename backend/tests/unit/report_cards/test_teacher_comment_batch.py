@@ -196,3 +196,34 @@ async def test_unauthorized_roster_stops_before_readiness_or_students(monkeypatc
         )
     assert db.execute.await_count == 1
     get_many.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_broadsheet_scope_bootstrap_only_reads_classes_and_period(monkeypatch):
+    teacher = SimpleNamespace(tenant_id=uuid4(), id=uuid4())
+    session_id, term_id, class_id = uuid4(), uuid4(), uuid4()
+    db = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                Rows(
+                    [
+                        (
+                            SimpleNamespace(id=class_id, academic_level_id=uuid4()),
+                            SimpleNamespace(name="JSS1"),
+                            SimpleNamespace(label="A"),
+                        )
+                    ]
+                ),
+                Rows([SimpleNamespace(id=session_id)]),
+                Rows([SimpleNamespace(id=term_id)]),
+            ]
+        )
+    )
+    roster = AsyncMock()
+    monkeypatch.setattr(ReportCommentService, "load_teacher_comment_states", roster)
+    result = await TeacherCommentSummaryService.build(db, teacher=teacher, scope_only=True)
+    assert [scope.class_id for scope in result.classes] == [class_id]
+    assert result.academic_session_id == session_id
+    assert result.academic_term_id == term_id
+    roster.assert_not_awaited()
+    assert db.execute.await_count == 3

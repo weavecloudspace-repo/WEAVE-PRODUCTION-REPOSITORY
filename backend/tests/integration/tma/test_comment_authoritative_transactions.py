@@ -1,7 +1,7 @@
 """Verify comment snapshots against authoritative academic writes on PostgreSQL."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -50,6 +50,7 @@ from app.modules.student_academics.models import (
 from app.modules.student_academics.service import StudentAcademicService
 from app.modules.subjects.models import Subject
 from app.modules.subjects.service import SubjectService
+from app.modules.tma.models import TMAActorType, TMAAssignment, TMAAssignmentStatus
 
 
 async def seed_locked(w):
@@ -396,10 +397,10 @@ async def test_report_generation_uses_teacher_submission_after_override_withdraw
     assert card.teacher_comment_source == TeacherCommentSource.TEACHER_SUBMISSION.value
 
 
-@pytest.mark.parametrize("edit_after_reopen", [False, True])
+@pytest.mark.parametrize("later_change", [None, "score", "tma"])
 @pytest.mark.asyncio
 async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
-    tma_committed_world, test_engine, monkeypatch, edit_after_reopen
+    tma_committed_world, test_engine, monkeypatch, later_change
 ):
     w = tma_committed_world
     student, _, _ = await seed_locked(w)
@@ -447,12 +448,29 @@ async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
 
     # A later score edit from a separately committed transaction must survive,
     # even if that writer never touched the aggregate result's updated_at.
-    if edit_after_reopen:
+    if later_change == "score":
         async with AsyncSession(test_engine) as db:
             await db.execute(
                 update(StudentAssessmentScore)
                 .where(StudentAssessmentScore.student_subject_result_id == result.id)
                 .values(score=Decimal("14"))
+            )
+            await db.commit()
+    elif later_change == "tma":
+        async with AsyncSession(test_engine) as db:
+            db.add(
+                TMAAssignment(
+                    tenant_id=w.tenant.id,
+                    academic_level_id=w.level.id,
+                    curriculum_subject_id=w.cs.id,
+                    academic_session_id=w.session.id,
+                    academic_term_id=w.term.id,
+                    assessment_component_id=w.component.id,
+                    status=TMAAssignmentStatus.ACTIVE,
+                    created_by_actor_type=TMAActorType.TENANT_ADMIN,
+                    created_by_actor_id=w.admin.id,
+                    closes_at=datetime.now(timezone.utc) + timedelta(hours=1),
+                )
             )
             await db.commit()
 
@@ -461,8 +479,9 @@ async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
             select(AcademicJob).where(AcademicJob.id == job.id).with_for_update()
         )
         assert active is not None
-        if edit_after_reopen:
-            with pytest.raises(ConflictException, match="Nothing was cancelled"):
+        if later_change is not None:
+            message = "Nothing was cancelled" if later_change == "score" else "TMA"
+            with pytest.raises(ConflictException, match=message):
                 await cancel_locked_job(db, active, actor_id=w.admin.id, actor_type="tenant_admin")
             await db.rollback()
         else:
@@ -478,7 +497,7 @@ async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
         stored = await db.get(StudentSubjectResult, result.id)
         saved_job = await db.get(AcademicJob, job.id)
         assert stored is not None and saved_job is not None
-        if edit_after_reopen:
+        if later_change is not None:
             assert stored.status == AcademicResultStatus.DRAFT
             assert saved_job.status == "running"
             assert saved_job.cancelled_by_id is None
@@ -486,7 +505,7 @@ async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
                 select(StudentAssessmentScore.score).where(
                     StudentAssessmentScore.student_subject_result_id == result.id
                 )
-            ) == Decimal("14")
+            ) == Decimal("14" if later_change == "score" else "15")
         else:
             assert stored.status == AcademicResultStatus.LOCKED
             assert stored.locked_at == original_lock
