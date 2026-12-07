@@ -10,10 +10,25 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException
+from app.modules.academic_jobs import operations
 from app.modules.report_cards.cache import ReportReadinessCache
-from app.modules.report_cards.comment_models import StudentTermTeacherComment, TeacherCommentStatus
-from app.modules.report_cards.comment_schemas import TeacherCommentWrite
+from app.modules.report_cards.comment_audit_service import TeacherCommentAuditService
+from app.modules.report_cards.comment_models import (
+    CommentTemplate,
+    CommentTemplateOwnerType,
+    CommentTemplateStatus,
+    StudentTermTeacherComment,
+    TeacherCommentSource,
+    TeacherCommentStatus,
+)
+from app.modules.report_cards.comment_schemas import (
+    TeacherCommentOverrideRequest,
+    TeacherCommentWrite,
+)
 from app.modules.report_cards.comment_service import ReportCommentService
+from app.modules.report_cards.repository import ReportCardRepository
+from app.modules.report_cards.schemas import ReportCardGenerateRequest
+from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.curriculum_models import (
     CurriculumElectiveGroup,
@@ -296,3 +311,81 @@ async def test_activate_legacy_subject_with_active_curriculum_link(tma_world, el
     assert state.status == (
         TeacherCommentStatus.SUBMITTED if elective else TeacherCommentStatus.NEEDS_REVIEW
     )
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.asyncio
+async def test_report_generation_uses_teacher_submission_after_override_withdrawal(
+    tma_world, monkeypatch, bulk
+):
+    w = tma_world
+    student, _, _ = await seed_locked(w)
+    scope = {
+        "student_id": student.id,
+        "academic_session_id": w.session.id,
+        "academic_term_id": w.term.id,
+    }
+    for text in ("Earlier administrator comment.", "Current administrator comment."):
+        active = await ReportCommentService.create_override(
+            w.db,
+            admin=w.admin,
+            payload=TeacherCommentOverrideRequest(
+                **scope, comment_text=text, reason="Audit reason"
+            ),
+        )
+    assert (
+        await ReportCommentService.effective_teacher_comment(w.db, tenant_id=w.tenant.id, **scope)
+    )[:2] == (active.comment_text, TeacherCommentSource.ADMIN_OVERRIDE)
+    await ReportCommentService.withdraw_override(w.db, admin=w.admin, override_id=active.id)
+    assert await ReportCommentService.get_active_override(w.db, admin=w.admin, **scope) is None
+    with pytest.raises(BadRequestException, match="Teacher comment is missing"):
+        await ReportCommentService.effective_teacher_comment(w.db, tenant_id=w.tenant.id, **scope)
+    audit = await TeacherCommentAuditService.list_overrides(w.db, admin=w.admin, **scope)
+    assert len(audit) == 2
+    assert all(row.withdrawn_at and row.withdrawn_by_admin_id == w.admin.id for row in audit)
+
+    submitted = await ReportCommentService.save_teacher_comment(
+        w.db,
+        teacher=w.teachers[0],
+        student_id=student.id,
+        payload=payload(w),
+        submit=True,
+        enforce_public_readiness=True,
+    )
+    if bulk:
+        await w.add(
+            CommentTemplate(
+                tenant_id=w.tenant.id,
+                owner_type=CommentTemplateOwnerType.TENANT_ADMIN,
+                tenant_admin_id=w.admin.id,
+                minimum_score=Decimal("70"),
+                maximum_score=Decimal("79"),
+                text="Principal default.",
+                status=CommentTemplateStatus.ACTIVE,
+                is_default=True,
+            )
+        )
+        monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
+        generated = await operations.execute_batch(
+            w.db,
+            w.admin,
+            "report.generate",
+            ReportCardGenerateRequest(
+                class_id=w.rooms[0].id,
+                academic_session_id=w.session.id,
+                academic_term_id=w.term.id,
+                apply_default_principal_template=True,
+            ),
+            [student.id],
+        )
+        assert generated == {student.id: None}
+        card = await ReportCardRepository.get_current_draft(
+            w.db, w.tenant.id, student.id, w.session.id, w.term.id
+        )
+    else:
+        card = await ReportCardService.generate_for_student(
+            w.db, w.admin, **scope, principal_comment="Principal manual comment."
+        )
+    assert card is not None
+    assert card.class_teacher_comment == submitted.comment_text
+    assert card.teacher_comment_source == TeacherCommentSource.TEACHER_SUBMISSION.value
