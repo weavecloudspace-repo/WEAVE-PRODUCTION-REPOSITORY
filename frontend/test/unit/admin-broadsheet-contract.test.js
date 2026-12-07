@@ -36,3 +36,10 @@ test("both roles share the result drawer, but keep their separate result and pas
   assert.match(modal, /items-stretch justify-end/);
   assert.match(modal, /role="dialog"/);
 });
+
+test("Report Cards shortcut opens overview without preselecting generation or class", async () => {
+  const broadsheet = await source("pages/admin/AdminStudentBroadsheetPage.jsx");
+  const shortcut = broadsheet.match(/<Link to="([^"]+)"[\s\S]*?>[\s\S]*?Go to Report Cards\s*<\/Link>/);
+  assert.equal(shortcut?.[1], "/admin/academic/report-cards");
+  assert.doesNotMatch(broadsheet, /reportParams|view: "generate"/);
+});
