@@ -336,8 +336,8 @@ async def process_academic_job(
         return
     if next_step is None:
         return
-    status, version = next_step
-    if status == "running":
+    next_status, version = next_step
+    if next_status == "running":
         # Dispatch a separate ARQ job to release the shared Heavy slot between chunks.
         await dispatch(tenant, job, version, pool=ctx.get("redis"))
     else:
