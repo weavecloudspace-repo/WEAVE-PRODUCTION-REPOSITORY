@@ -1,0 +1,269 @@
+"""Publication sees only finalized class rankings, including across committed chunks."""
+
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.core.exceptions import BadRequestException, ConflictException
+from app.modules.academic_jobs import operations, worker
+from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
+from app.modules.report_cards import bulk_service
+from app.modules.report_cards.bulk_schemas import ReportCardBulkPublishRequest
+from app.modules.report_cards.bulk_service import BulkReportCardService
+from app.modules.report_cards.models import ReportCard, ReportCardStatus
+from app.modules.report_cards.repository import ReportCardRepository
+from app.modules.report_cards.schemas import ReportCardGenerateRequest
+from app.modules.report_cards.service import ReportCardService
+from app.modules.student_academics.models import AcademicSession, AcademicSessionStatus
+from app.shared.mixins import utc_now
+from tests.integration.tma.test_academic_job_school_fifo import make_job
+from tests.integration.tma.test_comment_authoritative_transactions import payload, seed_locked
+
+
+@pytest.mark.asyncio
+async def test_committed_prefix_cannot_publish_until_generation_retry_finalizes(
+    tma_committed_world, test_engine, monkeypatch
+):
+    w = tma_committed_world
+    student, _, _ = await seed_locked(w)
+    await save_comment(w, student.id)
+    scope = {
+        "class_id": w.rooms[0].id,
+        "academic_session_id": w.session.id,
+        "academic_term_id": w.term.id,
+    }
+    generation = ReportCardGenerateRequest(**scope)
+    bulk = ReportCardBulkPublishRequest(**scope, confirmation="BULK_PUBLISH_REPORT_CARDS")
+    job = await w.add(
+        make_job(
+            w.tenant.id,
+            w.admin.id,
+            utc_now(),
+            total=2,
+            payload=generation.model_dump(mode="json"),
+            **scope,
+        )
+    )
+    # The absent target sorts last and is safely skipped, leaving a genuinely
+    # committed first chunk for read-only observations on another connection.
+    for target in (student.id, UUID(int=(1 << 128) - 1)):
+        await w.add(AcademicJobItem(job_id=job.id, target_id=target))
+    await w.db.commit()
+
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    monkeypatch.setattr(worker, "AsyncSessionLocal", sessions)
+    monkeypatch.setattr(worker, "BATCH_SIZE", 1)
+    monkeypatch.setattr(worker, "_publish_job_change", AsyncMock())
+    monkeypatch.setattr(worker, "flush_cache_invalidation_events", AsyncMock())
+    monkeypatch.setattr(worker.RealtimePublisher, "publish_deferred_after_commit", AsyncMock())
+    monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
+    assert await worker._step(w.tenant.id, job.id, 0) == ("running", 1)
+    assert await worker._step(w.tenant.id, job.id, 1) == ("running", 2)
+
+    async with sessions() as db:
+        card = await ReportCardRepository.get_current_draft(
+            db, w.tenant.id, student.id, w.session.id, w.term.id
+        )
+        assert card is not None and card.position is None
+        card_id = card.id
+        with pytest.raises(BadRequestException, match="rankings are not finalized"):
+            await ReportCardService.publish(db, w.admin, card_id)
+        await db.rollback()
+
+        synchronous = await BulkReportCardService.publish(db, w.admin, bulk)
+        assert synchronous.processed == 0
+        assert "rankings are not finalized" in synchronous.skipped[0].reason
+        background = await operations.execute_batch(
+            db, w.admin, "report.publish", bulk, [card_id]
+        )
+        assert "rankings are not finalized" in background[card_id]
+
+    assert await worker._mark_failed(
+        w.tenant.id, job.id, 2, message="Synthetic interruption.", retryable=True
+    )
+    # Incidental reranking alone must not release the failed-prefix fence.
+    async with sessions() as db:
+        await ReportCardService._lock_academic_evidence(db, w.tenant.id)
+        await ReportCardService._apply_class_positions(
+            db, w.tenant.id, w.rooms[0].id, w.session.id, w.term.id
+        )
+        await db.commit()
+        with pytest.raises(BadRequestException, match="rankings are not finalized"):
+            await ReportCardService.publish(db, w.admin, card_id)
+
+    # Give the failed job a normally requeued turn without replacing its pinned
+    # checkpoint/targets. The worker then completes the still-pending item.
+    async with sessions() as db:
+        retry = await db.get(AcademicJob, job.id)
+        assert retry is not None and retry.processed == 1
+        retry.status = "queued"
+        retry.finished_at = None
+        retry.revision += 1
+        await db.commit()
+    assert await worker._step(w.tenant.id, job.id, 4) == ("running", 5)
+    assert await worker._step(w.tenant.id, job.id, 5) == ("completed", 6)
+    async with sessions() as db:
+        published = await ReportCardService.publish(db, w.admin, card_id)
+        assert published.position == 1 and published.position_out_of == 1
+
+
+async def save_comment(w, student_id):
+    from app.modules.report_cards.comment_service import ReportCommentService
+
+    await ReportCommentService.save_teacher_comment(
+        w.db, teacher=w.teachers[0], student_id=student_id, payload=payload(w), submit=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_full_class_ranking_repairs_legacy_partial_but_leaves_published_rank(
+    tma_world, monkeypatch
+):
+    w = tma_world
+    student, _, _ = await seed_locked(w)
+    await save_comment(w, student.id)
+    scope = {
+        "class_id": w.rooms[0].id,
+        "academic_session_id": w.session.id,
+        "academic_term_id": w.term.id,
+    }
+    # Legacy synchronous generation could commit a draft with no position.
+    draft, _ = await ReportCardService.generate_or_refresh_for_student(
+        w.db,
+        w.admin,
+        student_id=student.id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+        expected_class_id=w.rooms[0].id,
+    )
+    await w.db.commit()
+    with pytest.raises(BadRequestException, match="rankings are not finalized"):
+        await ReportCardService.publish(w.db, w.admin, draft.id)
+
+    await ReportCardService.generate(w.db, w.admin, ReportCardGenerateRequest(**scope))
+    first = await ReportCardService.publish(w.db, w.admin, draft.id)
+    assert first.position == 1 and first.position_out_of == 1
+    other, _ = await w.student()
+    other_card = await w.add(
+        ReportCard(
+            tenant_id=w.tenant.id,
+            student_id=other.id,
+            total_score=18,
+            average_score=90,
+            status=ReportCardStatus.DRAFT,
+            generated_by_actor_type="tenant_admin",
+            generated_by_actor_id=w.admin.id,
+            **scope,
+        )
+    )
+    writes = AsyncMock(wraps=ReportCardRepository.save)
+    monkeypatch.setattr(ReportCardRepository, "save", writes)
+    await ReportCardService._apply_class_positions(
+        w.db, w.tenant.id, w.rooms[0].id, w.session.id, w.term.id
+    )
+    assert (other_card.position, other_card.position_out_of) == (1, 2)
+    official = await w.db.get(ReportCard, first.id, populate_existing=True)
+    assert (official.position, official.position_out_of) == (1, 1)
+    assert [call.args[1].id for call in writes.await_args_list] == [other_card.id]
+
+
+@pytest.mark.asyncio
+async def test_old_failed_prefix_does_not_block_after_same_scope_generation_succeeds(tma_world):
+    w = tma_world
+    student, _, _ = await seed_locked(w)
+    await save_comment(w, student.id)
+    scope = {
+        "class_id": w.rooms[0].id,
+        "academic_session_id": w.session.id,
+        "academic_term_id": w.term.id,
+    }
+    draft = await ReportCardService.generate_for_student(
+        w.db,
+        w.admin,
+        student_id=student.id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+    )
+    failed_at = utc_now()
+    await w.add(
+        make_job(
+            w.tenant.id,
+            w.admin.id,
+            failed_at,
+            status="failed",
+            total=2,
+            processed=1,
+            finished_at=failed_at,
+            **scope,
+        )
+    )
+    await w.add(
+        make_job(
+            w.tenant.id,
+            w.admin.id,
+            utc_now(),
+            status="completed",
+            finished_at=utc_now(),
+            **(scope | {"class_id": w.rooms[1].id}),
+        )
+    )
+    with pytest.raises(BadRequestException, match="rankings are not finalized"):
+        await ReportCardService.publish(w.db, w.admin, draft.id)
+    await w.add(
+        make_job(
+            w.tenant.id, w.admin.id, utc_now(), status="completed", finished_at=utc_now(), **scope
+        )
+    )
+    await w.add(make_job(w.tenant.id, w.admin.id, utc_now(), **scope))
+    published = await ReportCardService.publish(w.db, w.admin, draft.id)
+    assert published.position == 1 and published.position_out_of == 1
+
+
+@pytest.mark.asyncio
+async def test_sync_bulk_publish_rechecks_write_window_after_commit(
+    tma_committed_world, test_engine, monkeypatch
+):
+    w = tma_committed_world
+    student, _, _ = await seed_locked(w)
+    await save_comment(w, student.id)
+    draft = await ReportCardService.generate_for_student(
+        w.db,
+        w.admin,
+        student_id=student.id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+    )
+    bulk = ReportCardBulkPublishRequest(
+        class_id=w.rooms[0].id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+        confirmation="BULK_PUBLISH_REPORT_CARDS",
+    )
+    monkeypatch.setattr(bulk_service, "BULK_REPORT_LIFECYCLE_BATCH_SIZE", 1)
+    monkeypatch.setattr(
+        BulkReportCardService,
+        "_scope_card_ids",
+        AsyncMock(return_value=[draft.id, UUID(int=(1 << 128) - 1)]),
+    )
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+
+    async with sessions() as db:
+        commit = db.commit
+
+        async def close_session_between_batches():
+            await commit()
+            async with sessions() as state_writer:
+                session = await state_writer.get(AcademicSession, w.session.id)
+                assert session is not None
+                session.status = AcademicSessionStatus.CLOSING
+                await state_writer.commit()
+
+        monkeypatch.setattr(db, "commit", close_session_between_batches)
+        with pytest.raises(ConflictException, match="current session is closing"):
+            await BulkReportCardService.publish(db, w.admin, bulk)
+
+    async with sessions() as db:
+        official = await db.get(ReportCard, draft.id)
+        assert official is not None and official.status == ReportCardStatus.PUBLISHED

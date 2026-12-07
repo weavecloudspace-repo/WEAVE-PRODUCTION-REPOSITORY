@@ -19,6 +19,7 @@ from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.models import AcademicLifecycleAudit
 from app.modules.student_academics.repository import StudentAcademicRepository
+from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.tenant_admins.models import TenantAdmin
 
 
@@ -109,6 +110,9 @@ class BulkReportCardService:
         skipped: list[BulkActionSkippedItem] = []
 
         for start in range(0, len(card_ids), BULK_REPORT_LIFECYCLE_BATCH_SIZE):
+            if commit:
+                # The route's write-window lock was released by the prior commit.
+                await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
             batch_ids = card_ids[start : start + BULK_REPORT_LIFECYCLE_BATCH_SIZE]
             if target_ids is not None:
                 await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
@@ -184,6 +188,9 @@ class BulkReportCardService:
         skipped: list[BulkActionSkippedItem] = []
 
         for start in range(0, len(card_ids), BULK_REPORT_LIFECYCLE_BATCH_SIZE):
+            if commit:
+                # The route's write-window lock was released by the prior commit.
+                await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
             batch_ids = card_ids[start : start + BULK_REPORT_LIFECYCLE_BATCH_SIZE]
             await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
             for card_id in batch_ids:
@@ -263,6 +270,9 @@ class BulkReportCardService:
         skipped: list[BulkActionSkippedItem] = []
 
         for start in range(0, len(card_ids), BULK_REPORT_LIFECYCLE_BATCH_SIZE):
+            if commit:
+                # The route's write-window lock was released by the prior commit.
+                await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
             batch_ids = card_ids[start : start + BULK_REPORT_LIFECYCLE_BATCH_SIZE]
             await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
             for card_id in batch_ids:

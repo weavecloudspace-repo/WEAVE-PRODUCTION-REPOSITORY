@@ -213,7 +213,7 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                 db, actor, job.kind, operations.validate_payload(job.kind, job.payload)
             )
         job.status = "completed"
-        job.finished_at = utc_now()
+        job.finished_at = await _completion_time(db, job)
     elif not items:
         raise RuntimeError("Academic job counters do not match their durable targets")
     job.revision += 1
@@ -253,6 +253,14 @@ async def _publish_job_change(
         await publish_teacher_change(tenant_id, teacher_id, job_id=job_id, status=status)
 
 
+async def _completion_time(db: AsyncSession, job: AcademicJob):
+    # Successful ranking finalization and failed partial generations can come
+    # from different worker replicas. Compare them against one database clock.
+    if job.kind == "report.generate":
+        return await db.scalar(select(func.clock_timestamp()))
+    return utc_now()
+
+
 async def _mark_failed(
     tenant_id: UUID,
     job_id: UUID,
@@ -268,7 +276,7 @@ async def _mark_failed(
         job.status = "failed"
         job.error = message[:500]
         job.retryable = retryable
-        job.finished_at = utc_now()
+        job.finished_at = await _completion_time(db, job)
         job.revision += 1
         await db.commit()
         teacher_id = job.actor_id if job.kind in teacher_comments.TEACHER_COMMENT_KINDS else None

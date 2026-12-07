@@ -36,6 +36,7 @@ from app.modules.report_cards.models import (
 from app.modules.report_cards.performance_service import calculate_report_performance
 from app.modules.report_cards.principal_comment_policy import require_admin_template_for_performance
 from app.modules.report_cards.overview_batch import ReportOverviewBatch
+from app.modules.report_cards.publication_guard import require_finalized_class_positions
 from app.modules.report_cards.repository import (
     ReportCardMetadata,
     ReportCardRepository,
@@ -58,6 +59,7 @@ from app.modules.student_academics.curriculum_models import ClassTermDepartmentA
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
 from app.modules.student_academics.models import AcademicResultStatus
 from app.modules.student_academics.repository import StudentAcademicRepository
+from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.students.models import Student
 from app.modules.students.repository import (
     StudentEnrollmentRepository,
@@ -617,6 +619,8 @@ class ReportCardService:
             [(card.student_id, card.average_score) for card in cards]
         )
         for card in cards:
+            if card.status != ReportCardStatus.DRAFT:
+                continue
             card.position = ranks.get(card.student_id)
             card.position_out_of = len(cards)
             await ReportCardRepository.save(db, card)
@@ -640,8 +644,10 @@ class ReportCardService:
                 apply_default_principal_template=payload.apply_default_principal_template,
             )
 
-        # Freeze the population once, then process bounded batches. This avoids
-        # offset drift while keeping each transaction small for large schools.
+        # The legacy synchronous path publishes a coherent class snapshot in
+        # one transaction. Large batches can instead use the background jobs.
+        await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
+        await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student_ids = list(
             (
                 await db.execute(
@@ -674,6 +680,7 @@ class ReportCardService:
                             apply_default_principal_template=payload.apply_default_principal_template,
                             commit=False,
                             apply_positions=False,
+                            expected_class_id=payload.class_id,
                         )
                     # Only record success after the savepoint itself released.
                     # A failure during savepoint release must not leave a phantom ID
@@ -681,7 +688,6 @@ class ReportCardService:
                     generated_ids.append(response.id)
                 except BadRequestException as exc:
                     skipped.append({"student_id": str(student_id), "reason": str(exc)})
-            await db.commit()
 
         await ReportCardService._apply_class_positions(
             db,
@@ -1217,6 +1223,7 @@ class ReportCardService:
             raise BadRequestException(
                 "Outdated report cards must be regenerated before publication."
             )
+        await require_finalized_class_positions(db, card)
 
         expected, ready_results, _ = await ReportCardService._ready_results(
             db,
