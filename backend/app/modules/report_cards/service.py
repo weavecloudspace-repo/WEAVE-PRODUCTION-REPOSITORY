@@ -34,7 +34,10 @@ from app.modules.report_cards.models import (
     ReportCardSubjectLine,
 )
 from app.modules.report_cards.performance_service import calculate_report_performance
-from app.modules.report_cards.principal_comment_policy import require_admin_template_for_performance
+from app.modules.report_cards.principal_comment_policy import (
+    refresh_principal_comment_for_performance,
+    require_admin_template_for_performance,
+)
 from app.modules.report_cards.overview_batch import ReportOverviewBatch
 from app.modules.report_cards.repository import (
     ReportCardMetadata,
@@ -427,6 +430,7 @@ class ReportCardService:
         apply_default_principal_template: bool,
         replaces: ReportCard | None = None,
         expected_class_id: uuid.UUID | None = None,
+        preserve_replaced_principal_comment: bool = False,
     ) -> ReportCard:
         placement = await ReportCardService._placement_snapshot(
             db,
@@ -472,14 +476,25 @@ class ReportCardService:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
-        principal_text, principal_source_template_id = await ReportCardService._principal_comment(
-            db,
-            actor=actor,
-            performance_percentage=performance.percentage,
-            principal_comment=principal_comment,
-            principal_template_id=principal_template_id,
-            apply_default=apply_default_principal_template,
-        )
+        if preserve_replaced_principal_comment and replaces is not None:
+            principal_text, principal_source_template_id = (
+                await refresh_principal_comment_for_performance(
+                    db,
+                    admin=actor,
+                    saved_text=replaces.principal_comment,
+                    source_template_id=replaces.principal_comment_source_template_id,
+                    performance_percentage=performance.percentage,
+                )
+            )
+        else:
+            principal_text, principal_source_template_id = await ReportCardService._principal_comment(
+                db,
+                actor=actor,
+                performance_percentage=performance.percentage,
+                principal_comment=principal_comment,
+                principal_template_id=principal_template_id,
+                apply_default=apply_default_principal_template,
+            )
 
         version = await ReportCardRepository.next_version(
             db,
@@ -805,11 +820,12 @@ class ReportCardService:
                 student=student,
                 academic_session_id=academic_session_id,
                 academic_term_id=academic_term_id,
-                principal_comment=existing_draft.principal_comment,
+                principal_comment=None,
                 principal_template_id=None,
                 apply_default_principal_template=False,
                 replaces=existing_draft,
                 expected_class_id=expected_class_id,
+                preserve_replaced_principal_comment=True,
             )
             return card, True
 
@@ -834,6 +850,7 @@ class ReportCardService:
             apply_default_principal_template=apply_default_principal_template,
             replaces=published,
             expected_class_id=expected_class_id,
+            preserve_replaced_principal_comment=refresh_outdated_draft and published is not None,
         )
         return card, False
 
@@ -876,10 +893,11 @@ class ReportCardService:
             student=student,
             academic_session_id=existing.academic_session_id,
             academic_term_id=existing.academic_term_id,
-            principal_comment=existing.principal_comment,
+            principal_comment=None,
             principal_template_id=None,
             apply_default_principal_template=False,
             replaces=existing,
+            preserve_replaced_principal_comment=True,
         )
         if card.class_id is not None:
             await ReportCardService._apply_class_positions(
