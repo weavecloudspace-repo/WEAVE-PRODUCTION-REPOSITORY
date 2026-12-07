@@ -104,7 +104,8 @@ async def test_retry_resumes_existing_progress_and_preserves_original_requester(
     job.processed = 1
     job.attempt = 1
     db = SimpleNamespace(
-        scalar=AsyncMock(return_value=job),
+        scalar=AsyncMock(side_effect=[job, None]),
+        execute=AsyncMock(),
         commit=AsyncMock(),
         flush=AsyncMock(),
     )

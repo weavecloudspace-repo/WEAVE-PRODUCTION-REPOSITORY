@@ -1,9 +1,41 @@
 """School-wide FIFO eligibility and fair discovery over durable academic jobs."""
 
+from uuid import UUID
+
 from sqlalchemy import ColumnElement, and_, case, func, or_, select, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.modules.academic_jobs.models import AcademicJob
+
+
+async def lock_school_admission(db: AsyncSession, tenant_id: UUID) -> None:
+    """Coordinate worker admission and failed-job retries across all replicas."""
+    await db.execute(
+        select(
+            func.pg_advisory_xact_lock(
+                func.hashtextextended(f"academic-job-admission:{tenant_id}", 0),
+            )
+        )
+    )
+
+
+async def has_started_successor(db: AsyncSession, job: AcademicJob) -> bool:
+    """An old retry must not jump back into a class/period that has moved on."""
+    return (
+        await db.scalar(
+            select(AcademicJob.id)
+            .where(
+                AcademicJob.tenant_id == job.tenant_id,
+                AcademicJob.class_id == job.class_id,
+                AcademicJob.academic_session_id == job.academic_session_id,
+                AcademicJob.academic_term_id == job.academic_term_id,
+                tuple_(AcademicJob.created_at, AcademicJob.id) > (job.created_at, job.id),
+                AcademicJob.attempt > 0,
+            )
+            .limit(1)
+        )
+    ) is not None
 
 
 def unfinished_predecessor() -> ColumnElement[bool]:

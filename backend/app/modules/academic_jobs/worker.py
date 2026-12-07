@@ -4,7 +4,7 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, insert, or_, select
+from sqlalchemy import and_, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,7 +23,11 @@ from app.modules.academic_jobs.cancellation import (
 )
 from app.modules.academic_jobs.dispatch import dispatch, publish_change, publish_teacher_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
-from app.modules.academic_jobs.scheduling import dispatch_priority, unfinished_predecessor
+from app.modules.academic_jobs.scheduling import (
+    dispatch_priority,
+    lock_school_admission,
+    unfinished_predecessor,
+)
 from app.modules.realtime.publisher import RealtimePublisher
 from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.teachers.models import TeacherMembership
@@ -39,13 +43,7 @@ RECOVERY_BATCH_SIZE = 25
 async def _claim(db: AsyncSession, job: AcademicJob) -> bool:
     # Serialize admission for a tenant across worker replicas; this is not a
     # school-wide execution lock. It is released before any academic work.
-    await db.execute(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtextextended(f"academic-job-admission:{job.tenant_id}", 0),
-            )
-        )
-    )
+    await lock_school_admission(db, job.tenant_id)
     blocking_job = await db.scalar(
         select(AcademicJob.id).where(
             AcademicJob.id == job.id,
