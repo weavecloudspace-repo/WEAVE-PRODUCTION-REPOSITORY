@@ -51,6 +51,15 @@ export const reportCommentService = {
   submitTeacherComment: (studentId, payload) =>
     api.post(`/teachers/me/student-comments/${studentId}/submit`, payload),
 
+  listAdminBroadsheet: (params, options) =>
+    api.get(`/tenant-admin/academic/report-cards/broadsheet${queryString(params)}`, options),
+  getAdminBroadsheetPassports: (params, options) =>
+    api.get(`/tenant-admin/academic/report-cards/broadsheet/passports${queryString(params)}`, {
+      ...options, cache: "no-store",
+    }),
+  getAdminBroadsheetStudent: (studentId, params, options) =>
+    api.get(`/tenant-admin/academic/report-cards/broadsheet/${encodeURIComponent(studentId)}${queryString(params)}`, options),
+
   listTeacherCommentOverrides: (params) =>
     api.get(
       `/tenant-admin/academic/report-cards/teacher-comment-overrides${queryString(params)}`,
