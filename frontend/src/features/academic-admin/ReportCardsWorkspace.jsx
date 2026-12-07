@@ -1,13 +1,13 @@
 import {
   ArrowLeft,
   CheckCircle2,
-  Eye,
   FilePlus2,
   FileText,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import ReportCardStudentSearch from "./ReportCardStudentSearch";
+import ReportCardActionMenu from "./ReportCardActionMenu";
 
 import {
   loadAcademicResultPeriods,
@@ -471,59 +471,17 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   };
 
   const rowActions = (card) => (
-    <>
-      <Button
-        type="button"
-        size="small"
-        variant="outline"
-        onClick={() => preview.open(card.id)}
-      >
-        <Eye className="h-4 w-4" /> Preview
-      </Button>
-      {card.status === "draft" ? (
-        <Button type="button" size="small" variant="outline" onClick={() => openPrincipalEditor(card)}>
-          Edit comment
-        </Button>
-      ) : null}
-      {card.status === "draft" && !card.is_outdated ? (
-        <Button
-          type="button"
-          size="small"
-          variant="success"
-          disabled={saving === card.id}
-          onClick={() => publish(card)}
-        >
-          Publish
-        </Button>
-      ) : null}
-      {card.status === "draft" ? (
-        <Button
-          type="button"
-          size="small"
-          variant="outline"
-          disabled={saving === card.id}
-          onClick={() => setRevisionTarget(card)}
-        >
-          Regenerate draft
-        </Button>
-      ) : null}
-      {card.status === "published" && !periodsWithDraft.has(cardPeriodKey(card)) ? (
-        <Button
-          type="button"
-          size="small"
-          variant="outline"
-          disabled={saving === card.id}
-          onClick={() => setRevisionTarget(card)}
-        >
-          Create editable revision
-        </Button>
-      ) : null}
-      {card.status === "published" && periodsWithDraft.has(cardPeriodKey(card)) ? (
-        <span className="self-center text-xs font-semibold text-text-muted">
-          Revision draft exists
-        </span>
-      ) : null}
-    </>
+    <ReportCardActionMenu
+      studentLabel={card.student_name || card.admission_number || "student"}
+      status={card.status}
+      outdated={card.is_outdated}
+      hasRevisionDraft={periodsWithDraft.has(cardPeriodKey(card))}
+      busy={saving === card.id}
+      onPreview={() => preview.open(card.id)}
+      onEditComment={() => openPrincipalEditor(card)}
+      onPublish={() => publish(card)}
+      onRevise={() => setRevisionTarget(card)}
+    />
   );
 
   const previewActions = (card) => (
