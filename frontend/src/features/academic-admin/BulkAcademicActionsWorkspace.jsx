@@ -6,17 +6,14 @@ import {
   Send,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
-import { JOB_FEEDBACK_TOAST } from "../academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
 import { getErrorMessage } from "../../services/api";
 import { academicJobsService } from "../../services/academicJobsService";
-import { jobPath } from "../academic-jobs/jobDisplay";
 import { SelectControl, WorkspacePanel } from "./AcademicWorkspacePrimitives";
 
 const asItems = (response) =>
@@ -106,10 +103,10 @@ function BulkAcademicActionsWorkspace({
   });
   const [pendingAction, setPendingAction] = useState(null);
   const [reason, setReason] = useState("");
-  const [queuedJob, setQueuedJob] = useState(null);
+  const [queueError, setQueueError] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const { showSuccess, showError, showWarning } = useToast();
+  const { showError } = useToast();
 
   const loadContext = useCallback(async () => {
     setLoading(true);
@@ -188,33 +185,30 @@ function BulkAcademicActionsWorkspace({
 
   const runAction = async () => {
     if (!paidAccess) {
-      showWarning(
-        "Bulk academic operations require an active paid subscription.",
-      );
+      setQueueError("Bulk academic operations require an active paid subscription.");
       return;
     }
     if (saving || !pendingAction || !contextReady) return;
     if (pendingAction.requiresReason && reason.trim().length < 3) {
-      showWarning("Enter a reason of at least 3 characters.");
+      setQueueError("Enter a reason of at least 3 characters.");
       return;
     }
 
     setSaving(true);
-    setQueuedJob(null);
+    setQueueError("");
     try {
       const base = {
         ...filters,
         ...(pendingAction.requiresReason ? { reason: reason.trim() } : {}),
       };
-      let response;
       if (domain === "results") {
         if (pendingAction.id === "reopen") {
-          response = await academicJobsService.enqueue("result.reopen", {
+          await academicJobsService.enqueue("result.reopen", {
             ...base,
             confirmation: "BULK_REOPEN_RESULTS",
           });
         } else {
-          response = await academicJobsService.enqueue("result.transition", {
+          await academicJobsService.enqueue("result.transition", {
             ...base,
             target_status: {
               submit: "submitted",
@@ -225,28 +219,26 @@ function BulkAcademicActionsWorkspace({
           });
         }
       } else if (pendingAction.id === "publish") {
-        response = await academicJobsService.enqueue("report.publish", {
+        await academicJobsService.enqueue("report.publish", {
           ...base,
           confirmation: "BULK_PUBLISH_REPORT_CARDS",
         });
       } else if (pendingAction.id === "archive") {
-        response = await academicJobsService.enqueue("report.archive", {
+        await academicJobsService.enqueue("report.archive", {
           ...base,
           confirmation: "BULK_ARCHIVE_REPORT_CARDS",
         });
       } else {
-        response = await academicJobsService.enqueue("report.reopen", {
+        await academicJobsService.enqueue("report.reopen", {
           ...base,
           confirmation: "BULK_REOPEN_REPORT_CARDS",
         });
       }
 
-      setQueuedJob(response);
-      showSuccess(response?.status === "queued" ? "Bulk action queued. You can keep working." : "Job accepted. View its status on the Jobs page.", JOB_FEEDBACK_TOAST);
       setPendingAction(null);
       setReason("");
     } catch (error) {
-      showError(getErrorMessage(error, "Could not queue the bulk action."));
+      setQueueError(getErrorMessage(error, "Could not queue the bulk action."));
     } finally {
       setSaving(false);
     }
@@ -344,6 +336,7 @@ function BulkAcademicActionsWorkspace({
                   }
                   onClick={() => {
                     setPendingAction(action);
+                    setQueueError("");
                     setReason("");
                   }}
                 >
@@ -354,14 +347,6 @@ function BulkAcademicActionsWorkspace({
           );
         })}
       </div>
-
-      {queuedJob ? (
-        <WorkspacePanel title="Bulk action accepted" description="Track progress and see the outcome on its Jobs page.">
-          <Link to={jobPath(queuedJob)} className="text-sm font-semibold text-primary hover:underline">
-            View job
-          </Link>
-        </WorkspacePanel>
-      ) : null}
 
       <Modal
         open={Boolean(pendingAction)}
@@ -396,6 +381,7 @@ function BulkAcademicActionsWorkspace({
           </div>
         }
       >
+        {queueError ? <p role="alert" className="mb-3 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{queueError}</p> : null}
         {pendingAction?.requiresReason ? (
           <label className="block text-sm font-semibold text-text-soft">
             <span className="mb-1.5 block">Reason</span>

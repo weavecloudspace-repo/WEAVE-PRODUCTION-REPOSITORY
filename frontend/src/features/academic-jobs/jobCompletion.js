@@ -1,34 +1,62 @@
-export const JOB_FEEDBACK_TOAST = { duration: 5000, jobFeedback: true };
+import { jobLabel } from "./jobDisplay.js";
 
-// Treat the workspaces and their job histories as already in context.
-export function isJobWorkspace(pathname, job) {
-  const path = pathname.replace(/\/+$/, "");
-  if (job.kind === "import") return path === "/admin/imports" || path.startsWith("/admin/imports/");
-  const workspace = job.kind.startsWith("report.") ? "report-cards" : "results";
-  const base = `/admin/academic/${workspace}`;
-  return path === base || path === `${base}/jobs`;
+const terminal = new Set(["completed", "failed", "partially_completed", "cancelled"]);
+export const isJobOutcome = (job) => Boolean(job?.id) && terminal.has(job.status);
+
+const endedAt = (job) => Date.parse(job.finished_at || job.completed_at || job.updated_at || "");
+
+export function latestJobOutcome(previous, incoming) {
+  if (!isJobOutcome(incoming)) return previous;
+  if (previous) {
+    const current = previous.job;
+    const oldTime = endedAt(current);
+    const newTime = endedAt(incoming);
+    if (Number.isFinite(oldTime) && Number.isFinite(newTime) && newTime < oldTime) return previous;
+    if (current.kind === incoming.kind && current.id === incoming.id && current.status === incoming.status
+      && (oldTime === newTime || (!Number.isFinite(oldTime) && !Number.isFinite(newTime)))) return previous;
+  }
+  return { job: incoming, dismissed: false };
 }
 
+const results = {
+  "result.reopen": "Results reopened",
+  "report.generate": "Report card generation finished",
+  "report.publish": "Report card publishing finished",
+  "report.archive": "Report card archiving finished",
+  "report.reopen": "Report card reopening finished",
+};
+const transitions = {
+  submitted: "Result submission finished",
+  approved: "Result approval finished",
+  locked: "Result locking finished",
+};
+
+const count = (value) => Math.max(0, Number(value) || 0);
+
 export function completionCopy(job) {
-  const count = (value) => Math.max(0, Number(value) || 0);
+  const scope = job.class_name || job.class_label;
+  if (["failed", "cancelled"].includes(job.status)) {
+    const detail = [scope, "Open the job for details."].filter(Boolean).join(" · ");
+    return {
+      title: job.status === "cancelled" ? `Cancelled: ${jobLabel(job)}` : `Couldn’t finish: ${jobLabel(job)}`,
+      detail,
+      tone: "warning",
+    };
+  }
   if (job.kind === "import") {
     const imported = count(job.successful_rows);
-    return { title: "Bulk import completed", detail: `${imported} ${imported === 1 ? "row" : "rows"} imported.` };
+    const summary = `${imported} ${imported === 1 ? "row" : "rows"} imported`;
+    const partial = job.status === "partially_completed" || count(job.failed_rows) > 0;
+    return partial
+      ? { title: "Bulk import completed with skips", detail: `${summary} · ${count(job.failed_rows)} need attention`, tone: "warning" }
+      : { title: "Bulk import completed", detail: `${summary}.`, tone: "success" };
   }
-  const results = {
-    "result.reopen": "Results reopened",
-    "report.generate": "Report card generation finished",
-    "report.publish": "Report card publishing finished",
-    "report.archive": "Report card archiving finished",
-    "report.reopen": "Report card reopening finished",
+  const action = job.kind === "result.transition" ? transitions[job.target_status] : results[job.kind];
+  const skipped = count(job.skipped);
+  const summary = `${count(job.processed)} succeeded · ${skipped} skipped`;
+  return {
+    title: skipped ? `${action || "Job completed"} with skips` : (action || "Academic job completed"),
+    detail: [scope, summary].filter(Boolean).join(" · "),
+    tone: skipped ? "warning" : "success",
   };
-  const transitions = {
-    submitted: "Result submission finished",
-    approved: "Result approval finished",
-    locked: "Result locking finished",
-  };
-  const title = job.kind === "result.transition" ? transitions[job.target_status] : results[job.kind];
-  const summary = `${count(job.processed)} succeeded · ${count(job.skipped)} skipped`;
-  const scope = job.class_name || job.class_label;
-  return { title: title || "Academic job completed", detail: [scope, summary].filter(Boolean).join(" · ") };
 }

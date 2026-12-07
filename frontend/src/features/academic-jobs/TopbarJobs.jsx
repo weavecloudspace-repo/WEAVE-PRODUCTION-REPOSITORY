@@ -1,13 +1,12 @@
-import { Check, ChevronRight, Layers, X } from "lucide-react";
+import { Check, ChevronRight, Layers, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import Dropdown from "../../components/ui/Dropdown";
-import { useToast } from "../../hooks/useToast";
 import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
 import { bulkImportService } from "../../services/bulkImport.service";
 import JobCompletionNotice from "./JobCompletionNotice";
-import { completionCopy, isJobWorkspace, JOB_FEEDBACK_TOAST } from "./jobCompletion";
+import { completionCopy, isJobOutcome, latestJobOutcome } from "./jobCompletion";
 import JobProgress, { JobStatus } from "./JobProgress";
 import { importJobForDisplay, isActiveJob, jobLabel, jobPath } from "./jobDisplay";
 import { waitForJobAcknowledgements, waitForJobPresentation } from "./jobPresentation";
@@ -32,31 +31,13 @@ export default function TopbarJobs({ academic, imports }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [open, setOpen] = useState(false);
   const [checkingCount, setCheckingCount] = useState(0);
-  const [inlineCompletion, setInlineCompletion] = useState(null);
-  const [completions, setCompletions] = useState([]);
+  const [latest, setLatest] = useState(null);
   const anchorRef = useRef(null);
-  const { pathname } = useLocation();
-  const { showSuccess, showWarning } = useToast();
-  const completion = completions[0];
-  const buttonCompletion = completion || inlineCompletion;
-  const dismissCompletion = useCallback(() => setCompletions((current) => current.slice(1)), []);
-  const showCompletion = useEffectEvent((job) => {
-    if (isJobWorkspace(pathname, job)) {
-      const { title, detail } = completionCopy(job);
-      showSuccess(`${title}. ${detail}`, JOB_FEEDBACK_TOAST);
-      setInlineCompletion(job);
-      return;
-    }
-    setCompletions((current) => [...current, job]);
-  });
-
-  // Even an instant completion gets a brief, truthful checked state instead
-  // of flashing the active count and immediately removing the button.
-  useEffect(() => {
-    if (!inlineCompletion) return;
-    const timeout = window.setTimeout(() => setInlineCompletion(null), 1200);
-    return () => window.clearTimeout(timeout);
-  }, [inlineCompletion]);
+  const completion = latest?.dismissed ? null : latest?.job;
+  const dismissCompletion = useCallback((job) => {
+    setLatest((current) => current?.job === job ? { ...current, dismissed: true } : current);
+  }, []);
+  const showCompletion = useEffectEvent((job) => setLatest((current) => latestJobOutcome(current, job)));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,10 +50,10 @@ export default function TopbarJobs({ academic, imports }) {
     // The active list cannot include a terminal job. Verify it by ID once
     // before announcing it, even when duplicate realtime signals arrive.
     const checking = new Set();
-    const completed = new Set();
+    const seen = new Map();
     const checkTerminal = (id, isImport = false) => {
       const key = `${isImport ? "import" : "academic"}:${id}`;
-      if (checking.has(key) || completed.has(key)) return;
+      if (checking.has(key)) return;
       checking.add(key);
       setCheckingCount(checking.size);
       const detail = isImport
@@ -81,14 +62,11 @@ export default function TopbarJobs({ academic, imports }) {
       detail.then(async (current) => {
         const hold = waitForJobPresentation([current], signal);
         if (hold) await hold;
-        if (signal.aborted) return;
-        if (current?.status === "completed") {
-          completed.add(key);
-          showCompletion(isImport ? { ...current, kind: "import" } : current);
-        } else if (current?.status === "failed" || (isImport && current?.status === "partially_completed")) {
-          if (isImport) showWarning("Bulk import needs attention. Open Import History for details.", JOB_FEEDBACK_TOAST);
-          else showWarning(`${jobLabel(current)} failed. Open its Jobs page for details.`, JOB_FEEDBACK_TOAST);
-        }
+        if (signal.aborted || !isJobOutcome(current)) return;
+        const statusKey = `${current.status}:${current.finished_at || current.completed_at || current.updated_at || current.attempt || ""}`;
+        if (seen.get(key) === statusKey) return;
+        seen.set(key, statusKey);
+        showCompletion(isImport ? { ...current, kind: "import" } : current);
       }).catch(() => {}).finally(() => {
         checking.delete(key);
         if (!signal.aborted) setCheckingCount(checking.size);
@@ -160,7 +138,7 @@ export default function TopbarJobs({ academic, imports }) {
       setReconnecting(["disconnected", "error", "unavailable"].includes(status));
     }, (message) => {
       // A short import can finish before its first active-list refresh.
-      if (imports && message?.type === "bulk_import.completed" && message.data?.job_id) {
+      if (imports && ["bulk_import.completed", "bulk_import.partially_completed", "bulk_import.failed", "bulk_import.cancelled"].includes(message?.type) && message.data?.job_id) {
         checkTerminal(message.data.job_id, true);
       }
     });
@@ -170,9 +148,9 @@ export default function TopbarJobs({ academic, imports }) {
       window.removeEventListener(ACADEMIC_JOBS_CHANGED, seedAcknowledgedJob);
       stop();
     };
-  }, [academic, imports, showWarning]);
+  }, [academic, imports]);
 
-  if (!jobs.length && !buttonCompletion && !checkingCount) return null;
+  if (!jobs.length && !completion && !checkingCount) return null;
 
   return (
     <div ref={anchorRef} data-job-motion="button" className="shrink-0">
@@ -210,6 +188,9 @@ export default function TopbarJobs({ academic, imports }) {
               <X aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
+          {completion && open ? (
+            <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} inline />
+          ) : null}
           <ul className="max-h-[50dvh] divide-y divide-border overflow-y-auto">
             {jobs.map((job) => (
               <li key={`${job.kind}:${job.id}`}>
@@ -231,18 +212,19 @@ export default function TopbarJobs({ academic, imports }) {
           </ul>
         </Dropdown>
       ) : completion ? (
-        <Link to={jobPath(completion)} onClick={dismissCompletion} aria-label="View completed job" className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted hover:bg-header-hover hover:text-header-text sm:px-3">
+        <Link to={jobPath(completion)} onClick={() => dismissCompletion(completion)} aria-label="View latest finished job" className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted hover:bg-header-hover hover:text-header-text sm:px-3">
           <Layers aria-hidden="true" className="h-4 w-4" />
-          <Check aria-hidden="true" data-job-motion="button" className="h-3.5 w-3.5 text-success" />
+          {completionCopy(completion).tone === "warning"
+            ? <TriangleAlert aria-hidden="true" data-job-motion="button" className="h-3.5 w-3.5 text-warning" />
+            : <Check aria-hidden="true" data-job-motion="button" className="h-3.5 w-3.5 text-success" />}
         </Link>
       ) : (
-        <span aria-hidden="true" data-job-motion={inlineCompletion ? "button-completed" : undefined} className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted sm:px-3">
+        <span aria-hidden="true" className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted sm:px-3">
           <Layers className="h-4 w-4" />
-          {inlineCompletion ? <Check data-job-motion="button" className="h-3.5 w-3.5 text-success" /> : null}
         </span>
       )}
       {completion && !open ? (
-        <JobCompletionNotice key={`${completion.kind}:${completion.id}`} anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} />
+        <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} />
       ) : null}
     </div>
   );
