@@ -1,5 +1,6 @@
 """Query budgets and semantics for teacher comment dashboard reads."""
 
+from collections import namedtuple
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -14,6 +15,9 @@ from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.comment_models import TeacherCommentStatus
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.comment_summary_service import TeacherCommentSummaryService
+
+
+RosterRow = namedtuple("RosterRow", "enrollment student has_admin_override")
 
 
 class Rows(list):
@@ -108,8 +112,12 @@ async def test_warm_roster_uses_one_template_query_and_keeps_suggestions(monkeyp
         for i in range(size)
     ]
     pairs = [
-        (SimpleNamespace(id=uuid4(), student_id=student.id, class_id=class_id), student)
-        for student in students
+        RosterRow(
+            SimpleNamespace(id=uuid4(), student_id=student.id, class_id=class_id),
+            student,
+            index == 0,
+        )
+        for index, student in enumerate(students)
     ]
     get_many = AsyncMock(
         return_value={
@@ -157,6 +165,10 @@ async def test_warm_roster_uses_one_template_query_and_keeps_suggestions(monkeyp
     )
     assert len(result.items) == size
     assert all(item.suggested_template.id == template.id for item in result.items)
+    assert [item.has_admin_override for item in result.items] == [True] + [False] * (size - 1)
+    roster_stmt = db.execute.await_args_list[1].args[0]
+    assert "EXISTS" in str(roster_stmt.compile(dialect=postgresql.dialect()))
+    assert "teacher_comment_overrides" in str(roster_stmt)
     assert all(
         item.overall_grade is None and item.average == Decimal("75") for item in result.items
     )

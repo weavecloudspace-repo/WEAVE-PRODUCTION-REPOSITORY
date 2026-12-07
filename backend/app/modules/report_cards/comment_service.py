@@ -69,6 +69,7 @@ class TeacherCommentReadState:
     snapshot: StudentResultReadiness
     comment: StudentTermTeacherComment | None
     student: Student | None = None
+    has_admin_override: bool = False
 
     @property
     def ready(self) -> bool:
@@ -760,8 +761,26 @@ class ReportCommentService:
         if not class_ids:
             return []
         tenant_id = teacher.tenant_id
+        # Match the same enrollment, class and academic period as the report's
+        # effective override. The teacher sees only whether it exists, not audit text.
+        has_admin_override = (
+            select(TeacherCommentOverride.id)
+            .where(
+                TeacherCommentOverride.tenant_id == tenant_id,
+                TeacherCommentOverride.student_id == StudentEnrollment.student_id,
+                TeacherCommentOverride.student_enrollment_id == StudentEnrollment.id,
+                TeacherCommentOverride.class_id == StudentEnrollment.class_id,
+                TeacherCommentOverride.academic_session_id == academic_session_id,
+                TeacherCommentOverride.academic_term_id == academic_term_id,
+            )
+            .correlate(StudentEnrollment)
+            .exists()
+            .label("has_admin_override")
+        )
         statement = (
-            select(StudentEnrollment, Student) if include_student else select(StudentEnrollment)
+            select(StudentEnrollment, Student, has_admin_override)
+            if include_student
+            else select(StudentEnrollment)
         )
         rows = (
             await db.execute(
@@ -831,6 +850,7 @@ class ReportCommentService:
                 snapshot=snapshot,
                 comment=comment,
                 student=row[1] if include_student else None,
+                has_admin_override=bool(row.has_admin_override) if include_student else False,
             )
             if state.stale_submission:
                 stale.append(len(states))
@@ -1026,6 +1046,7 @@ class ReportCommentService:
                     if state.comment
                     else None,
                     comment_status=state.status,
+                    has_admin_override=state.has_admin_override,
                     suggested_template=suggestions.get(score) if score is not None else None,
                 )
             )
