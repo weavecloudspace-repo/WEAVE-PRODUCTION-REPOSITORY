@@ -4,12 +4,14 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy import and_, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config.database import AsyncSessionLocal
 from app.config.logging import get_logger
+from app.config.sentry import capture_exception
 from app.config.settings import settings
 from app.core.cache.events import flush_cache_invalidation_events
 from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
@@ -26,6 +28,7 @@ from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.scheduling import dispatch_priority, unfinished_predecessor
 from app.modules.realtime.publisher import RealtimePublisher
 from app.modules.student_academics.write_guard import ensure_academic_write_window
+from app.modules.subscriptions.subscription_enums import FeatureCode
 from app.modules.teachers.models import TeacherMembership
 from app.modules.tenant_admins.models import TenantAdmin
 from app.shared.mixins import utc_now
@@ -299,16 +302,34 @@ async def process_academic_job(
             await _wake_next_schools(ctx)
         return
     except Exception as exc:
-        logger.error(
-            "Academic job chunk failed",
-            extra={"job_id": job_id, "error_type": type(exc).__name__},
+        entitlement_denied = (
+            isinstance(exc, HTTPException)
+            and exc.status_code == status.HTTP_403_FORBIDDEN
+            and isinstance(exc.detail, dict)
+            and exc.detail.get("feature") == FeatureCode.BULK_ACADEMIC_OPERATIONS.value
         )
+        if entitlement_denied:
+            message = "Bulk academic operations are not available on your current plan."
+        else:
+            message = "The job could not finish. Retry to resume the remaining records."
+            logger.error(
+                "Academic job chunk failed",
+                extra={"job_id": job_id, "error_type": type(exc).__name__},
+            )
+            # Raw exception strings or chained exceptions can embed SQL and
+            # academic data. Report the stack, never the original exception.
+            capture_exception(
+                RuntimeError("Unexpected academic job chunk failure").with_traceback(
+                    exc.__traceback__
+                ),
+                tags={"operation": "academic_job_chunk", "error_type": type(exc).__name__},
+            )
         failed = await _mark_failed(
             tenant,
             job,
             revision,
-            message="The job could not finish. Retry to resume the remaining records.",
-            retryable=True,
+            message=message,
+            retryable=not entitlement_denied,
         )
         if failed:
             await _wake_next_schools(ctx)
