@@ -44,16 +44,7 @@ export function buildResultLedgerQuery({
   const sourceExamId = optionalUuid(filters.sourceExamId, "exam");
   const academicSessionId = optionalUuid(filters.academicSessionId, "academic session");
   const academicTermId = optionalUuid(filters.academicTermId, "academic term");
-  const academicLevelId = optionalUuid(
-    filters.academicLevelId || filters.subjectLevelId,
-    "academic level",
-  );
-  if (
-    filters.academicLevelId && filters.subjectLevelId &&
-    filters.academicLevelId !== filters.subjectLevelId
-  ) {
-    throw new ResultLedgerFilterError("Choose a subject from the selected academic level.");
-  }
+  const academicLevelId = optionalUuid(filters.academicLevelId, "academic level");
   const curriculumSubjectId = optionalUuid(filters.curriculumSubjectId, "subject");
   const assessmentComponentId = optionalUuid(
     filters.assessmentComponentId,
@@ -84,16 +75,6 @@ export function buildResultLedgerQuery({
   }
 
   return query;
-}
-
-export function subjectOptionsForLevel(options, levelId) {
-  return options
-    .filter((option) => !levelId || option.academic_level_id === levelId)
-    .map((option) => ({
-      ...option,
-      key: `${option.id}:${option.academic_level_id}`,
-      displayLabel: levelId ? option.label : `${option.label} · ${option.academic_level_label}`,
-    }));
 }
 
 export function summarizeResultBatches(items = [], total = 0) {

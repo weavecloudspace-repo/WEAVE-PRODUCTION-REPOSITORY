@@ -32,7 +32,6 @@ import {
   RESULT_ITEM_OUTCOMES,
   ResultLedgerFilterError,
   summarizeResultBatches,
-  subjectOptionsForLevel,
 } from "./resultLedger";
 
 const PAGE_SIZE = 25;
@@ -41,9 +40,6 @@ const ITEM_PAGE_SIZE = 50;
 const EMPTY_FILTERS = {
   status: "",
   sourceExamId: "",
-  sourceExamLabel: "",
-  subjectLevelId: "",
-  subjectLabel: "",
   ingestionReference: "",
   academicSessionId: "",
   academicTermId: "",
@@ -65,7 +61,6 @@ const EMPTY_FILTER_OPTIONS = {
   assessmentComponents: [],
   servers: [],
   statuses: [],
-  subjectLevels: [],
 };
 
 const BATCH_STATUS_META = {
@@ -173,7 +168,6 @@ const normalizeFilterOptions = (response) => {
       ["id", "academic_level_id"],
       ["name", "academic_level_name", "label"],
     ),
-    subjectLevels: Array.isArray(provided.subject_levels) ? provided.subject_levels : [],
     subjects: normalizeOptions(
       provided.subjects,
       ["id", "curriculum_subject_id"],
@@ -318,22 +312,6 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
   const [filterOptions, setFilterOptions] = useState(EMPTY_FILTER_OPTIONS);
   const [filterOptionsLoading, setFilterOptionsLoading] = useState(false);
   const [filterOptionsError, setFilterOptionsError] = useState("");
-  const [examQuery, setExamQuery] = useState("");
-  const [examSearch, setExamSearch] = useState({ loading: false, options: [], error: "" });
-  const {
-    tenantId, academicSessionId, academicTermId, academicLevelId,
-    curriculumSubjectId, subjectLevelId, assessmentComponentId, sourceExamId,
-  } = filters;
-  const scope = useMemo(() => ({
-    ...(isSuperadmin ? { tenant_id: tenantId } : {}),
-    academic_session_id: academicSessionId || undefined,
-    academic_term_id: academicTermId || undefined,
-    academic_level_id: academicLevelId || undefined,
-  }), [isSuperadmin, tenantId, academicSessionId, academicTermId, academicLevelId]);
-  const subjectChoices = useMemo(
-    () => subjectOptionsForLevel(filterOptions.subjectLevels, academicLevelId),
-    [filterOptions.subjectLevels, academicLevelId],
-  );
   const [selectedBatchId, setSelectedBatchId] = useState("");
   const [batchDetail, setBatchDetail] = useState(null);
   const [detailItems, setDetailItems] = useState([]);
@@ -352,11 +330,13 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
             list: cbtResultLedgerService.listSuperadminBatches,
             get: cbtResultLedgerService.getSuperadminBatch,
             listItems: cbtResultLedgerService.listSuperadminBatchItems,
+            filterOptions: cbtResultLedgerService.getFilterOptions,
           }
         : {
             list: cbtResultLedgerService.listTenantBatches,
             get: cbtResultLedgerService.getTenantBatch,
             listItems: cbtResultLedgerService.listTenantBatchItems,
+            filterOptions: cbtResultLedgerService.getFilterOptions,
           },
     [isSuperadmin],
   );
@@ -436,71 +416,35 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
   }, [isSuperadmin]);
 
   useEffect(() => {
-    if (isSuperadmin && !tenantId) return undefined;
-    const controller = new AbortController();
+    if (isSuperadmin && !filters.tenantId) return undefined;
+    let active = true;
     const loadFilterOptions = async () => {
       setFilterOptionsLoading(true);
       setFilterOptionsError("");
       try {
-        const response = await cbtResultLedgerService.getScopedFilterOptions(
-          role, scope, { signal: controller.signal },
+        const response = await roleApi.filterOptions(
+          isSuperadmin ? { tenant_id: filters.tenantId } : {},
         );
-        if (controller.signal.aborted) return;
-        const options = normalizeFilterOptions(response);
-        setFilterOptions(options);
-        setFilters((current) => {
-          const choices = subjectOptionsForLevel(options.subjectLevels, academicLevelId);
-          if (!current.curriculumSubjectId || choices.some((option) =>
-            option.id === current.curriculumSubjectId &&
-            option.academic_level_id === current.subjectLevelId
-          )) return current;
-          return { ...current, curriculumSubjectId: "", subjectLevelId: "", subjectLabel: "" };
-        });
+        if (active) setFilterOptions(normalizeFilterOptions(response));
       } catch (requestError) {
-        if (controller.signal.aborted) return;
+        if (!active) return;
         setFilterOptions(EMPTY_FILTER_OPTIONS);
         setFilterOptionsError(
-          getErrorMessage(requestError, "Could not load academic filter choices. Status and date filters remain available."),
+          getErrorMessage(
+            requestError,
+            "Audit filter choices are temporarily unavailable. Status and date filters remain available.",
+          ),
         );
       } finally {
-        if (!controller.signal.aborted) setFilterOptionsLoading(false);
+        if (active) setFilterOptionsLoading(false);
       }
     };
     const timeoutId = window.setTimeout(loadFilterOptions, 0);
     return () => {
-      controller.abort();
+      active = false;
       window.clearTimeout(timeoutId);
     };
-  }, [academicLevelId, isSuperadmin, tenantId, role, scope]);
-
-  useEffect(() => {
-    const q = examQuery.trim();
-    if (sourceExamId || q.length < 2 || (isSuperadmin && !tenantId)) return undefined;
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(async () => {
-      setExamSearch({ loading: true, options: [], error: "" });
-      try {
-        const response = await cbtResultLedgerService.searchExams(role, {
-          ...scope,
-          academic_level_id: academicLevelId || subjectLevelId || undefined,
-          curriculum_subject_id: curriculumSubjectId || undefined,
-          assessment_component_id: assessmentComponentId || undefined,
-          q,
-        }, { signal: controller.signal });
-        if (!controller.signal.aborted) {
-          setExamSearch({ loading: false, options: Array.isArray(response) ? response : [], error: "" });
-        }
-      } catch (requestError) {
-        if (!controller.signal.aborted) {
-          setExamSearch({ loading: false, options: [], error: getErrorMessage(requestError, "Could not search exams.") });
-        }
-      }
-    }, 250);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timeoutId);
-    };
-  }, [examQuery, sourceExamId, isSuperadmin, tenantId, role, scope, academicLevelId, subjectLevelId, curriculumSubjectId, assessmentComponentId]);
+  }, [filters.tenantId, isSuperadmin, roleApi]);
 
   const loadDetail = useCallback(
     async (batchRecordId, nextPage = 1, nextOutcome = "") => {
@@ -566,65 +510,20 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
 
   const clearFilters = () => {
     setFilters(EMPTY_FILTERS);
-    setExamQuery("");
-    setExamSearch({ loading: false, options: [], error: "" });
     setAppliedFilters(EMPTY_FILTERS);
-    if (filters.tenantId && isSuperadmin) setFilterOptionsLoading(false);
     setPage(1);
     setError("");
   };
 
-  const resetExam = () => {
-    setExamQuery("");
-    setExamSearch({ loading: false, options: [], error: "" });
-  };
-
-  const updateFilter = (key) => (event) => {
-    const value = event.target.value;
-    const academicScopeChanged = ["academicSessionId", "academicTermId", "academicLevelId", "assessmentComponentId"].includes(key);
-    if (academicScopeChanged) resetExam();
-    if (["academicSessionId", "academicTermId", "academicLevelId"].includes(key)) {
-      setFilterOptionsLoading(true);
-    }
-    setFilters((current) => {
-      const next = { ...current, [key]: value };
-      if (academicScopeChanged) {
-        next.sourceExamId = "";
-        next.sourceExamLabel = "";
-      }
-      if (key === "academicSessionId") next.academicTermId = "";
-      if (key === "academicSessionId" || key === "academicTermId") next.academicLevelId = "";
-      if (key === "academicLevelId" && value && value !== current.subjectLevelId) {
-        next.curriculumSubjectId = "";
-        next.subjectLevelId = "";
-        next.subjectLabel = "";
-      }
-      return next;
-    });
-  };
-
-  const updateSubject = (event) => {
-    const option = subjectChoices.find((choice) => choice.key === event.target.value);
-    resetExam();
-    setFilters((current) => ({
-      ...current,
-      curriculumSubjectId: option?.id || "",
-      subjectLevelId: option?.academic_level_id || "",
-      subjectLabel: option?.displayLabel || "",
-      sourceExamId: "",
-      sourceExamLabel: "",
-    }));
-  };
+  const updateFilter = (key) => (event) =>
+    setFilters((current) => ({ ...current, [key]: event.target.value }));
 
   const updateTenant = (event) => {
-    const nextTenantId = event.target.value;
-    resetExam();
+    const tenantId = event.target.value;
     setFilterOptions(EMPTY_FILTER_OPTIONS);
-    setFilterOptionsLoading(Boolean(nextTenantId));
-    setFilterOptionsError("");
     setFilters((current) => ({
       ...EMPTY_FILTERS,
-      tenantId: nextTenantId,
+      tenantId,
       status: current.status,
       createdFrom: current.createdFrom,
       createdTo: current.createdTo,
@@ -643,9 +542,7 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const detailPageCount = Math.max(1, Math.ceil(detailTotal / ITEM_PAGE_SIZE));
   const summary = summarizeResultBatches(batches, total);
-  const activeFilterCount = Object.entries(appliedFilters).filter(([key, value]) =>
-    value && !["subjectLevelId", "subjectLabel", "sourceExamLabel"].includes(key)
-  ).length;
+  const activeFilterCount = Object.values(appliedFilters).filter(Boolean).length;
   const selectedScopeName = batchDetail
     ? lookupNames.get(
         String(isSuperadmin ? batchDetail.tenant_id : batchDetail.cbt_server_id),
@@ -746,6 +643,18 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
                 </label>
               ) : null}
               <label className="text-xs font-semibold text-text-muted">
+                Exam
+                <select
+                  className="input-base mt-1.5 w-full text-sm"
+                  value={filters.sourceExamId}
+                  onChange={updateFilter("sourceExamId")}
+                  disabled={filterOptionsLoading}
+                >
+                  <option value="">All exams</option>
+                  {filterOptions.exams.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-text-muted">
                 Academic session
                 <select className="input-base mt-1.5 w-full text-sm" value={filters.academicSessionId} onChange={updateFilter("academicSessionId")} disabled={filterOptionsLoading}>
                   <option value="">All sessions</option>
@@ -768,58 +677,11 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
               </label>
               <label className="text-xs font-semibold text-text-muted">
                 Subject
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.curriculumSubjectId ? `${filters.curriculumSubjectId}:${filters.subjectLevelId}` : ""} onChange={updateSubject} disabled={filterOptionsLoading}>
+                <select className="input-base mt-1.5 w-full text-sm" value={filters.curriculumSubjectId} onChange={updateFilter("curriculumSubjectId")} disabled={filterOptionsLoading}>
                   <option value="">All subjects</option>
-                  {subjectChoices.map((option) => <option key={option.key} value={option.key}>{option.displayLabel}</option>)}
+                  {filterOptions.subjects.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
                 </select>
               </label>
-              <div className="text-xs font-semibold text-text-muted">
-                <label htmlFor={filters.sourceExamId ? undefined : "cbt-ledger-exam-search"}>Find an exam</label>
-                {filters.sourceExamId ? (
-                  <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
-                    <span>{filters.sourceExamLabel}</span>
-                    <button type="button" className="text-primary" onClick={() => {
-                      resetExam();
-                      setFilters((current) => ({ ...current, sourceExamId: "", sourceExamLabel: "" }));
-                    }}>Clear exam</button>
-                  </div>
-                ) : (
-                  <input
-                    id="cbt-ledger-exam-search"
-                    type="search"
-                    className="input-base mt-1.5 w-full text-sm"
-                    placeholder="Subject, component, level or date"
-                    maxLength={80}
-                    disabled={(isSuperadmin && !tenantId) || filterOptionsLoading}
-                    value={examQuery}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.preventDefault();
-                    }}
-                    onChange={(event) => {
-                      setExamQuery(event.target.value);
-                      setExamSearch({ loading: event.target.value.trim().length >= 2, options: [], error: "" });
-                    }}
-                  />
-                )}
-                {!filters.sourceExamId && examQuery.trim().length >= 2 ? (
-                  <div className="mt-1.5" aria-live="polite">
-                    {examSearch.loading ? <p>Searching exams…</p> : examSearch.error ? (
-                      <p className="text-error">{examSearch.error}</p>
-                    ) : examSearch.options.length ? (
-                      <ul className="max-h-52 overflow-y-auto rounded-lg border border-border">
-                        {examSearch.options.map((option) => (
-                          <li key={option.id}>
-                            <button type="button" className="block w-full px-3 py-2 text-left hover:bg-surface-muted focus-visible:underline" onClick={() => {
-                              resetExam();
-                              setFilters((current) => ({ ...current, sourceExamId: option.id, sourceExamLabel: option.label }));
-                            }}>{option.label}</button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : <p>No matching exams.</p>}
-                  </div>
-                ) : null}
-              </div>
               <label className="text-xs font-semibold text-text-muted">
                 Assessment component
                 <select className="input-base mt-1.5 w-full text-sm" value={filters.assessmentComponentId} onChange={updateFilter("assessmentComponentId")} disabled={filterOptionsLoading}>
@@ -836,9 +698,9 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
               </label>
               <label className="text-xs font-semibold text-text-muted">
                 Status
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.status} onChange={updateFilter("status")}>
+                <select className="input-base mt-1.5 w-full text-sm" value={filters.status} onChange={updateFilter("status")} disabled={filterOptionsLoading}>
                   <option value="">All statuses</option>
-                  {Object.keys(BATCH_STATUS_META).map((status) => <option key={status} value={status}>{humanize(status)}</option>)}
+                  {filterOptions.statuses.map((status) => <option key={status} value={status}>{humanize(status)}</option>)}
                 </select>
               </label>
               <label className="text-xs font-semibold text-text-muted">
@@ -860,7 +722,7 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
                 ) : null}
                 <div className="flex flex-wrap justify-end gap-2 border-t border-border/70 pt-4">
                   <Button type="button" variant="ghost" onClick={clearFilters} disabled={loading}>Clear</Button>
-                  <Button type="submit" disabled={loading || filterOptionsLoading}>
+                  <Button type="submit" disabled={loading}>
                     <Search className="h-4 w-4" />
                     Apply filters
                   </Button>
@@ -870,11 +732,6 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
           </form>
         </Card>
 
-        {appliedFilters.subjectLabel || appliedFilters.sourceExamLabel ? (
-          <p className="text-sm text-text-muted">
-            {[appliedFilters.subjectLabel, appliedFilters.sourceExamLabel].filter(Boolean).join(" / ")}
-          </p>
-        ) : null}
         {lookupError ? (
           <div className="rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning">{lookupError}</div>
         ) : null}
