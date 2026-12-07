@@ -10,6 +10,7 @@ import {
   formatAssessmentCell,
 } from "../../utils/assessmentMatrix.js";
 import { reportCardIdentity } from "../../utils/reportCardIdentity.js";
+import { formatScoreWithMaximum, reportLineMaximum } from "../../utils/scoreDisplay.js";
 import { reportImageUrl } from "./reportImageUrl.js";
 import { isReportImage } from "../../utils/reportCardImages.js";
 import { reportCardService } from "../../services/reportCardService.js";
@@ -116,7 +117,7 @@ function AssessmentTable({ columns, rows, continuation }) {
                 {formatAssessmentCell(cell)}
               </td>
             ))}
-            <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{cleanText(line.total_score, "—")}</td>
+            <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{formatScoreWithMaximum(line.total_score, reportLineMaximum(line))}</td>
             <td className="px-3 py-2 text-center">{cleanText(line.grade, "—")}</td>
             <td className="break-words px-3 py-2">{cleanText(line.remark, "—")}</td>
           </tr>

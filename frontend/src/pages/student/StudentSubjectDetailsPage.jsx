@@ -2,7 +2,6 @@ import { ArrowLeft, BookOpen, ClipboardList, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import DashboardLayout from "../../components/layout/DashboardLayout";
-import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
 import EmptyState from "../../components/shared/EmptyState";
 import LoadingState from "../../components/shared/LoadingState";
 import Badge from "../../components/ui/Badge";
@@ -12,7 +11,7 @@ import { getErrorMessage } from "../../services/api";
 import { invalidateDashboardSessionCache } from "../../services/dashboardSessionCache";
 import { realtimeClient } from "../../services/realtimeClient";
 import { cleanText } from "../../utils/academicDashboard";
-import { formatAssessmentCell } from "../../utils/assessmentMatrix";
+import { buildAssessmentMatrix, formatAssessmentCell } from "../../utils/assessmentMatrix";
 import { cn } from "../../utils/cn";
 import StudentSubjectTma from "../../features/tma/student/StudentSubjectTma";
 import {
@@ -34,16 +33,16 @@ function renderStudentAssessment(cell) {
 
   return (
     <>
-      <span className="whitespace-nowrap font-semibold">{formatAssessmentCell(cell)}</span>
+      <span className="break-words font-semibold">{formatAssessmentCell(cell)}</span>
       {validPercentage ? (
         <span className="mt-1 block text-xs text-text-muted">{((score / maximum) * 100).toFixed(1)}%</span>
       ) : null}
       {showHybridParts ? (
         <>
-          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+          <span className="mt-1 block break-words text-xs text-text-muted">
             CBT: {formatAssessmentCell({ score: component.cbt_score, maximum: component.cbt_maximum_score })}
           </span>
-          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+          <span className="mt-1 block break-words text-xs text-text-muted">
             Theory: {hasValue(component.theory_score)
               ? formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })
               : "Awaiting marks"}
@@ -115,6 +114,8 @@ function StudentSubjectDetailsPage() {
     ? [result.class_name, result.class_arm].filter(Boolean).join(" ")
     : "No class assigned";
   const components = result?.components || [];
+  const assessmentMatrix = buildAssessmentMatrix(result ? [result] : []);
+  const assessmentCells = assessmentMatrix.rows[0]?.cells || [];
   const scoredComponents = components.filter((component) =>
     hasValue(component.score),
   ).length;
@@ -230,14 +231,22 @@ function StudentSubjectDetailsPage() {
                   </div>
                   {components.length ? (
                     <>
-                      <AssessmentResultTable
-                        lines={[result]}
-                        caption={`Assessment scores for ${result.subject_name}`}
-                        renderCell={renderStudentAssessment}
-                        trailingColumns={[
-                          { label: "Total", render: (item) => formatAssessmentCell({ score: item.total_score, maximum: item.maximum_score }) },
-                        ]}
-                      />
+                      <dl aria-label={`Assessment scores for ${result.subject_name}`} className="divide-y divide-border/70">
+                        {assessmentMatrix.columns.map(({ key, label }, index) => (
+                          <div key={key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 px-5 py-4 sm:px-6">
+                            <dt className="break-words text-sm font-semibold text-text">{label}</dt>
+                            <dd className="min-w-0 break-words text-right text-sm tabular-nums text-text">
+                              {renderStudentAssessment(assessmentCells[index])}
+                            </dd>
+                          </div>
+                        ))}
+                        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 bg-surface-muted/50 px-5 py-4 text-sm font-semibold text-text sm:px-6">
+                          <dt>Total</dt>
+                          <dd className="break-words text-right tabular-nums">
+                            {formatAssessmentCell({ score: result.total_score, maximum: result.maximum_score })}
+                          </dd>
+                        </div>
+                      </dl>
                       <p className="border-t border-border/70 px-5 py-4 text-xs leading-5 text-text-muted">
                         {scoredComponents} of {components.length} assessments
                         have recorded marks. An unrecorded mark is shown as —.
