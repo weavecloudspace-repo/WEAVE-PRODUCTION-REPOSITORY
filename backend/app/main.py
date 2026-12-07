@@ -62,6 +62,7 @@ from app.modules.communications.router import (
     tenant_admin_notice_router,
 )
 from app.modules.email_outbox.router import router as email_outbox_router
+from app.modules.job_outcomes.router import router as job_outcomes_router
 from app.modules.legal_compliance.router import router as legal_compliance_router
 from app.modules.media.router import router as media_router
 from app.modules.metrics.events import register_metrics_cache_invalidation_events
@@ -355,6 +356,7 @@ def create_app() -> FastAPI:
         dependencies=admin_write_guard,
     )
     app.include_router(academic_jobs_router, prefix=API_V1_PREFIX)
+    app.include_router(job_outcomes_router, prefix=API_V1_PREFIX)
     app.include_router(fixed_report_card_router, prefix=API_V1_PREFIX)
     app.include_router(
         bulk_report_card_router,

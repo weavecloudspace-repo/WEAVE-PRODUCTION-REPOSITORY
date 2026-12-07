@@ -218,6 +218,7 @@ class BulkImportLiveService:
                 "confirmation_required": False,
                 "confirmed_at": now.isoformat(),
                 "queued_at": now.isoformat(),
+                "outcome_actor_id": str(actor.id),
                 "live_progress": True,
                 # Keep the legacy flag false for workers draining during rollout.
                 "notify_on_completion": False,
@@ -339,6 +340,7 @@ class BulkImportLiveService:
         retry_attempt = int(metadata_json.get("retry_attempt") or 0) + 1
         metadata_json["retry_attempt"] = retry_attempt
         metadata_json["retry_requested_at"] = utc_now().isoformat()
+        metadata_json["outcome_actor_id"] = str(actor.id)
         metadata_json.pop("background_import_started_at", None)
         await ImportJobRepository.update_job(
             db=db,

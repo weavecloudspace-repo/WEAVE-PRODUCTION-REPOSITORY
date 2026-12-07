@@ -14,6 +14,7 @@ import app.modules.cbt.sync.models
 import app.modules.classes.models
 import app.modules.email_outbox.models
 import app.modules.finance.models
+import app.modules.job_outcomes.models
 import app.modules.legal_compliance.models
 import app.modules.media.models
 import app.modules.parents.models

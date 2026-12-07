@@ -1,6 +1,6 @@
 import { Check, Inbox, MailOpen, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import EmptyState from "../../components/shared/EmptyState";
@@ -14,6 +14,8 @@ import {
   inboxService,
 } from "../../services/communicationService";
 import { realtimeClient } from "../../services/realtimeClient";
+import { NOTIFICATION_QUERY_KEY } from "../../utils/notificationDeepLink";
+import NotificationInboxDetail from "./NotificationInboxDetail";
 
 const INBOX_PAGE_SIZE = 20;
 
@@ -27,6 +29,8 @@ function formatTimestamp(value) {
 
 export default function CommunicationInboxPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedNotification = searchParams.get(NOTIFICATION_QUERY_KEY);
   const [items, setItems] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -98,6 +102,19 @@ export default function CommunicationInboxPage() {
     } catch (err) {
       setError(getErrorMessage(err, "Could not delete this notification."));
     }
+  };
+
+  const closeDetail = () => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete(NOTIFICATION_QUERY_KEY);
+      return next;
+    }, { replace: true });
+  };
+
+  const refreshAfterDetailRead = () => {
+    emitNotificationsChanged();
+    load();
   };
 
   const pageCount = Math.max(1, Math.ceil(total / INBOX_PAGE_SIZE));
@@ -222,6 +239,14 @@ export default function CommunicationInboxPage() {
           </div>
         </div>
       </section>
+      {selectedNotification !== null ? (
+        <NotificationInboxDetail
+          key={selectedNotification}
+          id={selectedNotification}
+          onClose={closeDetail}
+          onRead={refreshAfterDetailRead}
+        />
+      ) : null}
     </DashboardLayout>
   );
 }
