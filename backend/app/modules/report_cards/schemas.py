@@ -167,6 +167,17 @@ class ReportCardClassOverviewResponse(OutputBase):
     limit: int
 
 
+class AdminBroadsheetRow(ReportCardClassOverviewRow):
+    class_id: uuid.UUID
+    class_name: str
+    passport_photo_url: str | None = None
+
+
+class AdminBroadsheetResponse(OutputBase):
+    items: list[AdminBroadsheetRow]
+    total: int
+
+
 class ReportCardBulkGenerateResponse(OutputBase):
     generated: list[ReportCardResponse]
     skipped: list[dict]

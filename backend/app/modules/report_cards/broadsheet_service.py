@@ -41,6 +41,7 @@ from app.modules.student_academics.models import (
 from app.modules.students.models import Student, StudentEnrollment
 from app.modules.subjects.models import Subject
 from app.modules.teachers.models import TeacherMembership
+from app.modules.tenant_admins.models import TenantAdmin
 
 
 logger = get_logger(__name__)
@@ -120,16 +121,22 @@ class TeacherBroadsheetService:
         return period
 
     @staticmethod
-    def _scope_students(*, teacher: TeacherMembership, class_id: UUID, academic_session_id: UUID):
-        # Repeat live class/tenant authorization on the query returning student data.
-        tenant_id = teacher.tenant_id
-        return (
+    def _scope_students(
+        *,
+        tenant_id: UUID,
+        academic_session_id: UUID,
+        class_id: UUID | None = None,
+        teacher: TeacherMembership | None = None,
+    ):
+        query = (
             select(
                 Student.id.label("student_id"),
                 Student.first_name,
                 Student.last_name,
                 Student.admission_number,
                 Student.passport_photo_url,
+                ClassRoom.id.label("class_id"),
+                AcademicLevel.id.label("level_id"),
                 AcademicLevel.name.label("level_name"),
                 ArmLabel.label.label("arm_label"),
             )
@@ -141,23 +148,23 @@ class TeacherBroadsheetService:
             .where(
                 StudentEnrollment.tenant_id == tenant_id,
                 StudentEnrollment.academic_session_id == academic_session_id,
-                StudentEnrollment.class_id == class_id,
                 StudentEnrollment.is_current.is_(True),
-                StudentEnrollment.started_on <= func.current_date(),
-                (
-                    StudentEnrollment.ended_on.is_(None)
-                    | (StudentEnrollment.ended_on >= func.current_date())
-                ),
                 Student.tenant_id == tenant_id,
                 Student.is_archived.is_(False),
                 ClassRoom.tenant_id == tenant_id,
-                ClassRoom.teacher_membership_id == teacher.id,
-                ClassRoom.is_active.is_(True),
-                ClassRoom.archived_at.is_(None),
                 AcademicLevel.tenant_id == tenant_id,
                 ArmLabel.tenant_id == tenant_id,
             )
         )
+        if class_id is not None:
+            query = query.where(StudentEnrollment.class_id == class_id)
+        if teacher is not None:
+            query = query.where(
+                ClassRoom.teacher_membership_id == teacher.id,
+                ClassRoom.is_active.is_(True),
+                ClassRoom.archived_at.is_(None),
+            )
+        return query
 
     @staticmethod
     def _current_passport_predicates(tenant_id: UUID):
@@ -183,15 +190,58 @@ class TeacherBroadsheetService:
     ) -> TeacherBroadsheetPassportsResponse:
         """Fetch authorized image bytes in a small batch when direct storage links fail."""
         await ReportCommentService._require_class_teacher_capability(db, teacher, class_id=class_id)
-        await TeacherBroadsheetService._period(
+        return await TeacherBroadsheetService._read_passports(
             db,
             tenant_id=teacher.tenant_id,
+            teacher=teacher,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            student_ids=student_ids,
+        )
+
+    @staticmethod
+    async def read_admin_passports(
+        db: AsyncSession,
+        *,
+        actor: TenantAdmin,
+        class_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+        student_ids: list[UUID],
+    ) -> TeacherBroadsheetPassportsResponse:
+        return await TeacherBroadsheetService._read_passports(
+            db,
+            tenant_id=actor.tenant_id,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            student_ids=student_ids,
+        )
+
+    @staticmethod
+    async def _read_passports(
+        db: AsyncSession,
+        *,
+        tenant_id: UUID,
+        class_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+        student_ids: list[UUID],
+        teacher: TeacherMembership | None = None,
+    ) -> TeacherBroadsheetPassportsResponse:
+        await TeacherBroadsheetService._period(
+            db,
+            tenant_id=tenant_id,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
         roster = (
             TeacherBroadsheetService._scope_students(
-                teacher=teacher, class_id=class_id, academic_session_id=academic_session_id
+                tenant_id=tenant_id,
+                teacher=teacher,
+                class_id=class_id,
+                academic_session_id=academic_session_id,
             )
             .where(Student.id.in_(student_ids))
             .subquery()
@@ -200,7 +250,7 @@ class TeacherBroadsheetService:
             await db.scalars(
                 select(MediaAsset)
                 .join(roster, roster.c.student_id == MediaAsset.owner_id)
-                .where(*TeacherBroadsheetService._current_passport_predicates(teacher.tenant_id))
+                .where(*TeacherBroadsheetService._current_passport_predicates(tenant_id))
                 .distinct(MediaAsset.owner_id)
                 .order_by(MediaAsset.owner_id, MediaAsset.created_at.desc(), MediaAsset.id.desc())
             )
@@ -229,7 +279,50 @@ class TeacherBroadsheetService:
         student_ids: list[UUID] | None = None,
     ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
         await ReportCommentService._require_class_teacher_capability(db, teacher, class_id=class_id)
-        tenant_id = teacher.tenant_id
+        return await TeacherBroadsheetService._read(
+            db,
+            tenant_id=teacher.tenant_id,
+            teacher=teacher,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            student_id=student_id,
+            student_ids=student_ids,
+        )
+
+    @staticmethod
+    async def read_admin_student(
+        db: AsyncSession,
+        *,
+        actor: TenantAdmin,
+        class_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+        student_id: UUID,
+    ) -> TeacherBroadsheetStudentResult:
+        result = await TeacherBroadsheetService._read(
+            db,
+            tenant_id=actor.tenant_id,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            student_id=student_id,
+        )
+        assert isinstance(result, TeacherBroadsheetStudentResult)
+        return result
+
+    @staticmethod
+    async def _read(
+        db: AsyncSession,
+        *,
+        tenant_id: UUID,
+        class_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+        teacher: TeacherMembership | None = None,
+        student_id: UUID | None = None,
+        student_ids: list[UUID] | None = None,
+    ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
         period = await TeacherBroadsheetService._period(
             db,
             tenant_id=tenant_id,
@@ -237,7 +330,10 @@ class TeacherBroadsheetService:
             academic_term_id=academic_term_id,
         )
         scoped_students = TeacherBroadsheetService._scope_students(
-            teacher=teacher, class_id=class_id, academic_session_id=academic_session_id
+            tenant_id=tenant_id,
+            teacher=teacher,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
         )
         if student_id is not None:
             scoped_students = scoped_students.where(Student.id == student_id)
@@ -272,12 +368,13 @@ class TeacherBroadsheetService:
             .where(
                 Subject.tenant_id == tenant_id,
                 StudentSubjectResult.tenant_id == tenant_id,
-                StudentSubjectResult.class_id == class_id,
                 StudentSubjectResult.academic_session_id == academic_session_id,
                 StudentSubjectResult.academic_term_id == academic_term_id,
                 StudentSubjectResult.status == AcademicResultStatus.LOCKED,
             )
         )
+        if teacher is not None:
+            results = results.where(StudentSubjectResult.class_id == class_id)
         if student_id is not None:
             results = results.where(StudentSubjectResult.student_id == student_id)
         else:

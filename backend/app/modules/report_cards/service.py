@@ -3,8 +3,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from types import SimpleNamespace
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
@@ -16,7 +17,13 @@ from app.modules.classes.models import (
     ClassRoom,
     Department,
 )
+from app.modules.media.models import MediaAsset
 from app.modules.parents.models import Parent
+from app.modules.report_cards.broadsheet_service import (
+    TeacherBroadsheetService,
+    _directory_passport_url,
+    _sign_student_passports,
+)
 from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.comment_models import TeacherCommentSource
 from app.modules.report_cards.comment_service import ReportCommentService
@@ -35,6 +42,8 @@ from app.modules.report_cards.repository import (
     report_student_name,
 )
 from app.modules.report_cards.schemas import (
+    AdminBroadsheetResponse,
+    AdminBroadsheetRow,
     ReportCardBulkGenerateResponse,
     ReportCardClassOverviewResponse,
     ReportCardClassOverviewRow,
@@ -854,7 +863,150 @@ class ReportCardService:
             limit=page_limit,
         )
 
-        student_ids = {student.id for student in students}
+        rows = await ReportCardService._overview_rows(
+            db,
+            actor,
+            students=[
+                SimpleNamespace(
+                    student_id=student.id,
+                    first_name=student.first_name,
+                    last_name=student.last_name,
+                    admission_number=student.admission_number,
+                )
+                for student in students
+            ],
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        return ReportCardClassOverviewResponse(
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            expected_subject_count=max((row.expected_count for row in rows), default=0),
+            items=rows,
+            total=total,
+            offset=page_offset,
+            limit=page_limit,
+        )
+
+    @staticmethod
+    async def admin_broadsheet(
+        db: AsyncSession,
+        actor: TenantAdmin,
+        *,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+        class_id: uuid.UUID | None,
+        academic_level_id: uuid.UUID | None,
+        search: str | None,
+        offset: int,
+        limit: int,
+    ) -> AdminBroadsheetResponse:
+        await TeacherBroadsheetService._period(
+            db,
+            tenant_id=actor.tenant_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        roster_query = TeacherBroadsheetService._scope_students(
+            tenant_id=actor.tenant_id,
+            academic_session_id=academic_session_id,
+            class_id=class_id,
+        )
+        if academic_level_id is not None:
+            roster_query = roster_query.where(AcademicLevel.id == academic_level_id)
+        if search and search.strip():
+
+            def match(value):
+                return or_(
+                    func.concat_ws(" ", Student.first_name, Student.last_name).icontains(
+                        value, autoescape=True
+                    ),
+                    Student.admission_number.icontains(value, autoescape=True),
+                )
+
+            roster_query = roster_query.where(*(match(part) for part in search.split()))
+        roster = roster_query.subquery()
+        total = (await db.execute(select(func.count()).select_from(roster))).scalar_one()
+        page = (
+            select(roster)
+            .order_by(roster.c.last_name, roster.c.first_name, roster.c.student_id)
+            .offset(offset)
+            .limit(limit)
+            .cte("admin_broadsheet_page")
+        )
+        roster_rows = (
+            await db.execute(
+                select(page).order_by(page.c.last_name, page.c.first_name, page.c.student_id)
+            )
+        ).all()
+        if not roster_rows:
+            return AdminBroadsheetResponse(items=[], total=total)
+
+        photos = {}
+        needs_signature = []
+        for row in roster_rows:
+            url = _directory_passport_url(row.passport_photo_url)
+            if url:
+                photos[row.student_id] = url
+            else:
+                needs_signature.append(row.student_id)
+        if needs_signature:
+            assets = (
+                await db.execute(
+                    select(MediaAsset.owner_id, MediaAsset.object_key)
+                    .where(
+                        *TeacherBroadsheetService._current_passport_predicates(actor.tenant_id),
+                        MediaAsset.owner_id.in_(needs_signature),
+                    )
+                    .distinct(MediaAsset.owner_id)
+                    .order_by(
+                        MediaAsset.owner_id, MediaAsset.created_at.desc(), MediaAsset.id.desc()
+                    )
+                )
+            ).all()
+            photos.update(
+                await _sign_student_passports(
+                    {asset.owner_id: asset.object_key for asset in assets}
+                )
+            )
+
+        overview = await ReportCardService._overview_rows(
+            db,
+            actor,
+            students=roster_rows,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        return AdminBroadsheetResponse(
+            items=[
+                AdminBroadsheetRow(
+                    **readiness.model_dump(),
+                    class_id=row.class_id,
+                    class_name=f"{row.level_name} {row.arm_label}".strip(),
+                    passport_photo_url=photos.get(row.student_id),
+                )
+                for row, readiness in zip(roster_rows, overview, strict=True)
+            ],
+            total=total,
+        )
+
+    @staticmethod
+    async def _overview_rows(
+        db: AsyncSession,
+        actor: TenantAdmin,
+        *,
+        students: list,
+        class_id: uuid.UUID | None,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> list[ReportCardClassOverviewRow]:
+        student_ids = {student.student_id for student in students}
+        roster_classes = {
+            student.student_id: getattr(student, "class_id", None) for student in students
+        }
         cards: list[ReportCard] = []
         if student_ids:
             cards = list(
@@ -862,7 +1014,7 @@ class ReportCardService:
                     await db.execute(
                         select(ReportCard).where(
                             ReportCard.tenant_id == actor.tenant_id,
-                            ReportCard.class_id == class_id,
+                            *((ReportCard.class_id == class_id,) if class_id else ()),
                             ReportCard.academic_session_id == academic_session_id,
                             ReportCard.academic_term_id == academic_term_id,
                             ReportCard.student_id.in_(student_ids),
@@ -874,6 +1026,8 @@ class ReportCardService:
 
         cards_by_student: dict[uuid.UUID, ReportCard] = {}
         for card in cards:
+            if class_id is None and roster_classes.get(card.student_id) != card.class_id:
+                continue
             current = cards_by_student.get(card.student_id)
             if current is None or card.status == ReportCardStatus.DRAFT:
                 cards_by_student[card.student_id] = card
@@ -886,19 +1040,17 @@ class ReportCardService:
             academic_term_id=academic_term_id,
         )
         rows: list[ReportCardClassOverviewRow] = []
-        expected_counts: list[int] = []
         for student in students:
-            entry = overview[student.id]
+            entry = overview[student.student_id]
             readiness = entry.result
-            expected_counts.append(readiness.expected_count)
             teacher_status = entry.teacher_status
 
-            card = cards_by_student.get(student.id)
+            card = cards_by_student.get(student.student_id)
             results_status = "complete" if readiness.complete else "incomplete"
             ready = results_status == "complete" and teacher_status == "submitted_or_overridden"
             rows.append(
                 ReportCardClassOverviewRow(
-                    student_id=student.id,
+                    student_id=student.student_id,
                     student_name=(
                         " ".join(
                             part for part in [student.first_name, student.last_name] if part
@@ -930,16 +1082,7 @@ class ReportCardService:
                 )
             )
 
-        return ReportCardClassOverviewResponse(
-            class_id=class_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-            expected_subject_count=max(expected_counts, default=0),
-            items=rows,
-            total=total,
-            offset=page_offset,
-            limit=page_limit,
-        )
+        return rows
 
     @staticmethod
     async def publish(
