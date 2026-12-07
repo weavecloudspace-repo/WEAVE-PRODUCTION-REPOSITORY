@@ -39,6 +39,7 @@ async def test_admin_roster_filters_in_sql_and_passes_only_page_to_readiness(mon
                 expected_count=3,
                 results_readiness="incomplete",
                 teacher_comment_status="submitted_or_overridden",
+                admin_commented=True,
                 principal_comment_status="manual",
                 report_readiness="waiting_for_results",
             )
@@ -61,6 +62,7 @@ async def test_admin_roster_filters_in_sql_and_passes_only_page_to_readiness(mon
     assert response.items[0].class_name == "JSS2B"
     assert response.items[0].passport_photo_url == "/media/fake.png"
     assert response.items[0].report_readiness == "waiting_for_results"
+    assert response.items[0].admin_commented is True
     assert overview.await_args.kwargs["students"] == [student]
     page_sql = db.execute.await_args.args[0].compile(dialect=dialect())
     assert "student_enrollments.tenant_id" in str(page_sql)
@@ -163,4 +165,5 @@ async def test_admin_readiness_filter_paginates_matches_not_raw_roster(monkeypat
     )
     assert response.total == 2
     assert [row.student_id for row in response.items] == [students[2].student_id]
+    assert response.items[0].admin_commented is False
     overview.assert_awaited_once()
