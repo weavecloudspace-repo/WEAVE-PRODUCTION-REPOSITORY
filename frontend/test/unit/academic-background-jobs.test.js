@@ -45,12 +45,13 @@ test("import drafts and terminal imports are not active; worker start separates 
 
 test("all bulk academic UI operations enqueue, but single generation keeps its existing route", () => {
   const bulk = source("features/academic-admin/BulkAcademicActionsWorkspace.jsx");
-  for (const kind of ["result.reopen", "result.transition", "report.publish", "report.archive", "report.reopen"]) {
+  for (const kind of ["result.reopen", "result.transition", "report.generate", "report.publish", "report.archive", "report.reopen"]) {
     assert.ok(bulk.includes(`academicJobsService.enqueue("${kind}"`), kind);
   }
   assert.doesNotMatch(bulk, /bulkAcademicService\./);
   const cards = source("features/academic-admin/ReportCardsWorkspace.jsx");
-  assert.match(cards, /generationTarget === "class"\) \{\s+await academicJobsService.enqueue\("report.generate"/u);
+  assert.doesNotMatch(cards, /generationTarget|academicJobsService\.enqueue/u);
+  assert.match(cards, /student_id: selectedStudent\.student_id/u);
   assert.match(cards, /reportCardService.generateReportCard\(payload\)/u);
 });
 
