@@ -267,7 +267,8 @@ def _draft_version(draft: StudentTermTeacherComment) -> str:
     """Keep reviewed text out of job history; fingerprint the exact durable draft."""
     snapshot = [
         draft.updated_at.astimezone(timezone.utc).isoformat(),
-        str(draft.average_snapshot),
+        # Postgres returns the configured scale even when a caller wrote fewer decimals.
+        format(draft.average_snapshot.normalize(), "f"),
         str(draft.source_template_id),
         draft.comment_text,
     ]
