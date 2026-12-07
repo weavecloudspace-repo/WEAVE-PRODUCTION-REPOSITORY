@@ -363,6 +363,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     initialize_sentry(
         service="worker-heavy",
     )
+    logger.info("Heavy worker started with %d execution slots.", settings.HEAVY_WORKER_MAX_JOBS)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -377,7 +378,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    """Settings for serialized database-heavy jobs."""
+    """Settings for bounded database-heavy job execution."""
 
     redis_settings = get_arq_redis_settings()
     queue_name = HEAVY_QUEUE_NAME
