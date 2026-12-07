@@ -180,6 +180,7 @@ async def list_bulk_import_jobs(
     resource_type: ImportResourceType | None = Query(default=None),
     status_filter: ImportJobStatus | None = Query(default=None, alias="status"),
     search: str | None = Query(default=None, max_length=160),
+    active: bool = Query(default=False),
 ) -> ImportJobListResponse:
     return await BulkImportService.list_jobs(
         db=db,
@@ -189,6 +190,7 @@ async def list_bulk_import_jobs(
         resource_type=resource_type,
         status=status_filter,
         search=search,
+        active=active,
     )
 
 

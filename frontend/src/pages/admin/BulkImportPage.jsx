@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   AlertCircle,
@@ -16,6 +16,9 @@ import {
 } from "lucide-react";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
+import JobProgress from "../../features/academic-jobs/JobProgress";
+import { importJobForDisplay } from "../../features/academic-jobs/jobDisplay";
+import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
@@ -123,12 +126,6 @@ const formatBytes = (value) => {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
-
-const percent = (value, total) => {
-  const safeTotal = Number(total || 0);
-  if (!safeTotal) return 0;
-  return Math.min(100, Math.round((Number(value || 0) / safeTotal) * 100));
 };
 
 const getFailedResultRows = (job) =>
@@ -246,6 +243,28 @@ function BulkImportPage() {
   const fileInputRef = useRef(null);
   const workspaceRef = useRef(null);
   const step = VALID_STEPS.has(routeStep) ? routeStep : "upload";
+  const [searchParams] = useSearchParams();
+  const linkedJobId = step === "history" ? searchParams.get("job") : null;
+  const [linkedJob, setLinkedJob] = useState(null);
+  const [linkedJobErrorId, setLinkedJobErrorId] = useState("");
+  const linkedRead = useRef(null);
+  const loadLinkedJob = useCallback(async () => {
+    if (!linkedJobId) return;
+    linkedRead.current?.abort();
+    const controller = new AbortController();
+    linkedRead.current = controller;
+    try {
+      const record = await bulkImportService.getJob(linkedJobId, { force: true, signal: controller.signal });
+      if (!controller.signal.aborted) {
+        setLinkedJob(record);
+        setLinkedJobErrorId("");
+      }
+    } catch {
+      if (!controller.signal.aborted) setLinkedJobErrorId(linkedJobId);
+    }
+  }, [linkedJobId]);
+  useJobEvents(loadLinkedJob, Boolean(linkedJobId));
+  useEffect(() => () => linkedRead.current?.abort(), [linkedJobId]);
 
   const [file, setFile] = useState(null);
   const [currentJob, setCurrentJob] = useState(null);
@@ -961,13 +980,12 @@ function BulkImportPage() {
               </div>
             </div>
           )}
-          <div className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted">
-            <div
-              className="h-full rounded-full bg-primary"
-              style={{
-                width: `${percent(currentJob.processed_rows, currentJob.total_rows)}%`,
-              }}
-            />
+          <div className="mt-4 rounded-xl border border-border/70 bg-surface-muted/30 p-3">
+            <JobProgress job={importJobForDisplay(currentJob) || {
+              status: terminal ? "completed" : "running",
+              processed: currentJob.processed_rows,
+              total: currentJob.total_rows,
+            }} />
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <MetricCard label="Processed" value={currentJob.processed_rows} />
@@ -1059,6 +1077,25 @@ function BulkImportPage() {
           <UploadCloud className="h-4 w-4" /> New student import
         </Button>
       </div>
+      {linkedJobId && linkedJob?.id === linkedJobId && !linkedJobErrorId ? (
+        <div className="mt-4 space-y-2 rounded-xl border border-primary/40 bg-primary-soft/40 p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 break-words">
+              <p className="text-xs font-semibold text-primary">Selected import</p>
+              <p className="text-sm font-semibold text-text">{linkedJob.original_filename}</p>
+            </div>
+            <JobStatusBadge job={linkedJob} />
+          </div>
+          <JobProgress job={importJobForDisplay(linkedJob) || {
+            status: "completed", processed: linkedJob.processed_rows, total: linkedJob.total_rows,
+          }} compact />
+          <Button type="button" size="sm" variant="outline" onClick={() => openHistoryJob(linkedJob.id)}>
+            Open import details
+          </Button>
+        </div>
+      ) : linkedJobId && linkedJobErrorId === linkedJobId ? (
+        <p className="mt-4 text-sm text-error" role="alert">The linked import could not be loaded.</p>
+      ) : null}
       <div className="mt-4 grid gap-3 md:grid-cols-[1fr_220px]">
         <label className="relative block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
@@ -1148,6 +1185,11 @@ function BulkImportPage() {
                 )}
               </div>
             </div>
+            {importJobForDisplay(job) ? (
+              <div className="mt-3 border-t border-border/70 pt-2">
+                <JobProgress job={importJobForDisplay(job)} compact />
+              </div>
+            ) : null}
           </div>
         ))}
       </div>

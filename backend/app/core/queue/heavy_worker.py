@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from arq import cron
+from arq import cron, func
 from sqlalchemy import select
 from typing import Any
 from uuid import UUID
@@ -46,6 +46,11 @@ from app.modules.student_academics.session_closure_service import (  # noqa: E40
     SessionClosureService,
 )
 from app.modules.realtime.publisher import RealtimePublisher  # noqa: E402
+
+from app.modules.academic_jobs.worker import (
+    process_academic_job,
+    recover_academic_jobs,
+)  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -377,6 +382,7 @@ class WorkerSettings:
     redis_settings = get_arq_redis_settings()
     queue_name = HEAVY_QUEUE_NAME
     functions = [
+        func(process_academic_job, keep_result=0, timeout=120, max_tries=1),
         process_bulk_import_job,
         process_session_progression_job,
         process_cbt_result_rollback_job,
@@ -384,6 +390,7 @@ class WorkerSettings:
         process_tma_zero_grading_job,
     ]
     cron_jobs = [
+        cron(recover_academic_jobs, second=40, unique=True, timeout=25),
         cron(
             poll_due_result_continuity,
             minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55},

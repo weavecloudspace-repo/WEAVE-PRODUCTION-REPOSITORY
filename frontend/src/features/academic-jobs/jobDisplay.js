@@ -1,0 +1,56 @@
+const jobLabels = {
+  "result.reopen": "Reopen locked results",
+  "report.generate": "Generate report cards",
+  "report.publish": "Publish report cards",
+  "report.archive": "Archive report cards",
+  "report.reopen": "Reopen report cards",
+  "import": "Bulk import",
+};
+const transitionLabels = {
+  submitted: "Submit results",
+  approved: "Approve results",
+  locked: "Lock results",
+};
+
+export const isActiveJob = ({ status }) => status === "queued" || status === "running";
+export const jobLabel = (job) =>
+  job.kind === "result.transition"
+    ? transitionLabels[job.target_status] || "Update result status"
+    : jobLabels[job.kind] || "Academic job";
+
+export function jobStatusLabel(job) {
+  if (job.status === "completed") return job.skipped ? "Completed with skips" : "Completed";
+  return { queued: "Queued", running: "Running", failed: "Failed" }[job.status] || "Unknown";
+}
+
+export function jobPath(job) {
+  const id = encodeURIComponent(job.id);
+  if (job.kind === "import") return `/admin/imports/history?job=${id}`;
+  const workspace = job.kind.startsWith("report.") ? "report-cards" : "results";
+  return `/admin/academic/${workspace}/jobs?job=${id}`;
+}
+
+export function importJobForDisplay(record) {
+  if (!record?.id || !["pending", "processing"].includes(record.status)) return null;
+  if (record.status === "pending" && record.metadata_json?.dry_run && !record.metadata_json?.confirmed_at) {
+    return null;
+  }
+  return {
+    id: record.id,
+    kind: "import",
+    status: record.status === "processing" && record.background_started !== false ? "running" : "queued",
+    total: record.total_rows ?? null,
+    processed: record.processed_rows ?? 0,
+    skipped: 0,
+    class_name: record.original_filename || "Import History",
+    updated_at: record.updated_at || record.created_at,
+  };
+}
+
+export function jobProgress(job) {
+  const total = job.total == null ? null : Number(job.total);
+  const done = Math.max(0, (Number(job.processed) || 0) + (Number(job.skipped) || 0));
+  if (!Number.isFinite(total) || total <= 0) return { total: null, done, percent: null };
+  const clamped = Math.min(total, done);
+  return { total, done: clamped, percent: (clamped / total) * 100 };
+}

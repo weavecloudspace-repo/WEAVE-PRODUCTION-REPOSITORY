@@ -68,11 +68,11 @@ export const ROLE_GUIDES = {
       },
       {
         id: "comments",
-        shortLabel: "Comments",
-        label: "Complete class-teacher comments",
+        shortLabel: "Broadsheet",
+        label: "Review results and comments in Broadsheet",
         description:
-          "If you are the explicit class teacher, review finalized academic performance, save drafts, and submit term comments when results are ready.",
-        actionLabel: "Open broadsheet",
+          "If you are a class teacher, review finalized results, save comment drafts, and submit term comments when results are ready.",
+        actionLabel: "Open Broadsheet",
         to: "/teacher/student-comments",
         icon: FileText,
       },

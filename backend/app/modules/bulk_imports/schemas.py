@@ -128,6 +128,7 @@ class ImportJobSummaryResponse(OutputBase):
     completed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+    background_started: bool | None = None
 
 
 class ImportRowErrorResponse(OutputBase):

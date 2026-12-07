@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 RealtimeAudienceKind = Literal[
     "actor",
     "tenant",
+    "tenant_admins",
     "broadcast",
 ]
 
@@ -66,6 +67,9 @@ class RealtimeAudience(RealtimeContract):
     tenant:
         Send to every connected actor belonging to one tenant.
 
+    tenant_admins:
+        Send only to tenant administrator connections in the tenant.
+
     broadcast:
         Send to every connected realtime client.
     """
@@ -91,7 +95,7 @@ class RealtimeAudience(RealtimeContract):
 
             return self
 
-        if self.kind == "tenant":
+        if self.kind in {"tenant", "tenant_admins"}:
             if self.tenant_id is None:
                 raise ValueError("Tenant audience requires tenant_id.")
 

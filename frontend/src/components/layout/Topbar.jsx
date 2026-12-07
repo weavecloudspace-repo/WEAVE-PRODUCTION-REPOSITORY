@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import TopbarJobs from "../../features/academic-jobs/TopbarJobs";
 import { formatCurrentPlanName } from "../../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../../features/subscriptions/useSubscription";
 import { authSession } from "../../services/api";
@@ -103,7 +104,9 @@ export default function Topbar({
   const isAccountScope =
     ["parent_account", "teacher_account"].includes(actorType) &&
     !user?.tenant_id;
-  const { isTenantAdmin, planCode } = useSubscription();
+  const { isTenantAdmin, planCode, entitlements } = useSubscription();
+  const jobsAllowed = role === "admin" && Boolean(entitlements?.features?.bulk_academic_operations);
+  const importsAllowed = role === "admin" && planCode !== "free_trial" && Boolean(entitlements?.features?.bulk_import);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -342,6 +345,13 @@ export default function Topbar({
         )}
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {jobsAllowed || importsAllowed ? (
+            <TopbarJobs
+              key={`${user.tenant_id || "school"}:${user.id || "admin"}`}
+              academic={jobsAllowed}
+              imports={importsAllowed}
+            />
+          ) : null}
           {!isAccountScope ? (
             <Dropdown
               align="right"

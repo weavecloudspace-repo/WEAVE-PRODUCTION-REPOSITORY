@@ -62,6 +62,7 @@ async def _publish_job_event(
     actor_id: UUID,
     import_job: ImportJob,
 ) -> None:
+    await _invalidate_active_imports(tenant_id)
     await RealtimePublisher.to_actor(
         event_type=event_type,
         actor_type="tenant_admin",
@@ -73,6 +74,15 @@ async def _publish_job_event(
             "processed_rows": int(import_job.processed_rows or 0),
             "total_rows": int(import_job.total_rows or 0),
         },
+    )
+
+
+async def _invalidate_active_imports(tenant_id: UUID) -> None:
+    # Keep the school-wide signal content-free; the authorized list supplies job details.
+    await RealtimePublisher.to_tenant_admins(
+        event_type="bulk_import.changed",
+        tenant_id=tenant_id,
+        data={},
     )
 
 
@@ -286,6 +296,7 @@ class BulkImportLiveService:
                 detail="Could not queue the background import worker."
             ) from exc
 
+        await _invalidate_active_imports(actor.tenant_id)
         refreshed_job = await ImportJobRepository.get_job_by_id(
             db=db,
             tenant_id=actor.tenant_id,
@@ -348,6 +359,7 @@ class BulkImportLiveService:
         if not queued:
             raise ConflictException(detail="This stale import retry is already queued.")
 
+        await _invalidate_active_imports(actor.tenant_id)
         refreshed_job = await ImportJobRepository.get_job_by_id(
             db=db,
             tenant_id=actor.tenant_id,

@@ -8,11 +8,12 @@ from app.core.exceptions import BadRequestException, NotFoundException
 from app.modules.report_cards.bulk_schemas import (
     BulkActionResponse,
     BulkActionSkippedItem,
+    ReportCardBulkScope,
     ReportCardBulkArchiveRequest,
     ReportCardBulkPublishRequest,
     ReportCardBulkReopenRequest,
 )
-from app.modules.report_cards.models import ReportCardStatus
+from app.modules.report_cards.models import ReportCard, ReportCardStatus
 from app.modules.report_cards.repository import ReportCardRepository
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
@@ -55,6 +56,16 @@ class BulkReportCardService:
         return [card.id for card in cards]
 
     @staticmethod
+    def _matches_frozen_scope(card: ReportCard | None, payload: ReportCardBulkScope) -> bool:
+        return bool(
+            card is not None
+            and card.class_id == payload.class_id
+            and card.academic_session_id == payload.academic_session_id
+            and card.academic_term_id == payload.academic_term_id
+            and card.superseded_at is None
+        )
+
+    @staticmethod
     async def _audit(
         db: AsyncSession,
         *,
@@ -84,17 +95,46 @@ class BulkReportCardService:
         db: AsyncSession,
         actor: TenantAdmin,
         payload: ReportCardBulkPublishRequest,
+        *,
+        target_ids: list[uuid.UUID] | None = None,
+        commit: bool = True,
     ) -> BulkActionResponse:
-        card_ids = await BulkReportCardService._scope_card_ids(db, actor, payload)
+        card_ids = (
+            target_ids
+            if target_ids is not None
+            else await BulkReportCardService._scope_card_ids(db, actor, payload)
+        )
         matched = 0
         processed = 0
         skipped: list[BulkActionSkippedItem] = []
 
         for start in range(0, len(card_ids), BULK_REPORT_LIFECYCLE_BATCH_SIZE):
             batch_ids = card_ids[start : start + BULK_REPORT_LIFECYCLE_BATCH_SIZE]
+            if target_ids is not None:
+                await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
             for card_id in batch_ids:
-                card = await ReportCardRepository.get_by_id(db, actor.tenant_id, card_id)
+                card = await ReportCardRepository.get_by_id(
+                    db,
+                    actor.tenant_id,
+                    card_id,
+                    lock=target_ids is not None,
+                )
+                if target_ids is not None and not BulkReportCardService._matches_frozen_scope(
+                    card, payload
+                ):
+                    skipped.append(
+                        BulkActionSkippedItem(
+                            id=card_id, reason="Report card no longer matches this job scope."
+                        )
+                    )
+                    continue
                 if card is None or card.status != ReportCardStatus.DRAFT:
+                    if target_ids is not None:
+                        skipped.append(
+                            BulkActionSkippedItem(
+                                id=card_id, reason="Report card is no longer a draft."
+                            )
+                        )
                     continue
                 matched += 1
                 try:
@@ -117,10 +157,11 @@ class BulkReportCardService:
                     processed += 1
                 except (BadRequestException, NotFoundException) as exc:
                     skipped.append(BulkActionSkippedItem(id=card_id, reason=str(exc)))
-            await db.commit()
+            if commit:
+                await db.commit()
 
         return BulkActionResponse(
-            matched=matched,
+            matched=len(target_ids) if target_ids is not None else matched,
             processed=processed,
             skipped=skipped,
         )
@@ -130,8 +171,15 @@ class BulkReportCardService:
         db: AsyncSession,
         actor: TenantAdmin,
         payload: ReportCardBulkArchiveRequest,
+        *,
+        target_ids: list[uuid.UUID] | None = None,
+        commit: bool = True,
     ) -> BulkActionResponse:
-        card_ids = await BulkReportCardService._scope_card_ids(db, actor, payload)
+        card_ids = (
+            target_ids
+            if target_ids is not None
+            else await BulkReportCardService._scope_card_ids(db, actor, payload)
+        )
         processed = 0
         skipped: list[BulkActionSkippedItem] = []
 
@@ -140,6 +188,15 @@ class BulkReportCardService:
             await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
             for card_id in batch_ids:
                 card = await ReportCardRepository.get_by_id(db, actor.tenant_id, card_id, lock=True)
+                if target_ids is not None and not BulkReportCardService._matches_frozen_scope(
+                    card, payload
+                ):
+                    skipped.append(
+                        BulkActionSkippedItem(
+                            id=card_id, reason="Report card no longer matches this job scope."
+                        )
+                    )
+                    continue
                 if card is None:
                     skipped.append(
                         BulkActionSkippedItem(id=card_id, reason="Report card no longer exists.")
@@ -179,7 +236,8 @@ class BulkReportCardService:
                         reason=payload.reason,
                     )
                 processed += 1
-            await db.commit()
+            if commit:
+                await db.commit()
 
         return BulkActionResponse(
             matched=len(card_ids),
@@ -192,8 +250,15 @@ class BulkReportCardService:
         db: AsyncSession,
         actor: TenantAdmin,
         payload: ReportCardBulkReopenRequest,
+        *,
+        target_ids: list[uuid.UUID] | None = None,
+        commit: bool = True,
     ) -> BulkActionResponse:
-        card_ids = await BulkReportCardService._scope_card_ids(db, actor, payload)
+        card_ids = (
+            target_ids
+            if target_ids is not None
+            else await BulkReportCardService._scope_card_ids(db, actor, payload)
+        )
         processed = 0
         skipped: list[BulkActionSkippedItem] = []
 
@@ -202,6 +267,15 @@ class BulkReportCardService:
             await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
             for card_id in batch_ids:
                 card = await ReportCardRepository.get_by_id(db, actor.tenant_id, card_id, lock=True)
+                if target_ids is not None and not BulkReportCardService._matches_frozen_scope(
+                    card, payload
+                ):
+                    skipped.append(
+                        BulkActionSkippedItem(
+                            id=card_id, reason="Report card no longer matches this job scope."
+                        )
+                    )
+                    continue
                 if card is None:
                     skipped.append(
                         BulkActionSkippedItem(id=card_id, reason="Report card no longer exists.")
@@ -258,7 +332,8 @@ class BulkReportCardService:
                         reason=payload.reason,
                     )
                 processed += 1
-            await db.commit()
+            if commit:
+                await db.commit()
 
         return BulkActionResponse(
             matched=len(card_ids),

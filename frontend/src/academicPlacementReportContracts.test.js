@@ -145,7 +145,7 @@ test("teacher Broadsheet exposes read-only results and comments but no score-ent
   assert.match(broadsheet, /Review comment/);
   assert.match(broadsheet, /Write comment/);
   assert.match(nav, /My Comment Templates/);
-  assert.match(guide, /Complete class-teacher comments/);
+  assert.match(guide, /Review results and comments in Broadsheet/);
   assert.doesNotMatch(routes, /score-entry/);
   assert.doesNotMatch(nav, /Score Entry/);
   assert.doesNotMatch(guide, /entering attendance or scores/);

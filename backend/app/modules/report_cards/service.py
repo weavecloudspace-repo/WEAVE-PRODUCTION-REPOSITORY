@@ -426,6 +426,7 @@ class ReportCardService:
         principal_template_id: uuid.UUID | None,
         apply_default_principal_template: bool,
         replaces: ReportCard | None = None,
+        expected_class_id: uuid.UUID | None = None,
     ) -> ReportCard:
         placement = await ReportCardService._placement_snapshot(
             db,
@@ -434,6 +435,10 @@ class ReportCardService:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
+        if expected_class_id is not None and placement["class_id"] != expected_class_id:
+            raise BadRequestException(
+                "Student no longer belongs to the selected class for this session."
+            )
         _, ready_results, _ = await ReportCardService._ready_results(
             db,
             tenant_id=actor.tenant_id,
@@ -705,6 +710,7 @@ class ReportCardService:
         apply_default_principal_template: bool = False,
         commit: bool = True,
         apply_positions: bool = True,
+        expected_class_id: uuid.UUID | None = None,
     ) -> ReportCardResponse:
         await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student = await StudentRepository.get_student_by_id(
@@ -714,6 +720,11 @@ class ReportCardService:
         )
         if student is None:
             raise NotFoundException("Student not found.")
+
+        if expected_class_id is not None and (
+            student.is_archived or student.class_id != expected_class_id
+        ):
+            raise BadRequestException("Student no longer matches this job scope.")
 
         existing_draft = await ReportCardRepository.get_current_draft(
             db,
@@ -745,6 +756,7 @@ class ReportCardService:
             principal_template_id=principal_template_id,
             apply_default_principal_template=apply_default_principal_template,
             replaces=published,
+            expected_class_id=expected_class_id,
         )
         if apply_positions and card.class_id is not None:
             await ReportCardService._apply_class_positions(

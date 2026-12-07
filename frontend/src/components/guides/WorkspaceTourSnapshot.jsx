@@ -93,7 +93,7 @@ export default function WorkspaceTourSnapshot({ step, visibleRoutes = [] }) {
     );
   }
 
-  if (["report-cards", "results", "student-comments", "comment-templates"].includes(segment)) {
+  if (["report-cards", "results", "broadsheet", "student-comments", "comment-templates"].includes(segment)) {
     return (
       <div className="workspace-tour-snapshot" aria-hidden="true">
         <div className="workspace-tour-mini-document">

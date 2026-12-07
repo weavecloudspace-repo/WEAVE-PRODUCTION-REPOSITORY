@@ -54,6 +54,11 @@ const copy = {
     "Organise class arms and view the classes in your school.",
     ["Class arms", "Academic levels", "Class records"],
   ],
+  broadsheet: [
+    "Review student results in Broadsheet",
+    "Filter by class and term, open a student’s results, and check what is ready for report cards.",
+    ["Class and term filters", "Student results", "Report-card readiness"],
+  ],
   subjects: [
     "Find your subjects",
     "Explore the subjects available in your school workspace.",
@@ -130,8 +135,8 @@ const copy = {
     ["Parent links", "Linking requests", "School connections"],
   ],
   "student-comments": [
-    "Support your class at report time",
-    "If you are a class teacher, review academic performance and prepare student comments when results are ready.",
+    "Review your class in Broadsheet",
+    "If you are a class teacher, open Broadsheet to review locked marks and prepare term comments when results are ready.",
     ["Class marks", "Student results", "Comment status"],
   ],
   "comment-templates": [
@@ -185,8 +190,8 @@ export function tourContentForItem(
         ["Your assigned class", "Class roster", "Clear responsibility"],
       ],
       "student-comments": [
-        "Review the class broadsheet",
-        "View locked marks across subjects, open an individual result, and prepare the class-teacher comment for each student.",
+        "Review results in Broadsheet",
+        "Open Broadsheet to view locked marks across subjects, open an individual result, and prepare each student’s class-teacher comment.",
         ["Class marks", "Student results", "Class-teacher comments"],
       ],
       "comment-templates": [

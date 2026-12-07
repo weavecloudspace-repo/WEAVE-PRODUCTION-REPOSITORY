@@ -117,6 +117,7 @@ class ImportJobRepository:
         resource_type: ImportResourceType | None = None,
         status: ImportJobStatus | None = None,
         search: str | None = None,
+        active: bool = False,
     ) -> tuple[list[ImportJob], int]:
         """List import jobs for a tenant with optional filters."""
 
@@ -127,6 +128,15 @@ class ImportJobRepository:
 
         if status is not None:
             conditions.append(ImportJob.status == status)
+
+        if active:
+            # Upload previews are never background jobs, even if still being parsed.
+            conditions.extend(
+                (
+                    ImportJob.status.in_((ImportJobStatus.PENDING, ImportJobStatus.PROCESSING)),
+                    ImportJob.confirmed_fingerprint.is_not(None),
+                )
+            )
 
         if search and search.strip():
             conditions.append(ImportJob.original_filename.ilike(f"%{search.strip()}%"))
