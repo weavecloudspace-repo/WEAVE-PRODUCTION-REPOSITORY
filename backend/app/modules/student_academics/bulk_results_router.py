@@ -326,6 +326,7 @@ class BulkResultLifecycleService:
                         result.student_id,
                         result.academic_session_id,
                         result.academic_term_id,
+                        queue_readiness_invalidation=False,
                     )
                     previous = result.status
                     result.status = AcademicResultStatus.DRAFT
@@ -346,6 +347,8 @@ class BulkResultLifecycleService:
                         acting_admin_id=actor.id,
                         reason=payload.reason,
                     )
+                # Session-level cache events do not roll back with a savepoint.
+                ReportReadinessCache.defer_result_invalidation(db, result)
                 processed += 1
             except Exception as exc:
                 if target_ids is not None and not isinstance(

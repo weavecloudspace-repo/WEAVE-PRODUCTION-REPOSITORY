@@ -90,13 +90,10 @@ class ReportCardService:
         student_id: uuid.UUID,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
+        *,
+        queue_readiness_invalidation: bool = True,
     ) -> None:
-        await ReportReadinessCache.invalidate_context(
-            tenant_id=tenant_id,
-            student_id=student_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
+        """Update report evidence inside the transaction, not its Redis snapshot."""
         await ReportCommentService.invalidate_for_result_change(
             db,
             tenant_id=tenant_id,
@@ -111,6 +108,14 @@ class ReportCardService:
             academic_session_id,
             academic_term_id,
         )
+        if queue_readiness_invalidation:
+            ReportReadinessCache.defer_context_invalidation(
+                db,
+                tenant_id=tenant_id,
+                student_id=student_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+            )
 
     @staticmethod
     async def mark_outdated_for_placement_change(
