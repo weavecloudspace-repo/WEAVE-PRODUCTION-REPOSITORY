@@ -8,9 +8,7 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 
-from app.config.logging import get_logger
 from app.config.settings import settings
-from app.core.cache.events import flush_cache_invalidation_events
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_tenant_admin
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
@@ -43,7 +41,6 @@ from app.modules.tenant_admins.models import TenantAdmin
 router = APIRouter(prefix="/tenant-admin/academic/jobs", tags=["Academic Jobs"])
 Admin = Annotated[TenantAdmin, Depends(get_current_tenant_admin)]
 Category = Literal["results", "reports"]
-logger = get_logger(__name__)
 
 
 def _category_filter(category: Category):
@@ -356,7 +353,7 @@ async def cancel_job(
     try:
         await set_lock_timeout(db)
         job = await _lookup(db, actor, job_id, lock=True)
-        changed = await cancel_locked_job(db, job, actor_id=actor.id, actor_type="tenant_admin")
+        changed = cancel_locked_job(job, actor_id=actor.id, actor_type="tenant_admin")
         if changed:
             await db.flush()
         response = job_summary(job)
@@ -366,10 +363,6 @@ async def cancel_job(
             raise busy_cancel_error() from exc
         raise
     if changed:
-        try:
-            await flush_cache_invalidation_events(db)
-        except Exception:
-            logger.warning("Academic cancellation cache invalidation unavailable")
         background.add_task(notify_cancellation, actor.tenant_id)
     return response
 

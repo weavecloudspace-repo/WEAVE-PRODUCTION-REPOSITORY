@@ -19,7 +19,7 @@ export const isTeacherCommentJob = (job) =>
 
 export const isActiveJob = ({ status }) => status === "queued" || status === "running";
 export const canCancelAcademicJob = (job) => Boolean(
-  job?.id && job.kind !== "import" && job.can_cancel === true && isActiveJob(job),
+  job?.id && job.kind !== "import" && job.can_cancel === true && job.status === "queued",
 );
 export const jobLabel = (job) =>
   job.kind === "result.transition"

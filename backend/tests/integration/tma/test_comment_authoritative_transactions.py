@@ -1,13 +1,13 @@
 """Verify comment snapshots against authoritative academic writes on PostgreSQL."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException, ConflictException
@@ -29,7 +29,7 @@ from app.modules.report_cards.comment_schemas import (
     TeacherCommentWrite,
 )
 from app.modules.report_cards.comment_service import ReportCommentService
-from app.modules.report_cards.models import ReportCard, ReportCardSubjectLine
+from app.modules.report_cards.models import ReportCard
 from app.modules.report_cards.repository import ReportCardRepository
 from app.modules.report_cards.schemas import ReportCardGenerateRequest
 from app.modules.report_cards.service import ReportCardService
@@ -50,7 +50,6 @@ from app.modules.student_academics.models import (
 from app.modules.student_academics.service import StudentAcademicService
 from app.modules.subjects.models import Subject
 from app.modules.subjects.service import SubjectService
-from app.modules.tma.models import TMAActorType, TMAAssignment, TMAAssignmentStatus
 
 
 async def seed_locked(w):
@@ -397,10 +396,10 @@ async def test_report_generation_uses_teacher_submission_after_override_withdraw
     assert card.teacher_comment_source == TeacherCommentSource.TEACHER_SUBMISSION.value
 
 
-@pytest.mark.parametrize("later_change", [None, "score", "tma"])
+@pytest.mark.parametrize("job_status", ["running", "queued"])
 @pytest.mark.asyncio
-async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
-    tma_committed_world, test_engine, monkeypatch, later_change
+async def test_cancel_never_reverses_committed_reopened_results(
+    tma_committed_world, test_engine, monkeypatch, job_status
 ):
     w = tma_committed_world
     student, _, _ = await seed_locked(w)
@@ -408,7 +407,6 @@ async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
         select(StudentSubjectResult).where(StudentSubjectResult.student_id == student.id)
     )
     assert result is not None
-    original_lock = result.locked_at
     job = await w.add(
         AcademicJob(
             tenant_id=w.tenant.id,
@@ -443,91 +441,42 @@ async def test_cancel_running_reopen_restores_only_unchanged_committed_targets(
         assert active is not None
         await worker._run_chunk(db, active)
         assert active.processed == active.undoable_processed == 1
-        assert can_cancel(active)
+        active.status = job_status
+        assert not can_cancel(active)
         await db.commit()
 
-    # A later score edit from a separately committed transaction must survive,
-    # even if that writer never touched the aggregate result's updated_at.
-    if later_change == "score":
-        async with AsyncSession(test_engine) as db:
-            await db.execute(
-                update(StudentAssessmentScore)
-                .where(StudentAssessmentScore.student_subject_result_id == result.id)
-                .values(score=Decimal("14"))
-            )
-            await db.commit()
-    elif later_change == "tma":
-        async with AsyncSession(test_engine) as db:
-            db.add(
-                TMAAssignment(
-                    tenant_id=w.tenant.id,
-                    academic_level_id=w.level.id,
-                    curriculum_subject_id=w.cs.id,
-                    academic_session_id=w.session.id,
-                    academic_term_id=w.term.id,
-                    assessment_component_id=w.component.id,
-                    status=TMAAssignmentStatus.ACTIVE,
-                    created_by_actor_type=TMAActorType.TENANT_ADMIN,
-                    created_by_actor_id=w.admin.id,
-                    closes_at=datetime.now(timezone.utc) + timedelta(hours=1),
-                )
-            )
-            await db.commit()
-
-    async with AsyncSession(test_engine, expire_on_commit=False) as db:
+    async with AsyncSession(test_engine) as db:
         active = await db.scalar(
             select(AcademicJob).where(AcademicJob.id == job.id).with_for_update()
         )
         assert active is not None
-        if later_change is not None:
-            message = "Nothing was cancelled" if later_change == "score" else "TMA"
-            with pytest.raises(ConflictException, match=message):
-                await cancel_locked_job(db, active, actor_id=w.admin.id, actor_type="tenant_admin")
-            await db.rollback()
-        else:
-            assert await cancel_locked_job(
-                db, active, actor_id=w.admin.id, actor_type="tenant_admin"
-            )
-            await db.commit()
-            assert not await cancel_locked_job(
-                db, active, actor_id=w.admin.id, actor_type="tenant_admin"
-            )
+        message = "Only queued" if job_status == "running" else "already saved work"
+        with pytest.raises(ConflictException, match=message):
+            cancel_locked_job(active, actor_id=w.admin.id, actor_type="tenant_admin")
+        await db.rollback()
 
     async with AsyncSession(test_engine) as db:
         stored = await db.get(StudentSubjectResult, result.id)
         saved_job = await db.get(AcademicJob, job.id)
-        assert stored is not None and saved_job is not None
-        if later_change is not None:
-            assert stored.status == AcademicResultStatus.DRAFT
-            assert saved_job.status == "running"
-            assert saved_job.cancelled_by_id is None
-            assert await db.scalar(
-                select(StudentAssessmentScore.score).where(
-                    StudentAssessmentScore.student_subject_result_id == result.id
-                )
-            ) == Decimal("14" if later_change == "score" else "15")
-        else:
-            assert stored.status == AcademicResultStatus.LOCKED
-            assert stored.locked_at == original_lock
-            assert saved_job.status == "cancelled"
-            assert saved_job.processed == 1
-            assert saved_job.cancelled_by_id == w.admin.id
-            assert await worker._locked_job(db, job.tenant_id, job.id, 1) is None
-            actions = set(
-                await db.scalars(
-                    select(AcademicLifecycleAudit.action).where(
-                        AcademicLifecycleAudit.entity_id == result.id
-                    )
+        assert stored is not None and stored.status == AcademicResultStatus.DRAFT
+        assert saved_job is not None and saved_job.status == job_status
+        assert saved_job.processed == saved_job.undoable_processed == 1
+        assert saved_job.cancelled_by_id is None
+        actions = set(
+            await db.scalars(
+                select(AcademicLifecycleAudit.action).where(
+                    AcademicLifecycleAudit.entity_id == result.id
                 )
             )
-            assert {"bulk_reopen", "bulk_reopen_cancelled"} <= actions
+        )
+        assert actions == {"bulk_reopen"}
 
 
 @pytest.mark.parametrize("kind", ["report.generate", "teacher_comment.draft"])
-@pytest.mark.parametrize("direct_edit", [False, True])
+@pytest.mark.parametrize("job_status", ["running", "queued"])
 @pytest.mark.asyncio
-async def test_cancel_removes_only_pristine_job_created_drafts(
-    tma_committed_world, test_engine, monkeypatch, kind, direct_edit
+async def test_cancel_does_not_remove_committed_job_created_drafts(
+    tma_committed_world, test_engine, monkeypatch, kind, job_status
 ):
     w = tma_committed_world
     student, _, _ = await seed_locked(w)
@@ -596,24 +545,8 @@ async def test_cancel_removes_only_pristine_job_created_drafts(
         assert item is not None and item.undo_evidence is not None
         draft_id = UUID(item.undo_evidence["record_id"])
         assert item.undo_evidence["versions"]
+        active.status = job_status
         await db.commit()
-
-    model = ReportCard if report else StudentTermTeacherComment
-    if direct_edit:
-        async with AsyncSession(test_engine) as db:
-            if report:
-                await db.execute(
-                    update(ReportCardSubjectLine)
-                    .where(ReportCardSubjectLine.report_card_id == draft_id)
-                    .values(grade="B", updated_at=ReportCardSubjectLine.updated_at)
-                )
-            else:
-                await db.execute(
-                    update(StudentTermTeacherComment)
-                    .where(StudentTermTeacherComment.id == draft_id)
-                    .values(comment_text="Later wording.", updated_at=model.updated_at)
-                )
-            await db.commit()
 
     async with AsyncSession(test_engine) as db:
         active = await db.scalar(
@@ -621,20 +554,15 @@ async def test_cancel_removes_only_pristine_job_created_drafts(
         )
         assert active is not None
         actor_type = "tenant_admin" if report else "teacher"
-        if direct_edit:
-            with pytest.raises(ConflictException, match="Nothing was cancelled"):
-                await cancel_locked_job(db, active, actor_id=actor.id, actor_type=actor_type)
-            await db.rollback()
-        else:
-            assert await cancel_locked_job(db, active, actor_id=actor.id, actor_type=actor_type)
-            await db.commit()
+        message = "Only queued" if job_status == "running" else "already saved work"
+        with pytest.raises(ConflictException, match=message):
+            cancel_locked_job(active, actor_id=actor.id, actor_type=actor_type)
+        await db.rollback()
 
     async with AsyncSession(test_engine) as db:
+        model = ReportCard if report else StudentTermTeacherComment
         stored = await db.get(model, draft_id)
         saved_job = await db.get(AcademicJob, job.id)
-        assert saved_job is not None
-        if direct_edit:
-            assert stored is not None and saved_job.status == "running"
-        else:
-            assert stored is None and saved_job.status == "cancelled"
-            assert saved_job.processed == 1
+        assert stored is not None
+        assert saved_job is not None and saved_job.status == job_status
+        assert saved_job.processed == saved_job.undoable_processed == 1
