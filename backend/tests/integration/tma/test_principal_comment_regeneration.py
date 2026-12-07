@@ -1,6 +1,7 @@
 """Verify principal comment provenance on regenerated PostgreSQL report snapshots."""
 
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -8,8 +9,10 @@ from sqlalchemy import select
 from app.modules.report_cards.comment_models import CommentTemplate, CommentTemplateOwnerType
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
+from app.modules.report_cards.principal_comment_policy import refresh_principal_comment_for_performance
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.models import StudentAssessmentScore, StudentSubjectResult
+from app.modules.tenant_admins.models import TenantAdmin
 from tests.integration.tma.test_comment_authoritative_transactions import payload, seed_locked
 
 
@@ -109,3 +112,34 @@ async def test_regeneration_revalidates_principal_comment_provenance(tma_world, 
         assert old.principal_comment_source_template_id == (
             None if scenario == "manual" else original.id
         )
+
+
+@pytest.mark.asyncio
+async def test_regeneration_does_not_expose_private_edits_by_another_admin(tma_world):
+    w = tma_world
+    other_admin = TenantAdmin(
+        tenant_id=w.tenant.id, email=f"admin-{uuid4()}@example.com", password_hash="test-only"
+    )
+    source = CommentTemplate(
+        tenant_id=w.tenant.id,
+        tenant_admin_id=w.admin.id,
+        owner_type=CommentTemplateOwnerType.TENANT_ADMIN,
+        text="Previously published wording.",
+        minimum_score=Decimal("70"),
+        maximum_score=Decimal("85"),
+        is_default=True,
+    )
+    w.db.add_all([other_admin, source])
+    await w.db.flush()
+    saved_text = source.text
+
+    kwargs = dict(
+        admin=other_admin,
+        saved_text=saved_text,
+        source_template_id=source.id,
+        performance_percentage=Decimal("80"),
+    )
+    assert await refresh_principal_comment_for_performance(w.db, **kwargs) == (saved_text, source.id)
+    source.text = "Another admin's private edit."
+    await w.db.flush()
+    assert await refresh_principal_comment_for_performance(w.db, **kwargs) == (None, None)
