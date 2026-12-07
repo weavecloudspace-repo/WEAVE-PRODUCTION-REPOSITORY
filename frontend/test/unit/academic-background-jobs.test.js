@@ -9,6 +9,7 @@ import {
   jobLabel,
   jobPath,
   jobProgress,
+  reportGenerationCounts,
   jobStatusLabel,
 } from "../../src/features/academic-jobs/jobDisplay.js";
 
@@ -188,4 +189,13 @@ test("the Jobs popover uses the viewport-capped Dropdown as its only scroll area
   assert.match(dropdown, /\.\.\.placement/);
   const floating = source("components/ui/useFloatingMenu.js");
   assert.match(floating, /maxHeight: Math\.min\(maxHeight, next\.maxHeight\)/);
+});
+
+test("bulk report outcomes distinguish created, refreshed, and skipped drafts", () => {
+  const job = { kind: "report.generate", status: "completed", processed: 8, refreshed: 3, skipped: 2 };
+  assert.equal(reportGenerationCounts(job), "5 created · 3 refreshed · 2 skipped");
+  assert.match(completionCopy(job).detail, /5 created · 3 refreshed · 2 skipped/u);
+  assert.equal(reportGenerationCounts({ ...job, refreshed: null }), null);
+  assert.equal(reportGenerationCounts({ ...job, status: "cancelled" }), null);
+  assert.equal(reportGenerationCounts({ ...job, kind: "import" }), null);
 });

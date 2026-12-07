@@ -31,6 +31,7 @@ def _job(**kwargs):
                 processed=1,
                 undoable_processed=0,
                 skipped=0,
+                refreshed=None,
                 created_at=datetime.now(timezone.utc),
             )
             | kwargs
@@ -178,3 +179,25 @@ async def test_targets_are_frozen_only_when_admitted_then_reused(monkeypatch):
     job.status = "queued"  # A retry after target selection must not select again.
     assert await worker._claim(db, job)
     targets.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_report_chunk_counts_refreshes_without_double_counting_processed(monkeypatch):
+    job = _job(processed=0, total=2)
+    targets = [SimpleNamespace(target_id=uuid4()) for _ in range(2)]
+    db = SimpleNamespace(
+        scalar=AsyncMock(return_value=object()), scalars=AsyncMock(return_value=targets)
+    )
+    monkeypatch.setattr(worker, "get_current_tenant_admin", AsyncMock())
+    monkeypatch.setattr(worker, "ensure_academic_write_window", AsyncMock())
+    monkeypatch.setattr(worker.operations, "ensure_entitlement", AsyncMock())
+    monkeypatch.setattr(worker.operations, "validate_payload", lambda *_: object())
+
+    async def execute(*_, refreshed_targets, **__):
+        refreshed_targets.add(targets[1].target_id)
+        return {target.target_id: None for target in targets}
+
+    monkeypatch.setattr(worker.operations, "execute_batch", execute)
+    monkeypatch.setattr(worker.operations, "finalize_job", AsyncMock())
+    await worker._run_chunk(db, job)
+    assert (job.status, job.processed, job.refreshed, job.skipped) == ("completed", 2, 1, 0)

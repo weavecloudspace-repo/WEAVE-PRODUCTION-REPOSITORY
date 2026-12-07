@@ -68,7 +68,7 @@ const REPORT_CARD_ACTIONS = [
     id: "generate",
     title: "Generate class report cards",
     description:
-      "Create draft report cards for eligible students in the selected class and period. Students with blockers are listed in the job outcome.",
+      "Create missing drafts and refresh outdated drafts for eligible students in the selected class and period. Review skipped students in the job outcome.",
     icon: FilePlus2,
   },
   {
@@ -408,7 +408,7 @@ function BulkAcademicActionsWorkspace({
           </label>
         ) : pendingAction?.id === "generate" ? (
           <p className="text-sm text-text-muted">
-            Drafts use the default principal comment for each student’s performance range, when one is available. This job does not publish reports.
+            New drafts use the matching default principal comment when available. Refreshed drafts keep their existing principal comment. This job does not publish reports.
           </p>
         ) : (
           <p className="text-sm text-text-muted">

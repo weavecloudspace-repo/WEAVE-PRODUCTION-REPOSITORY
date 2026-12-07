@@ -5,12 +5,12 @@ import { runInNewContext } from "node:vm";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transformWithOxc } from "vite";
-import { isEmptyResultJob, jobProgress, jobStatusLabel } from "../../src/features/academic-jobs/jobDisplay.js";
+import { isEmptyResultJob, jobProgress, jobStatusLabel, reportGenerationCounts } from "../../src/features/academic-jobs/jobDisplay.js";
 
 const source = await readFile(new URL("../../src/features/academic-jobs/JobProgress.jsx", import.meta.url), "utf8");
 const snippet = source.slice(source.indexOf("export function JobStatus")).replace("export function ", "function ").replace("export default function ", "function ");
 const { code } = await transformWithOxc(snippet, "JobProgress.jsx", { jsx: { runtime: "classic" } });
-const JobProgress = runInNewContext(`${code}\nJobProgress`, { React, isEmptyResultJob, jobProgress, jobStatusLabel });
+const JobProgress = runInNewContext(`${code}\nJobProgress`, { React, isEmptyResultJob, jobProgress, jobStatusLabel, reportGenerationCounts });
 const render = (job) => renderToStaticMarkup(React.createElement(JobProgress, { job }));
 
 test("running job displays accessible determinate progress", () => {
@@ -56,4 +56,11 @@ test("the running highlight stays on the unfinished ring without changing progre
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(Ring, {
     progress: { total: 1, completed: 1, attention: 0, remaining: 0 }, running: true,
   })), /data-job-ring-sweep/);
+});
+
+
+test("running bulk report job retains progress and names draft outcome types", () => {
+  const html = render({ kind: "report.generate", status: "running", total: 8, processed: 4, refreshed: 2, skipped: 1 });
+  assert.match(html, /5 of 8 processed/);
+  assert.match(html, /2 created · 2 refreshed · 1 skipped/);
 });

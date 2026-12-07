@@ -144,22 +144,31 @@ async def test_generation_preserves_scope_and_defers_ranking_to_finalization(mon
     period = scope()
     first, second = uuid4(), uuid4()
     payload = operations.validate_payload("report.generate", period)
-    generate = AsyncMock(side_effect=[object(), BadRequestException("No locked results.")])
+    generate = AsyncMock(side_effect=[(object(), True), BadRequestException("No locked results.")])
     lock = AsyncMock()
     ranks = AsyncMock()
     monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
-    monkeypatch.setattr(ReportCardService, "generate_for_student", generate)
+    monkeypatch.setattr(ReportCardService, "generate_or_refresh_for_student", generate)
     monkeypatch.setattr(ReportCardService, "_lock_academic_evidence", lock)
     monkeypatch.setattr(ReportCardService, "_apply_class_positions", ranks)
 
+    refreshed = set()
+    journal = {}
     outcomes = await operations.execute_batch(
-        db, actor, "report.generate", payload, [first, second]
+        db,
+        actor,
+        "report.generate",
+        payload,
+        [first, second],
+        refreshed_targets=refreshed,
+        undo_evidence=journal,
     )
     assert outcomes == {first: None, second: "No locked results."}
+    assert refreshed == {first} and not journal
     for call in generate.await_args_list:
         assert call.kwargs["expected_class_id"] == period["class_id"]
-        assert call.kwargs["commit"] is False
-        assert call.kwargs["apply_positions"] is False
+        assert call.kwargs["academic_session_id"] == period["academic_session_id"]
+        assert call.kwargs["academic_term_id"] == period["academic_term_id"]
     ranks.assert_not_awaited()
 
     await operations.finalize_job(db, actor, "report.generate", payload)

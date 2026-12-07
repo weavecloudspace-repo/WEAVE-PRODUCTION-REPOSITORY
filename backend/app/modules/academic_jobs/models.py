@@ -32,6 +32,10 @@ class AcademicJob(TimestampMixin, Base):
             "undoable_processed >= 0 AND undoable_processed <= processed",
             name="ck_academic_jobs_undoable_counts",
         ),
+        CheckConstraint(
+            "refreshed IS NULL OR (refreshed >= 0 AND refreshed <= processed)",
+            name="ck_academic_jobs_refreshed_count",
+        ),
         Index("ix_academic_jobs_tenant_created", "tenant_id", "created_at"),
         Index("ix_academic_jobs_dispatch", "status", "created_at", "id"),
         Index(
@@ -72,6 +76,7 @@ class AcademicJob(TimestampMixin, Base):
     )
     total: Mapped[int] = mapped_column(Integer)
     processed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    refreshed: Mapped[int | None] = mapped_column(Integer)
     skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error: Mapped[str | None] = mapped_column(String(500))
     retryable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))

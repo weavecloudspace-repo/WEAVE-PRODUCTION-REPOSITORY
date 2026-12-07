@@ -140,6 +140,9 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
     )
     ids = [item.target_id for item in items]
     undo_evidence: dict[UUID, dict] = {}
+    refreshed_targets: set[UUID] = set()
+    if job.kind == "report.generate" and job.refreshed is None:
+        job.refreshed = 0
     record_undo = job.total <= MAX_UNDO_ITEMS and job.undoable_processed == job.processed
     if ids:
         if isinstance(actor, TeacherMembership):
@@ -165,9 +168,15 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                 before = await reopen_before(db, job, ids)
                 outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
                 undo_evidence = await reopen_after(db, job, before, outcomes)
-            elif job.kind == "report.generate" and record_undo:
+            elif job.kind == "report.generate":
                 outcomes = await operations.execute_batch(
-                    db, actor, job.kind, payload, ids, undo_evidence=undo_evidence
+                    db,
+                    actor,
+                    job.kind,
+                    payload,
+                    ids,
+                    undo_evidence=undo_evidence if record_undo else None,
+                    refreshed_targets=refreshed_targets,
                 )
             else:
                 outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
@@ -175,6 +184,8 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
             undo_evidence = await add_draft_sql_versions(db, job, undo_evidence)
         if outcomes.keys() != set(ids):
             raise RuntimeError("A job chunk did not report exactly one outcome per target")
+        if refreshed_targets:
+            job.refreshed = (job.refreshed or 0) + len(refreshed_targets)
         for item in items:
             reason = outcomes[item.target_id]
             if reason is None:
