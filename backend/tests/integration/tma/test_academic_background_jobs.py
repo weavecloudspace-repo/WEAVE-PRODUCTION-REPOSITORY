@@ -8,10 +8,11 @@ from arq.constants import result_key_prefix
 from arq.worker import Worker, func
 from fastapi import BackgroundTasks, Response
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config.settings import settings
 from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings
-from app.modules.academic_jobs import operations
+from app.modules.academic_jobs import operations, worker as academic_worker
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.router import create_job, get_job
 from app.modules.academic_jobs.schemas import AcademicJobCreate
@@ -148,6 +149,9 @@ async def test_queued_transitions_select_at_their_turn(
         return None
 
     monkeypatch.setattr(settings, "ACADEMIC_JOB_DEFER_RESULT_TARGETS", True)
+    monkeypatch.setattr(
+        academic_worker, "AsyncSessionLocal", async_sessionmaker(w.db.bind, expire_on_commit=False)
+    )
     monkeypatch.setattr(operations, "ensure_entitlement", approved_plan)
     w.admin.is_active = True
     w.admin.is_verified = True
