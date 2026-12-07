@@ -350,3 +350,26 @@ async def test_sync_class_generation_rolls_back_a_prefix_on_unexpected_failure(
             )
             is None
         )
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["student", "class"])
+@pytest.mark.asyncio
+async def test_sync_generation_refuses_a_closing_current_session(tma_world, bulk):
+    w = tma_world
+    student, _ = await w.student()
+    w.session.status = AcademicSessionStatus.CLOSING
+    await w.db.flush()
+    target = {"class_id": w.rooms[0].id} if bulk else {"student_id": student.id}
+    form = ReportCardGenerateRequest(
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+        **target,
+    )
+    with pytest.raises(ConflictException, match="current session is closing"):
+        await ReportCardService.generate(w.db, w.admin, form)
+    assert (
+        await ReportCardRepository.get_current_draft(
+            w.db, w.tenant.id, student.id, w.session.id, w.term.id
+        )
+        is None
+    )
