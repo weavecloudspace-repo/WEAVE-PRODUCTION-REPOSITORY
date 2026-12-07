@@ -23,7 +23,6 @@ from app.core.exceptions import (
 from app.modules.auth_identity.service import AuthIdentityService
 from app.modules.bulk_imports.chunking import chunk_import_items
 from app.modules.bulk_imports.models import ImportJob, ImportJobStatus
-from app.modules.bulk_imports.notification_service import BulkImportCommunicationService
 from app.modules.bulk_imports.repository import (
     ImportJobRepository,
     ImportRowErrorRepository,
@@ -220,7 +219,8 @@ class BulkImportLiveService:
                 "confirmed_at": now.isoformat(),
                 "queued_at": now.isoformat(),
                 "live_progress": True,
-                "notify_on_completion": notify_on_completion,
+                # Keep the legacy flag false for workers draining during rollout.
+                "notify_on_completion": False,
                 "valid_rows": len(staged_rows),
                 "invalid_rows": invalid_rows,
             }
@@ -264,7 +264,7 @@ class BulkImportLiveService:
                 job_id=str(import_job.id),
                 tenant_id=str(actor.tenant_id),
                 actor_id=str(actor.id),
-                notify_on_completion=notify_on_completion,
+                notify_on_completion=False,
             )
         except Exception as exc:
             failed_job = await ImportJobRepository.get_job_by_id(
@@ -353,7 +353,7 @@ class BulkImportLiveService:
             job_id=str(import_job.id),
             tenant_id=str(actor.tenant_id),
             actor_id=str(actor.id),
-            notify_on_completion=bool(metadata_json.get("notify_on_completion", True)),
+            notify_on_completion=False,
             retry_attempt=retry_attempt,
         )
         if not queued:
@@ -407,7 +407,6 @@ class BulkImportLiveService:
         tenant_id: UUID,
         actor_id: UUID,
         job_id: UUID,
-        notify_on_completion: bool = True,
     ) -> dict[str, int | str]:
         import_job = await ImportJobRepository.get_job_by_id(
             db=db,
@@ -639,22 +638,6 @@ class BulkImportLiveService:
                     metadata_json=metadata_json,
                 ),
             )
-
-            if notify_on_completion:
-                if final_status == ImportJobStatus.FAILED:
-                    await BulkImportCommunicationService.create_failure_notification(
-                        db=db,
-                        tenant_id=tenant_id,
-                        recipient_admin_id=actor_id,
-                        import_job=import_job,
-                    )
-                else:
-                    await BulkImportCommunicationService.create_completion_notification(
-                        db=db,
-                        tenant_id=tenant_id,
-                        recipient_admin_id=actor_id,
-                        import_job=import_job,
-                    )
 
             if successful_rows > 0:
                 await SubscriptionFeatureService.invalidate_tenant_subscription_state(tenant_id)

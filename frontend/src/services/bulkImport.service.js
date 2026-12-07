@@ -71,7 +71,6 @@ export const bulkImportService = {
   dryRun: (file, requestOptions = {}) => {
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("notify_on_completion", "true");
 
     return api.postForm(
       `/tenant-admin/imports/${STUDENT_RESOURCE_TYPE}/dry-run`,

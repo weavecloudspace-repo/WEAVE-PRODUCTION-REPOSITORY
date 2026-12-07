@@ -63,7 +63,7 @@ async def process_bulk_import_job(
     actor_id: str,
     notify_on_completion: bool = True,
 ) -> dict[str, int | str]:
-    """Process one confirmed bulk-import job."""
+    """Process an import. Keep the unused last argument for old queue messages."""
 
     _ = ctx
     parsed_job_id = UUID(job_id)
@@ -82,7 +82,6 @@ async def process_bulk_import_job(
                     tenant_id=parsed_tenant_id,
                     actor_id=parsed_actor_id,
                     job_id=parsed_job_id,
-                    notify_on_completion=notify_on_completion,
                 )
             except Exception:
                 await db.rollback()
