@@ -21,6 +21,7 @@ import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import ReportCardPreview from "../../components/shared/ReportCardPreview";
 import useReportCardPreview from "../../components/shared/useReportCardPreview";
+import { JOB_FEEDBACK_TOAST } from "../academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
@@ -414,7 +415,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       if (generationTarget === "class") {
         const queued = await academicJobsService.enqueue("report.generate", payload);
         setGenerationJob(queued);
-        showSuccess(queued?.status === "queued" ? "Report-card generation queued. You can keep working." : "Report-card job accepted. View its status on the Jobs page.");
+        showSuccess(queued?.status === "queued" ? "Report-card generation queued. You can keep working." : "Report-card job accepted. View its status on the Jobs page.", JOB_FEEDBACK_TOAST);
         return;
       }
       const response = await reportCardService.generateReportCard(payload);

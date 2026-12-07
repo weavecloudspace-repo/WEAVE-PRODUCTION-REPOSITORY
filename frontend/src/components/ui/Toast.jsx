@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { cn } from "../../utils/cn";
+import { useJobFeedbackDismiss } from "../../hooks/useJobFeedbackDismiss";
 import { toastBus } from "../../hooks/useToast";
 import { appendToast } from "../../utils/toastPolicy";
 
@@ -28,18 +29,30 @@ const icons = {
 function ToastCard({ toast, onClose }) {
   const Icon = icons[toast.type] || icons.info;
 
-  useEffect(() => {
-    if (toast.duration == null || toast.duration <= 0) return;
-    const timeoutId = window.setTimeout(() => onClose(toast.id), toast.duration);
-    return () => window.clearTimeout(timeoutId);
-  }, [onClose, toast.duration, toast.id]);
+  const close = useCallback(() => onClose(toast.id), [onClose, toast.id]);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const { leaving, dismiss } = useJobFeedbackDismiss(
+    close,
+    toast.duration,
+    toast.jobFeedback && (hovered || focused),
+    toast.jobFeedback,
+  );
 
   return (
     <div
       className={cn(
-        "pointer-events-auto flex w-full items-start gap-3 rounded-2xl border px-4 py-3 shadow-premium animate-fadein sm:max-w-sm",
+        "pointer-events-auto flex w-full items-start gap-3 rounded-2xl border px-4 py-3 shadow-premium sm:max-w-sm",
+        !toast.jobFeedback && "animate-fadein",
         toneClasses[toast.type] || toneClasses.info
       )}
+      data-job-motion={toast.jobFeedback ? (leaving ? "leaving" : "toast") : undefined}
+      onPointerEnter={toast.jobFeedback ? () => setHovered(true) : undefined}
+      onPointerLeave={toast.jobFeedback ? () => setHovered(false) : undefined}
+      onFocus={toast.jobFeedback ? () => setFocused(true) : undefined}
+      onBlur={toast.jobFeedback ? (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      } : undefined}
       role={toast.type === "error" ? "alert" : "status"}
       aria-live={toast.type === "error" ? "assertive" : "polite"}
     >
@@ -47,7 +60,7 @@ function ToastCard({ toast, onClose }) {
       <p className="min-w-0 flex-1 text-sm font-medium leading-6 text-text-soft">{toast.message}</p>
       <button
         type="button"
-        onClick={() => onClose(toast.id)}
+        onClick={dismiss}
         className="rounded-lg p-1 text-text-faint transition hover:bg-surface-muted hover:text-text"
         aria-label="Dismiss notification"
       >

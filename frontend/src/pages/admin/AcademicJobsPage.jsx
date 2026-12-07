@@ -8,6 +8,7 @@ import AcademicJobFilters from "../../features/academic-jobs/AcademicJobFilters"
 import JobProgress, { JobStatus } from "../../features/academic-jobs/JobProgress";
 import { jobLabel, jobPath } from "../../features/academic-jobs/jobDisplay";
 import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
+import { JOB_FEEDBACK_TOAST } from "../../features/academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { academicJobsService } from "../../services/academicJobsService";
 import { getErrorMessage } from "../../services/api";
@@ -104,7 +105,7 @@ export default function AcademicJobsPage({ category }) {
     setRetrying(job.id);
     try {
       await academicJobsService.retry(job.id);
-      showSuccess("Job queued again. Committed work won’t be repeated.");
+      showSuccess("Job queued again. Committed work won’t be repeated.", JOB_FEEDBACK_TOAST);
     } catch (retryError) {
       showError(getErrorMessage(retryError, "Could not retry this job."));
     } finally {
