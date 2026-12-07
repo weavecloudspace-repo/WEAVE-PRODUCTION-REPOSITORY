@@ -1,10 +1,12 @@
 """Best-effort ARQ dispatch backed by PostgreSQL recovery."""
 
 import asyncio
+from time import time
 from uuid import UUID
 
 from arq import create_pool
 from arq.connections import ArqRedis
+from arq.constants import result_key_prefix
 
 from app.config.logging import get_logger
 from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings
@@ -18,6 +20,7 @@ async def dispatch(
     revision: int,
     *,
     pool: ArqRedis | None = None,
+    recover: bool = False,
 ) -> None:
     pool_owner = pool is None
     try:
@@ -28,15 +31,29 @@ async def dispatch(
                     default_queue_name=HEAVY_QUEUE_NAME,
                     retry=0,
                 )
-            await pool.enqueue_job(
+            job_key = f"academic:{job_id}:{revision}"
+            delivery = await pool.enqueue_job(
                 "process_academic_job",
                 str(tenant_id),
                 str(job_id),
                 revision,
                 _queue_name=HEAVY_QUEUE_NAME,
-                _job_id=f"academic:{job_id}:{revision}",
+                _job_id=job_key,
                 _expires=3600,
             )
+            if recover and delivery is None and await pool.exists(result_key_prefix + job_key):
+                # A worker from before this handler existed can retain an "unknown
+                # function" result. Stay fenced by the same database revision, but
+                # give recovery a fresh, bounded delivery ID instead of deleting Redis state.
+                await pool.enqueue_job(
+                    "process_academic_job",
+                    str(tenant_id),
+                    str(job_id),
+                    revision,
+                    _queue_name=HEAVY_QUEUE_NAME,
+                    _job_id=f"{job_key}:recover:{int(time()) // 60}",
+                    _expires=120,
+                )
     except Exception:
         # An active row remains discoverable in PostgreSQL even during a Redis outage.
         logger.warning("Academic job dispatch deferred", extra={"job_id": str(job_id)})
