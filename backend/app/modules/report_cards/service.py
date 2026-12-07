@@ -712,6 +712,66 @@ class ReportCardService:
         apply_positions: bool = True,
         expected_class_id: uuid.UUID | None = None,
     ) -> ReportCardResponse:
+        card, _ = await ReportCardService._prepare_student_draft(
+            db,
+            actor,
+            student_id=student_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            principal_comment=principal_comment,
+            principal_template_id=principal_template_id,
+            apply_default_principal_template=apply_default_principal_template,
+            expected_class_id=expected_class_id,
+        )
+        if apply_positions and card.class_id is not None:
+            await ReportCardService._apply_class_positions(
+                db,
+                actor.tenant_id,
+                card.class_id,
+                academic_session_id,
+                academic_term_id,
+            )
+        if commit:
+            await db.commit()
+        return await ReportCardService.get(db, actor, card.id)
+
+    @staticmethod
+    async def generate_or_refresh_for_student(
+        db: AsyncSession,
+        actor: TenantAdmin,
+        *,
+        student_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+        expected_class_id: uuid.UUID,
+        apply_default_principal_template: bool = False,
+    ) -> tuple[ReportCard, bool]:
+        """Build one bulk draft inside the worker's savepoint; do not commit here."""
+        return await ReportCardService._prepare_student_draft(
+            db,
+            actor,
+            student_id=student_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            apply_default_principal_template=apply_default_principal_template,
+            expected_class_id=expected_class_id,
+            refresh_outdated_draft=True,
+        )
+
+    @staticmethod
+    async def _prepare_student_draft(
+        db: AsyncSession,
+        actor: TenantAdmin,
+        *,
+        student_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+        principal_comment: str | None = None,
+        principal_template_id: uuid.UUID | None = None,
+        apply_default_principal_template: bool = False,
+        expected_class_id: uuid.UUID | None = None,
+        refresh_outdated_draft: bool = False,
+    ) -> tuple[ReportCard, bool]:
         await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student = await StudentRepository.get_student_by_id(
             db=db,
@@ -732,9 +792,26 @@ class ReportCardService:
             student_id,
             academic_session_id,
             academic_term_id,
+            lock=refresh_outdated_draft,
         )
         if existing_draft is not None:
-            raise BadRequestException("A current report draft already exists for this student.")
+            if not refresh_outdated_draft or not existing_draft.is_outdated:
+                raise BadRequestException("A current report draft already exists for this student.")
+            if existing_draft.class_id != expected_class_id:
+                raise BadRequestException("The outdated draft is outside the selected class.")
+            card = await ReportCardService._create_card_from_results(
+                db,
+                actor=actor,
+                student=student,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+                principal_comment=existing_draft.principal_comment,
+                principal_template_id=None,
+                apply_default_principal_template=False,
+                replaces=existing_draft,
+                expected_class_id=expected_class_id,
+            )
+            return card, True
 
         published = await ReportCardRepository.get_current_published(
             db,
@@ -758,17 +835,7 @@ class ReportCardService:
             replaces=published,
             expected_class_id=expected_class_id,
         )
-        if apply_positions and card.class_id is not None:
-            await ReportCardService._apply_class_positions(
-                db,
-                actor.tenant_id,
-                card.class_id,
-                academic_session_id,
-                academic_term_id,
-            )
-        if commit:
-            await db.commit()
-        return await ReportCardService.get(db, actor, card.id)
+        return card, False
 
     @staticmethod
     async def regenerate(

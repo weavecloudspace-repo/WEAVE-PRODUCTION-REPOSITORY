@@ -19,7 +19,7 @@ export const isTeacherCommentJob = (job) =>
 
 export const isActiveJob = ({ status }) => status === "queued" || status === "running";
 export const canCancelAcademicJob = (job) => Boolean(
-  job?.id && job.kind !== "import" && job.can_cancel === true && isActiveJob(job),
+  job?.id && job.kind !== "import" && job.can_cancel === true && job.status === "queued",
 );
 export const jobLabel = (job) =>
   job.kind === "result.transition"
@@ -68,6 +68,14 @@ export function importJobForDisplay(record) {
     class_name: record.original_filename || "Import History",
     updated_at: record.updated_at || record.created_at,
   };
+}
+
+export function reportGenerationCounts(job) {
+  if (job.kind !== "report.generate" || job.refreshed == null || job.status === "cancelled") return null;
+  const processed = Math.max(0, Number(job.processed) || 0);
+  const refreshed = Math.min(processed, Math.max(0, Number(job.refreshed) || 0));
+  const skipped = Math.max(0, Number(job.skipped) || 0);
+  return `${processed - refreshed} created · ${refreshed} refreshed · ${skipped} skipped`;
 }
 
 export function jobProgress(job) {

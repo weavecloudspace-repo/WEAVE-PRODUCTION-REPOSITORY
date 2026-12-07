@@ -2,7 +2,7 @@ import { Check, TriangleAlert } from "lucide-react";
 
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
-import { emptyResultJobMessage, isEmptyResultJob, jobLabel } from "./jobDisplay";
+import { emptyResultJobMessage, isEmptyResultJob, jobLabel, reportGenerationCounts } from "./jobDisplay";
 import { JobStatus } from "./JobProgress";
 import { jobOutcomeCopy } from "./jobOutcomeDisplay";
 
@@ -28,7 +28,7 @@ export default function JobOutcomeModal({ job, open, onClose, filter, offset, pa
         {job ? (<>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-muted/35 px-4 py-3 sm:px-5 sm:py-4">
             <p className="text-sm font-medium text-text">
-              {empty ? "No results changed" : `${job.processed || 0} succeeded · ${job.skipped || 0} skipped`}
+              {empty ? "No results changed" : (reportGenerationCounts(job) ?? `${job.processed || 0} succeeded · ${job.skipped || 0} skipped`)}
             </p>
             <JobStatus job={job} />
           </div>

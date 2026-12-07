@@ -34,11 +34,11 @@ def _job(**overrides):
     ("values", "expected"),
     [
         ({"status": "queued"}, True),
-        ({}, True),
+        ({}, False),
         ({"processed": 2}, False),
-        ({"processed": 2, "undoable_processed": 2}, True),
-        ({"processed": 5001, "undoable_processed": 5001}, False),
-        ({"kind": "report.publish", "processed": 1, "undoable_processed": 1}, False),
+        ({"processed": 2, "undoable_processed": 2}, False),
+        ({"status": "queued", "processed": 2, "undoable_processed": 2}, False),
+        ({"kind": "report.publish", "status": "queued"}, True),
         ({"status": "completed"}, False),
         ({"status": "cancelled"}, False),
     ],
@@ -47,31 +47,33 @@ def test_cancellation_capability(values, expected):
     assert can_cancel(_job(**values)) is expected
 
 
-@pytest.mark.asyncio
-async def test_cancellation_boundary_fences_a_stale_delivery_and_is_idempotent():
+def test_cancellation_boundary_fences_a_stale_delivery_and_is_idempotent():
     job = _job(status="queued", targets_pending=True)
-    db = SimpleNamespace(execute=AsyncMock())
     actor_id = uuid4()
 
-    assert await cancel_locked_job(db, job, actor_id=actor_id, actor_type="teacher")
+    assert cancel_locked_job(job, actor_id=actor_id, actor_type="teacher")
     assert job.status == "cancelled"
     assert job.processed == 0 and job.skipped == 1
     assert not job.targets_pending and not job.retryable
     assert job.revision == 9
     assert job.cancelled_by_id == actor_id and job.cancelled_by_actor_type == "teacher"
-    assert not await cancel_locked_job(db, job, actor_id=actor_id, actor_type="teacher")
+    assert not cancel_locked_job(job, actor_id=actor_id, actor_type="teacher")
     assert job.revision == 9
-    db.execute.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_legacy_reopen_and_publication_refuse_untracked_committed_changes():
-    db = SimpleNamespace(execute=AsyncMock())
-    for job in [_job(processed=2), _job(kind="report.publish", processed=2)]:
-        with pytest.raises(ConflictException, match="Nothing was cancelled"):
-            await cancel_locked_job(db, job, actor_id=uuid4(), actor_type="tenant_admin")
-        assert job.status == "running" and job.revision == 8
-    db.execute.assert_not_awaited()
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"status": "running"}, "Only queued"),
+        ({"status": "running", "processed": 2, "undoable_processed": 2}, "Only queued"),
+        ({"status": "queued", "processed": 2, "undoable_processed": 2}, "already saved work"),
+    ],
+)
+def test_reject_running_and_requeued_with_committed_work(overrides, message):
+    job = _job(**overrides)
+    with pytest.raises(ConflictException, match=message):
+        cancel_locked_job(job, actor_id=uuid4(), actor_type="tenant_admin")
+    assert job.status == overrides["status"] and job.revision == 8
 
 
 @pytest.mark.parametrize(("module", "teacher"), [(router, False), (teacher_router, True)])

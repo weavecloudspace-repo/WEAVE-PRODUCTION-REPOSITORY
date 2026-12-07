@@ -176,6 +176,7 @@ async def execute_batch(
     target_ids: list[UUID],
     *,
     undo_evidence: dict[UUID, dict] | None = None,
+    refreshed_targets: set[UUID] | None = None,
 ) -> dict[UUID, str | None]:
     """Apply a bounded batch; the caller commits changes and checkpoints together."""
     await ensure_entitlement(db, actor.tenant_id)
@@ -220,22 +221,25 @@ async def execute_batch(
     for student_id in target_ids:
         try:
             async with db.begin_nested():
-                card = await ReportCardService.generate_for_student(
+                card, refreshed = await ReportCardService.generate_or_refresh_for_student(
                     db,
                     actor,
                     student_id=student_id,
                     academic_session_id=payload.academic_session_id,
                     academic_term_id=payload.academic_term_id,
                     apply_default_principal_template=payload.apply_default_principal_template,
-                    commit=False,
-                    apply_positions=False,
                     expected_class_id=payload.class_id,
                 )
         except (BadRequestException, ConflictException, NotFoundException) as exc:
             outcomes[student_id] = exc.detail
         else:
             outcomes[student_id] = None
-            if undo_evidence is not None:
+            if refreshed:
+                if refreshed_targets is not None:
+                    refreshed_targets.add(student_id)
+                # Refresh archived a predecessor. Deleting only the replacement
+                # is not an undo of that operation.
+            elif undo_evidence is not None:
                 undo_evidence[student_id] = draft_evidence(card.id, card.updated_at)
     return outcomes
 
