@@ -3,6 +3,8 @@
 from uuid import uuid4
 
 import pytest
+from arq import create_pool
+from arq.constants import result_key_prefix
 from arq.worker import Worker, func
 from fastapi import BackgroundTasks, Response
 from sqlalchemy import select
@@ -11,7 +13,7 @@ from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings
 from app.modules.academic_jobs import operations
 from app.modules.academic_jobs.router import create_job, get_job
 from app.modules.academic_jobs.schemas import AcademicJobCreate
-from app.modules.academic_jobs.worker import process_academic_job
+from app.modules.academic_jobs.worker import process_academic_job, recover_academic_jobs
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
 from app.modules.student_academics.models import AcademicResultStatus, StudentSubjectResult
@@ -49,7 +51,7 @@ async def test_bulk_academic_lifecycle_runs_on_heavy_queue(tma_committed_world, 
         "academic_term_id": str(w.term.id),
     }
 
-    async def run(kind, **details):
+    async def run(kind, *, simulate_old_worker=False, **details):
         request = AcademicJobCreate(request_id=uuid4(), kind=kind, payload={**scope, **details})
         tasks = BackgroundTasks()
         job = await create_job(request, w.db, w.admin, tasks)
@@ -57,7 +59,16 @@ async def test_bulk_academic_lifecycle_runs_on_heavy_queue(tma_committed_world, 
         repeated = BackgroundTasks()
         assert (await create_job(request, w.db, w.admin, repeated)).id == job.id
         assert repeated.tasks == []
-        await tasks()
+        if simulate_old_worker:
+            pool = await create_pool(get_arq_redis_settings(), default_queue_name=queue)
+            try:
+                await pool.setex(f"{result_key_prefix}academic:{job.id}:0", 600, b"old-worker")
+                await tasks()
+                await recover_academic_jobs({"redis": pool}, tenant_id=w.tenant.id)
+            finally:
+                await pool.aclose()
+        else:
+            await tasks()
 
         worker = Worker(
             [func(process_academic_job, keep_result=0, max_tries=1)],
@@ -83,7 +94,12 @@ async def test_bulk_academic_lifecycle_runs_on_heavy_queue(tma_committed_world, 
         assert finished.outcomes[0].status == "processed"
         return finished
 
-    await run("result.reopen", confirmation="BULK_REOPEN_RESULTS", reason="Integration test")
+    await run(
+        "result.reopen",
+        simulate_old_worker=True,
+        confirmation="BULK_REOPEN_RESULTS",
+        reason="Integration test",
+    )
     await w.db.refresh(result)
     assert result.status == AcademicResultStatus.DRAFT
 

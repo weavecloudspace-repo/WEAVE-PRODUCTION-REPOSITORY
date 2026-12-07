@@ -278,4 +278,4 @@ async def recover_academic_jobs(ctx: dict[str, Any], *, tenant_id: UUID | None =
     async with AsyncSessionLocal() as db:
         rows = (await db.execute(stmt)).all()
     for tenant, job, revision in rows:
-        await dispatch(tenant, job, revision, pool=ctx.get("redis"))
+        await dispatch(tenant, job, revision, pool=ctx.get("redis"), recover=True)
