@@ -53,6 +53,7 @@ class OverviewStudentReadiness:
     result: StudentResultReadiness
     teacher_status: str
     principal_available: bool
+    admin_commented: bool = False
 
 
 async def _enrollments(
@@ -274,7 +275,7 @@ async def _teacher_statuses(
     term_id: uuid.UUID,
     snapshots: dict[uuid.UUID, StudentResultReadiness],
     enrollments: dict[uuid.UUID, StudentEnrollment],
-) -> dict[uuid.UUID, str]:
+) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, uuid.UUID]]:
     class_ids = {row.class_id for row in enrollments.values() if row.class_id is not None}
     classrooms: dict[uuid.UUID, ClassRoom] = {}
     if class_ids:
@@ -289,6 +290,7 @@ async def _teacher_statuses(
 
     contexts: dict[uuid.UUID, tuple[StudentEnrollment, ClassRoom]] = {}
     statuses = dict.fromkeys(snapshots, "missing")
+    override_authors: dict[uuid.UUID, uuid.UUID] = {}
     for student_id in snapshots:
         enrollment = enrollments.get(student_id)
         if enrollment is None or enrollment.class_id is None:
@@ -298,7 +300,7 @@ async def _teacher_statuses(
             raise NotFoundException("Student class not found.")
         contexts[student_id] = (enrollment, classroom)
     if not contexts:
-        return statuses
+        return statuses, override_authors
 
     enrollment_ids = {enrollment.id for enrollment, _ in contexts.values()}
     overrides = (
@@ -312,23 +314,22 @@ async def _teacher_statuses(
                 TeacherCommentOverride.academic_term_id == term_id,
                 TeacherCommentOverride.withdrawn_at.is_(None),
             )
-            .order_by(TeacherCommentOverride.created_at.desc())
+            .order_by(TeacherCommentOverride.created_at.desc(), TeacherCommentOverride.id.desc())
         )
     ).scalars()
-    overridden: set[uuid.UUID] = set()
     for row in overrides:
         enrollment, classroom = contexts[row.student_id]
         if row.student_enrollment_id == enrollment.id and row.class_id == classroom.id:
-            overridden.add(row.student_id)
+            override_authors.setdefault(row.student_id, row.admin_id)
             statuses[row.student_id] = "submitted_or_overridden"
 
     pending = {
         student_id: (enrollment, classroom)
         for student_id, (enrollment, classroom) in contexts.items()
-        if student_id not in overridden and classroom.teacher_membership_id is not None
+        if student_id not in override_authors and classroom.teacher_membership_id is not None
     }
     if not pending:
-        return statuses
+        return statuses, override_authors
     comments = (
         await db.execute(
             select(StudentTermTeacherComment)
@@ -370,7 +371,7 @@ async def _teacher_statuses(
     if stale:
         db.add_all(stale)
         await db.flush()
-    return statuses
+    return statuses, override_authors
 
 
 async def resolve_result_readiness_batch(
@@ -443,7 +444,7 @@ class ReportOverviewBatch:
             academic_term_id=academic_term_id,
             enrollments=enrollments,
         )
-        statuses = await _teacher_statuses(
+        statuses, override_authors = await _teacher_statuses(
             db, tenant_id, academic_session_id, academic_term_id, snapshots, enrollments
         )
         templates: list[CommentTemplate] = []
@@ -467,6 +468,7 @@ class ReportOverviewBatch:
                 result=snapshot,
                 teacher_status=statuses[student_id],
                 principal_available=_principal_available(snapshot, templates, minima),
+                admin_commented=override_authors.get(student_id) == actor.id,
             )
             for student_id, snapshot in snapshots.items()
         }

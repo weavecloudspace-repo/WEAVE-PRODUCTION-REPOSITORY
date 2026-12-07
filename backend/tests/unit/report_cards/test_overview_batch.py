@@ -169,17 +169,21 @@ async def test_comment_override_precedence_and_stale_comment_batch_update():
     stale_comment = comment(stale, "69")
     incomplete_comment = comment(incomplete)
     old_teacher_comment = comment(wrong_teacher, teacher=uuid4())
+    admin_id = uuid4()
     override = SimpleNamespace(
         student_id=overridden,
+        admin_id=admin_id,
         student_enrollment_id=enrollments[overridden].id,
         class_id=class_id,
     )
+    prior_override = SimpleNamespace(**(vars(override) | {"admin_id": uuid4()}))
+    moved_override = SimpleNamespace(**(vars(override) | {"class_id": uuid4()}))
     snapshots = {key: _snapshot(complete=key not in {incomplete, overridden}) for key in students}
     db = SimpleNamespace(
         execute=AsyncMock(
             side_effect=[
                 _rows(scalars=[classroom]),
-                _rows(scalars=[override]),
+                _rows(scalars=[moved_override, override, prior_override]),
                 _rows(
                     scalars=[valid_comment, stale_comment, incomplete_comment, old_teacher_comment]
                 ),
@@ -189,7 +193,7 @@ async def test_comment_override_precedence_and_stale_comment_batch_update():
         flush=AsyncMock(),
     )
 
-    statuses = await batch._teacher_statuses(
+    statuses, override_authors = await batch._teacher_statuses(
         db,
         tenant_id,
         session_id,
@@ -199,6 +203,10 @@ async def test_comment_override_precedence_and_stale_comment_batch_update():
     )
 
     assert statuses[valid] == statuses[overridden] == "submitted_or_overridden"
+    assert override_authors == {overridden: admin_id}
+    override_query = str(db.execute.await_args_list[1].args[0])
+    assert "withdrawn_at IS NULL" in override_query
+    assert "created_at DESC" in override_query and "id DESC" in override_query
     assert all(
         statuses[key] == "needs_review" for key in [stale, incomplete, missing, wrong_teacher]
     )
@@ -246,14 +254,20 @@ async def test_mixed_cache_hits_compute_only_misses(monkeypatch):
     set_many = AsyncMock()
     enrollments = AsyncMock(return_value={})
     cold = AsyncMock(return_value={miss: miss_snapshot, malformed: miss_snapshot})
-    statuses = AsyncMock(return_value={key: "missing" for key in [hit, miss, malformed]})
+    admin_id = uuid4()
+    statuses = AsyncMock(
+        return_value=(
+            {hit: "submitted_or_overridden", miss: "submitted_or_overridden", malformed: "missing"},
+            {hit: admin_id, miss: uuid4()},
+        )
+    )
     monkeypatch.setattr(ReportReadinessCache, "get_many", get_many)
     monkeypatch.setattr(ReportReadinessCache, "set_many", set_many)
     monkeypatch.setattr(batch, "_enrollments", enrollments)
     monkeypatch.setattr(batch, "_cold_snapshots", cold)
     monkeypatch.setattr(batch, "_teacher_statuses", statuses)
     db = SimpleNamespace(execute=AsyncMock(return_value=_rows()))
-    actor = SimpleNamespace(tenant_id=tenant_id, id=uuid4())
+    actor = SimpleNamespace(tenant_id=tenant_id, id=admin_id)
 
     output = await batch.ReportOverviewBatch.resolve(
         db,
@@ -264,6 +278,8 @@ async def test_mixed_cache_hits_compute_only_misses(monkeypatch):
     )
 
     assert output[hit].result == cached_snapshot
+    assert output[hit].admin_commented is True
+    assert output[miss].admin_commented is output[malformed].admin_commented is False
     assert output[miss].result == output[malformed].result == miss_snapshot
     assert cold.await_args.args[4] == {miss, malformed}
     assert set(set_many.await_args.args[0]) == {miss, malformed}

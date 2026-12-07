@@ -272,7 +272,10 @@ export default function AdminStudentBroadsheetPage() {
                         meta={row.admission_number} url={row.passport_photo_url} studentId={row.student_id} {...scope} />
                       <p className="text-sm font-medium text-text-soft">{row.class_name}</p>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:block">
-                        <Badge variant={ready ? "success" : "warning"}>{ready ? "Ready" : "Needs attention"}</Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={ready ? "success" : "warning"}>{ready ? "Ready" : "Needs attention"}</Badge>
+                          {row.admin_commented ? <Badge variant="info">You commented</Badge> : null}
+                        </div>
                         <p className="text-xs text-text-muted sm:mt-1">{row.submitted_count}/{row.expected_count} locked · {teacherCommentLabel[row.teacher_comment_status] || "Check comment"}</p>
                         <p className="text-xs text-text-muted sm:mt-1">{row.principal_comment_status === "available" ? "Principal template matches" : "No matching principal template"}</p>
                       </div>
