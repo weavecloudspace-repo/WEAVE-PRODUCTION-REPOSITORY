@@ -33,7 +33,7 @@ function Picker({ label, all, value, onChange, options, searchPlaceholder, disab
       onChange={onChange}
       searchable={Boolean(searchPlaceholder)}
       searchPlaceholder={searchPlaceholder}
-      buttonClassName="min-h-11 rounded-full border-border bg-surface-muted/40 px-4 py-2 text-sm font-medium text-text hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+      buttonClassName="min-h-11 rounded-lg border-border bg-surface-muted/40 px-4 py-2 text-sm font-medium text-text hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
     />
   );
 }

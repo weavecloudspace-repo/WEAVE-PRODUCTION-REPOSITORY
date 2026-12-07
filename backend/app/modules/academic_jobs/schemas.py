@@ -61,3 +61,7 @@ class AcademicJobDetail(AcademicJobSummary):
 class AcademicJobList(BaseModel):
     items: list[AcademicJobSummary]
     total: int
+
+
+class AcademicJobHistoryClear(BaseModel):
+    cleared: int

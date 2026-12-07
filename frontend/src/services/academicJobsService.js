@@ -57,5 +57,9 @@ export const academicJobsService = {
     return request;
   },
 
+  clearCompletedHistory: (category) => api.delete(
+    `${ROOT}/history?${new URLSearchParams({ category })}`,
+  ),
+
   retry: async (id) => announce(await api.post(`${ROOT}/${encodeURIComponent(id)}/retry`)),
 };
