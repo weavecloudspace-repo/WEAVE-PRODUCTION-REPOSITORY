@@ -30,7 +30,9 @@ def setup_override(monkeypatch):
     )
     monkeypatch.setattr(comment_service, "acquire_academic_lifecycle_lock", AsyncMock())
     monkeypatch.setattr(
-        ReportCommentService, "_current_comment_context", AsyncMock(return_value=(enrollment, classroom))
+        ReportCommentService,
+        "_current_comment_context",
+        AsyncMock(return_value=(enrollment, classroom)),
     )
     mark_outdated = AsyncMock()
     monkeypatch.setattr(
@@ -98,6 +100,8 @@ async def test_unwithdrawn_query_falls_back_to_valid_teacher_submission(monkeypa
     )
 
     assert response[:3] == (
-        comment.comment_text, TeacherCommentSource.TEACHER_SUBMISSION, comment.id
+        comment.comment_text,
+        TeacherCommentSource.TEACHER_SUBMISSION,
+        comment.id,
     )
     assert "withdrawn_at IS NULL" in str(db.execute.await_args_list[0].args[0])

@@ -1201,7 +1201,9 @@ class ReportCommentService:
             await db.execute(
                 select(TeacherCommentOverride)
                 .where(*scope)
-                .order_by(TeacherCommentOverride.created_at.desc(), TeacherCommentOverride.id.desc())
+                .order_by(
+                    TeacherCommentOverride.created_at.desc(), TeacherCommentOverride.id.desc()
+                )
                 .limit(1)
             )
         ).scalar_one_or_none()
@@ -1274,7 +1276,11 @@ class ReportCommentService:
             .values(withdrawn_at=datetime.now(timezone.utc), withdrawn_by_admin_id=admin.id)
         )
         await ReportCardRepository.mark_outdated_for_student_period(
-            db, admin.tenant_id, target.student_id, target.academic_session_id, target.academic_term_id
+            db,
+            admin.tenant_id,
+            target.student_id,
+            target.academic_session_id,
+            target.academic_term_id,
         )
         await db.commit()
 
