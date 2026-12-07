@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, useParams } from "react-router-dom";
+import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import AcademicLevelsWorkspace from "../../features/academic-admin/AcademicLevelsWorkspace";
 import AcademicPeriodsWorkspace from "../../features/academic-admin/AcademicPeriodsWorkspace";
 import AcademicWorkflowShell from "../../features/academic-admin/AcademicWorkflowShell";
@@ -40,6 +40,7 @@ const asItems = (r) =>
 
 export default function AcademicWorkflowPage() {
   const { workflow: routeWorkflow = "sessions" } = useParams();
+  const [searchParams] = useSearchParams();
   const workflow = workflowAliases[routeWorkflow] || routeWorkflow;
   const { entitlements } = useSubscription();
   const bulkAcademicAllowed = Boolean(
@@ -99,6 +100,14 @@ export default function AcademicWorkflowPage() {
       })),
     [],
   );
+
+  if (workflow === "report-cards" && (searchParams.get("view") || searchParams.get("tab")) === "ready") {
+    const period = new URLSearchParams(searchParams);
+    period.delete("view");
+    period.delete("tab");
+    period.delete("preview");
+    return <Navigate to={`/admin/academic/results/broadsheet?${period}`} replace />;
+  }
 
   if (!academicWorkflowConfig[workflow]) {
     return <Navigate to="/admin/academic" replace />;

@@ -1,0 +1,10 @@
+@media (prefers-reduced-motion: no-preference) {
+  .weave-modal-drawer {
+    animation: weave-modal-drawer-enter 180ms ease-out both;
+  }
+}
+
+@keyframes weave-modal-drawer-enter {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
