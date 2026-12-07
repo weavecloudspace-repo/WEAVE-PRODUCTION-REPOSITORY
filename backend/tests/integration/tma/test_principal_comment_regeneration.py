@@ -19,7 +19,9 @@ from tests.integration.tma.test_comment_authoritative_transactions import payloa
 
 
 @pytest.mark.parametrize("mode", ["bulk_draft", "published_revision", "bulk_published_revision"])
-@pytest.mark.parametrize("scenario", ["matching", "replacement", "no_matching", "manual"])
+@pytest.mark.parametrize(
+    "scenario", ["matching", "replacement", "no_matching", "manual", "absent"]
+)
 @pytest.mark.asyncio
 async def test_regeneration_revalidates_principal_comment_provenance(tma_world, mode, scenario):
     w = tma_world
@@ -47,17 +49,18 @@ async def test_regeneration_revalidates_principal_comment_provenance(tma_world, 
         "Wording for the original range.", "70", "85" if scenario == "matching" else "79"
     )
     replacement = None
-    if scenario in {"replacement", "manual"}:
+    if scenario in {"replacement", "manual", "absent"}:
         replacement = add_template("Wording for the corrected range.", "80", "100")
     await w.db.flush()
     await ReportCommentService.save_teacher_comment(
         w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
     )
-    initial = (
-        {"principal_comment": original.text}
-        if scenario == "manual"
-        else {"principal_template_id": original.id}
-    )
+    if scenario == "manual":
+        initial = {"principal_comment": original.text}
+    elif scenario == "absent":
+        initial = {}
+    else:
+        initial = {"principal_template_id": original.id}
     first = await ReportCardService.generate_for_student(w.db, w.admin, **context, **initial)
     if mode != "bulk_draft":
         await ReportCardService.publish(w.db, w.admin, first.id)
@@ -86,7 +89,11 @@ async def test_regeneration_revalidates_principal_comment_provenance(tma_world, 
         revised = await ReportCardService.regenerate(w.db, w.admin, first.id)
     else:
         revised, refreshed = await ReportCardService.generate_or_refresh_for_student(
-            w.db, w.admin, **context, expected_class_id=w.rooms[0].id
+            w.db,
+            w.admin,
+            **context,
+            expected_class_id=w.rooms[0].id,
+            apply_default_principal_template=scenario == "absent",
         )
         assert refreshed == (mode == "bulk_draft")
 
@@ -97,7 +104,7 @@ async def test_regeneration_revalidates_principal_comment_provenance(tma_world, 
     elif scenario == "matching":
         assert revised.principal_comment == original.text
         assert revised.principal_comment_source_template_id == original.id
-    elif scenario == "replacement":
+    elif scenario == "replacement" or (scenario == "absent" and mode == "bulk_published_revision"):
         assert replacement is not None
         assert revised.principal_comment == replacement.text
         assert revised.principal_comment_source_template_id == replacement.id
@@ -110,9 +117,9 @@ async def test_regeneration_revalidates_principal_comment_provenance(tma_world, 
         assert old.status == ReportCardStatus.PUBLISHED
         assert old.superseded_at is None
         assert old.average_score == Decimal("75")
-        assert old.principal_comment == original.text
+        assert old.principal_comment == (None if scenario == "absent" else original.text)
         assert old.principal_comment_source_template_id == (
-            None if scenario == "manual" else original.id
+            None if scenario in {"manual", "absent"} else original.id
         )
 
 

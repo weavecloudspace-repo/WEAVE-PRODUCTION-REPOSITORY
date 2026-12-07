@@ -854,7 +854,11 @@ class ReportCardService:
             apply_default_principal_template=apply_default_principal_template,
             replaces=published,
             expected_class_id=expected_class_id,
-            preserve_replaced_principal_comment=refresh_outdated_draft and published is not None,
+            preserve_replaced_principal_comment=(
+                refresh_outdated_draft
+                and published is not None
+                and published.principal_comment is not None
+            ),
         )
         return card, False
 
