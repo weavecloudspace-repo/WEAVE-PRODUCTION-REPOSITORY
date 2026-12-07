@@ -180,6 +180,9 @@ async def test_comment_submission_uses_committed_evidence_after_concurrent_mutat
                         result_id,
                         StudentSubjectResultReopenRequest(reason="Correct recorded score"),
                     )
+                    # Redis invalidation is deferred to the enclosing request/worker boundary.
+                    for operation in (redis.scan, redis.unlink, redis.delete):
+                        operation.assert_not_awaited()
                 assert await flush_cache_invalidation_events(writer) == 0
                 if mutation == "deactivate_grade":
                     updated = await asyncio.wait_for(task, timeout=5)
