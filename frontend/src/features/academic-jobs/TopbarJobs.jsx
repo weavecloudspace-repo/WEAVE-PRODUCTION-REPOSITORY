@@ -1,10 +1,13 @@
-import { Check, ChevronRight, Layers, TriangleAlert, X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import Dropdown from "../../components/ui/Dropdown";
 import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
 import { bulkImportService } from "../../services/bulkImport.service";
+import { playDashboardSound } from "../../utils/dashboardSounds";
+import { createJobBatchProgress, jobBatchLabel } from "./jobBatchProgress";
+import JobsRingButtonContent from "./JobsRingButtonContent";
 import JobCompletionNotice from "./JobCompletionNotice";
 import { completionCopy, isJobOutcome, latestJobOutcome } from "./jobCompletion";
 import JobProgress, { JobStatus } from "./JobProgress";
@@ -13,6 +16,7 @@ import { waitForJobAcknowledgements, waitForJobPresentation } from "./jobPresent
 import { subscribeJobUpdates } from "./useJobEvents";
 
 const LIMIT = 50;
+const ringButton = "relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-header-surface/90 text-header-muted transition hover:bg-header-hover hover:text-header-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary";
 const pageItems = (page) => Array.isArray(page?.items) ? page.items : [];
 
 async function allActive(load, signal) {
@@ -32,7 +36,14 @@ export default function TopbarJobs({ academic, imports }) {
   const [open, setOpen] = useState(false);
   const [checkingCount, setCheckingCount] = useState(0);
   const [latest, setLatest] = useState(null);
+  const [progress, setProgress] = useState(() => createJobBatchProgress().snapshot());
   const anchorRef = useRef(null);
+  const presented = useRef(new WeakSet());
+  const onNoticeShown = useCallback((job) => {
+    if (presented.current.has(job)) return;
+    presented.current.add(job);
+    playDashboardSound(completionCopy(job).tone === "warning" ? "attention" : "job");
+  }, []);
   const completion = latest?.dismissed ? null : latest?.job;
   const dismissCompletion = useCallback((job) => {
     setLatest((current) => current?.job === job ? { ...current, dismissed: true } : current);
@@ -51,10 +62,15 @@ export default function TopbarJobs({ academic, imports }) {
     // before announcing it, even when duplicate realtime signals arrive.
     const checking = new Set();
     const seen = new Map();
+    const batch = createJobBatchProgress();
+    const publishProgress = () => setProgress(batch.snapshot());
     const checkTerminal = (id, isImport = false) => {
       const key = `${isImport ? "import" : "academic"}:${id}`;
       if (checking.has(key)) return;
       checking.add(key);
+      batch.verify(key);
+      publishProgress();
+      let verified = false;
       setCheckingCount(checking.size);
       const detail = isImport
         ? bulkImportService.getJob(id, { signal, force: true })
@@ -65,11 +81,23 @@ export default function TopbarJobs({ academic, imports }) {
         if (signal.aborted || !isJobOutcome(current)) return;
         const statusKey = `${current.status}:${current.finished_at || current.completed_at || current.updated_at || current.attempt || ""}`;
         if (seen.get(key) === statusKey) return;
+        verified = true;
+        const outcome = isImport ? { ...current, kind: "import" } : current;
+        const status = current.status === "completed" && completionCopy(outcome).tone === "warning"
+          ? "partially_completed"
+          : current.status;
+        batch.settle(key, status, outcome);
+        publishProgress();
         seen.set(key, statusKey);
-        showCompletion(isImport ? { ...current, kind: "import" } : current);
+        showCompletion(outcome);
       }).catch(() => {}).finally(() => {
         checking.delete(key);
-        if (!signal.aborted) setCheckingCount(checking.size);
+        if (signal.aborted) return;
+        if (!verified) {
+          batch.settle(key);
+          publishProgress();
+        }
+        setCheckingCount(checking.size);
       });
     };
 
@@ -109,6 +137,8 @@ export default function TopbarJobs({ academic, imports }) {
         const active = [...next.academic, ...next.imports].sort(
           (a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
         );
+        batch.observe(active);
+        publishProgress();
         setJobs(active);
         if (!active.length) setOpen(false);
         if (initialized) {
@@ -130,6 +160,8 @@ export default function TopbarJobs({ academic, imports }) {
       if (!previous[category].some(({ id }) => id === job.id)) {
         previous = { ...previous, [category]: [job, ...previous[category]] };
         initialized = true;
+        batch.observe([job], { acknowledged: true });
+        publishProgress();
         setJobs((current) => current.some(({ id }) => id === job.id) ? current : [job, ...current]);
       }
     };
@@ -152,10 +184,13 @@ export default function TopbarJobs({ academic, imports }) {
 
   if (!jobs.length && !completion && !checkingCount) return null;
 
+  const summary = jobBatchLabel(progress);
+
   return (
     <div ref={anchorRef} data-job-motion="button" className="shrink-0">
       {jobs.length ? (
         <Dropdown
+          align="right"
           className="w-80 max-w-[calc(100vw-1rem)]"
           open={open}
           onOpenChange={setOpen}
@@ -163,18 +198,17 @@ export default function TopbarJobs({ academic, imports }) {
             <button
               type="button"
               aria-expanded={open}
-              aria-label={`Academic jobs, ${jobs.length} active`}
-              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-header-surface/90 px-2 text-header-muted hover:bg-header-hover hover:text-header-text sm:gap-2 sm:px-3"
+              aria-label={`Background jobs, ${jobs.length} active. ${summary}`}
+              className={ringButton}
             >
-              <Layers aria-hidden="true" strokeWidth={2.25} className="h-4 w-4 shrink-0" />
-              <span className="hidden text-xs font-semibold lg:inline">Jobs</span>
-              <span className="rounded-full bg-primary-soft px-1.5 text-xs font-semibold text-primary">{jobs.length}</span>
+              <JobsRingButtonContent progress={progress} active={jobs.length} />
             </button>
           }
         >
           <div className="flex items-start justify-between gap-2 px-2 pb-2 pt-1">
             <div>
-              <p className="text-sm font-semibold text-text">Academic jobs</p>
+              <p className="text-sm font-semibold text-text">Background jobs</p>
+              <p className="mt-0.5 text-xs font-medium text-text" role="status">{summary}</p>
               <p className="text-xs text-text-muted" role="status">
                 {reconnecting ? "Live updates disconnected. Reconnecting…" : "Select a job to open its page."}
               </p>
@@ -189,7 +223,7 @@ export default function TopbarJobs({ academic, imports }) {
             </button>
           </div>
           {completion && open ? (
-            <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} inline />
+            <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} onShown={onNoticeShown} inline />
           ) : null}
           <ul className="max-h-[50dvh] divide-y divide-border overflow-y-auto">
             {jobs.map((job) => (
@@ -212,19 +246,16 @@ export default function TopbarJobs({ academic, imports }) {
           </ul>
         </Dropdown>
       ) : completion ? (
-        <Link to={jobPath(completion)} onClick={() => dismissCompletion(completion)} aria-label="View latest finished job" className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted hover:bg-header-hover hover:text-header-text sm:px-3">
-          <Layers aria-hidden="true" className="h-4 w-4" />
-          {completionCopy(completion).tone === "warning"
-            ? <TriangleAlert aria-hidden="true" data-job-motion="button" className="h-3.5 w-3.5 text-warning" />
-            : <Check aria-hidden="true" data-job-motion="button" className="h-3.5 w-3.5 text-success" />}
+        <Link to={jobPath(completion)} onClick={() => dismissCompletion(completion)} aria-label={`View latest finished job. ${summary}`} className={ringButton}>
+          <JobsRingButtonContent progress={progress} outcome={completionCopy(completion).tone} />
         </Link>
       ) : (
-        <span aria-hidden="true" className="inline-flex h-10 items-center gap-1.5 rounded-full bg-header-surface/90 px-2 text-header-muted sm:px-3">
-          <Layers className="h-4 w-4" />
+        <span role="status" aria-label="Checking job outcomes" className={ringButton}>
+          <JobsRingButtonContent progress={progress} />
         </span>
       )}
       {completion && !open ? (
-        <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} />
+        <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} onShown={onNoticeShown} />
       ) : null}
     </div>
   );

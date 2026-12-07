@@ -1,5 +1,5 @@
 import { Check, ChevronRight, TriangleAlert, X } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
@@ -8,7 +8,7 @@ import { useJobFeedbackDismiss } from "../../hooks/useJobFeedbackDismiss";
 import { completionCopy } from "./jobCompletion";
 import { jobPath } from "./jobDisplay";
 
-export default function JobCompletionNotice({ anchorRef, job, onDismiss, inline = false }) {
+export default function JobCompletionNotice({ anchorRef, job, onDismiss, onShown, inline = false }) {
   const panelRef = useRef(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -20,6 +20,13 @@ export default function JobCompletionNotice({ anchorRef, job, onDismiss, inline 
   const dismissCurrent = useCallback(() => onDismiss(job), [job, onDismiss]);
 
   const { leaving, dismiss } = useJobFeedbackDismiss(dismissCurrent, 8000, !positioned || hovered || focused, job);
+
+  useEffect(() => {
+    if ((!inline && !host) || !positioned) return;
+    // Match the visual entrance, and cancel if a newer notice replaces it.
+    const frame = window.requestAnimationFrame(() => onShown?.(job));
+    return () => window.cancelAnimationFrame(frame);
+  }, [host, inline, job, onShown, positioned]);
 
   if (!inline && !host) return null;
   const notice = (

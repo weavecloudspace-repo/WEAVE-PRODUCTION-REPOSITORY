@@ -11,6 +11,8 @@ import {
   Sun,
   Trash2,
   UserRound,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -32,6 +34,14 @@ import {
   getSavedAccessibilityPreferences,
   saveAccessibilityPreferences,
 } from "../../utils/accessibilityPreferences";
+import {
+  DASHBOARD_SOUND_KEY,
+  dashboardSoundsEnabled,
+  playDashboardSound,
+  setDashboardSoundsEnabled,
+  shouldSoundForNotification,
+  unlockDashboardSounds,
+} from "../../utils/dashboardSounds";
 import { cn } from "../../utils/cn";
 import {
   getUserAvatarSrc,
@@ -107,6 +117,7 @@ export default function Topbar({
   const { isTenantAdmin, planCode, entitlements } = useSubscription();
   const jobsAllowed = role === "admin" && Boolean(entitlements?.features?.bulk_academic_operations);
   const importsAllowed = role === "admin" && planCode !== "free_trial" && Boolean(entitlements?.features?.bulk_import);
+  const [soundsEnabled, setSoundsEnabled] = useState(() => dashboardSoundsEnabled());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -120,6 +131,7 @@ export default function Topbar({
       ? "light"
       : document.documentElement.dataset.theme || "light",
   );
+  const actorKey = `${user.tenant_id || "account"}:${user.id || "user"}`;
   const userName = getUserLabel(user);
   const avatarSrc = getUserAvatarSrc(user);
   const canSearchWorkspace = !isAccountScope && workspaceSearchRoles.has(role);
@@ -205,8 +217,12 @@ export default function Topbar({
 
     const refreshNotifications = () =>
       setNotificationRefreshKey((value) => value + 1);
+    const seen = new Set();
     const unsubscribers = NOTIFICATION_REALTIME_EVENTS.map((eventType) =>
-      realtimeClient.subscribe(eventType, refreshNotifications),
+      realtimeClient.subscribe(eventType, (message) => {
+        refreshNotifications();
+        if (shouldSoundForNotification(message, importsAllowed, seen)) playDashboardSound("notice");
+      }),
     );
     unsubscribers.push(
       realtimeClient.subscribeConnection((state) => {
@@ -215,7 +231,31 @@ export default function Topbar({
     );
 
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [actorKey, importsAllowed, isAccountScope]);
+
+  useEffect(() => {
+    if (isAccountScope) return undefined;
+    const syncSoundPreference = (event) => {
+      if (event.key === DASHBOARD_SOUND_KEY || event.key === null) {
+        setSoundsEnabled(dashboardSoundsEnabled());
+      }
+    };
+    window.addEventListener("pointerup", unlockDashboardSounds, { capture: true, passive: true });
+    window.addEventListener("keydown", unlockDashboardSounds, true);
+    window.addEventListener("storage", syncSoundPreference);
+    return () => {
+      window.removeEventListener("pointerup", unlockDashboardSounds, true);
+      window.removeEventListener("keydown", unlockDashboardSounds, true);
+      window.removeEventListener("storage", syncSoundPreference);
+    };
   }, [isAccountScope]);
+
+  const toggleSounds = (event) => {
+    const enabled = !soundsEnabled;
+    setDashboardSoundsEnabled(enabled);
+    setSoundsEnabled(enabled);
+    if (enabled) unlockDashboardSounds(event.nativeEvent);
+  };
 
   useEffect(() => {
     const syncThemeHint = () => {
@@ -379,6 +419,16 @@ export default function Topbar({
                     Notifications
                   </p>
                   <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      aria-label="Dashboard sounds"
+                      aria-pressed={soundsEnabled}
+                      title={soundsEnabled ? "Mute dashboard sounds" : "Enable dashboard sounds"}
+                      onClick={toggleSounds}
+                      className="grid h-8 w-8 place-items-center rounded-md text-text-muted hover:bg-surface-muted hover:text-text"
+                    >
+                      {soundsEnabled ? <Volume2 aria-hidden="true" className="h-4 w-4" /> : <VolumeX aria-hidden="true" className="h-4 w-4" />}
+                    </button>
                     {notifications.length > 0 ? (
                       <button
                         type="button"
