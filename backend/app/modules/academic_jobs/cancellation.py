@@ -296,9 +296,7 @@ def cancel_locked_job(job: AcademicJob, *, actor_id: UUID, actor_type: str) -> b
     if job.status != "queued":
         raise ConflictException("Only queued academic jobs can be cancelled.")
     if job.processed:
-        raise ConflictException(
-            "This queued retry has already saved work and cannot be cancelled."
-        )
+        raise ConflictException("This queued retry has already saved work and cannot be cancelled.")
     job.status = "cancelled"
     job.targets_pending = False
     job.cancelled_by_id = actor_id
