@@ -59,7 +59,7 @@ test("all bulk academic UI operations enqueue, but single generation keeps its e
 test("active-only jobs listen for WebSocket events and reconnect without polling", () => {
   const topbar = source("features/academic-jobs/TopbarJobs.jsx");
   assert.match(topbar, /active: true/);
-  assert.match(topbar, /if \(!jobs.length && !completion && !checkingCount && !catchUp.length\) return null/);
+  assert.match(topbar, /if \(!jobs.length && !completion && !checkingCount && !catchUp.length && !cancelTarget\) return null/);
   const updates = source("features/academic-jobs/useJobEvents.js");
   assert.match(updates, /academic_job.changed/);
   assert.match(updates, /bulk_import.changed/);
