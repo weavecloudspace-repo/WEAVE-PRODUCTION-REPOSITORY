@@ -17,7 +17,7 @@ const ACTIONS = [
     icon: FilePenLine,
     title: "Create comment drafts?",
     confirm: "Queue draft creation",
-    detail: "Weave uses your matching default templates for students with locked results who don’t have a comment. Existing comments stay unchanged.",
+    detail: "For students with locked results, Weave creates missing drafts from your matching default templates and returns your Needs review comments to Draft. Your existing wording is kept, even if its old template no longer matches. Review those drafts before submitting. Submitted comments and admin overrides stay unchanged.",
   },
   {
     kind: "teacher_comment.submit",
