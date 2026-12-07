@@ -242,3 +242,8 @@ test("admin can open and withdraw an override without a teacher-comment status g
   assert.match(modal, /confirmWithdrawal/);
   assert.match(audit, /item\.withdrawn_at[^\n]+Withdrawn/u);
 });
+
+test("admin Broadsheet shows a personal comment badge only when the server marks the row", () => {
+  const broadsheet = readSource("pages", "admin", "AdminStudentBroadsheetPage.jsx");
+  assert.match(broadsheet, /row\.admin_commented \? <Badge variant="info">You commented<\/Badge> : null/u);
+});

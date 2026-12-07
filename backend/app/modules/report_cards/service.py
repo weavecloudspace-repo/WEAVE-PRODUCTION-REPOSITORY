@@ -1110,6 +1110,7 @@ class ReportCardService:
                     submitted_count=readiness.locked_count,
                     expected_count=readiness.expected_count,
                     teacher_comment_status=teacher_status,
+                    admin_commented=entry.admin_commented,
                     performance_percentage=readiness.performance_percentage,
                     principal_comment_status=(
                         "available" if entry.principal_available else "manual"

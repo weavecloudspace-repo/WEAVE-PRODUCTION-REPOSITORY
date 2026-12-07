@@ -145,6 +145,7 @@ class ReportCardClassOverviewRow(OutputBase):
     submitted_count: int
     expected_count: int
     teacher_comment_status: str
+    admin_commented: bool = False
     performance_percentage: Decimal | None = None
     overall_grade: str | None = Field(default=None, deprecated=True)
     principal_comment_status: str
