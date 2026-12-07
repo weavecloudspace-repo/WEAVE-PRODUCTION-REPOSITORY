@@ -61,3 +61,9 @@ test("dashboard catch-up uses existing responsive modal and needs no polling or 
   assert.doesNotMatch(read("useJobCatchUp.js"), /setInterval|setTimeout/);
   assert.match(read("JobCompletionNotice.jsx"), /8000/);
 });
+
+test("catch-up keeps the tenant theme by resolving the portal from its own anchor", () => {
+  const source = readFileSync(new URL("../../src/features/academic-jobs/JobCatchUpModal.jsx", import.meta.url), "utf8");
+  assert.match(source, /anchorRef\.current\?\.closest\('\[data-tenant-branding-scope="true"\]'\)/);
+  assert.match(source, /\n\s*host,\n/);
+});

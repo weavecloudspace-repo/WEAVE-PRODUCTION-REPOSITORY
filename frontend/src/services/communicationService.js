@@ -44,6 +44,7 @@ export const notificationService = {
   markRead: (id, options) => api.post(`/notifications/${encodeURIComponent(id)}/read`, {}, options),
   acknowledge: (id) => api.post(`/notifications/${id}/acknowledge`, {}),
   dismiss: (id) => api.delete(`/notifications/${id}`),
+  dismissBatch: (ids) => api.post("/notifications/dismiss-batch", { ids }),
 };
 
 export const inboxService = {

@@ -43,6 +43,7 @@ from app.modules.communications.schemas import (
     NoticePublishRequest,
     NoticeResponse,
     NoticeUpdate,
+    NotificationDismissBatchRequest,
     NotificationListResponse,
     NotificationResponse,
     ReceivedNoticeListResponse,
@@ -427,6 +428,14 @@ async def notification_unread_count(
         db, actor=current, status=None, source_type=None, offset=0, limit=1
     )
     return UnreadCountResponse(unread_count=unread)
+
+
+@notifications_router.post("/dismiss-batch", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_notification_batch(
+    payload: NotificationDismissBatchRequest, db: DbSession, actor: CurrentCommunicationActor
+) -> None:
+    current = await _active_communication_actor(actor, db)
+    await NotificationService.dismiss_batch(db, actor=current, notification_ids=payload.ids)
 
 
 @notifications_router.get("/{notification_id}", response_model=NotificationResponse)

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -345,22 +346,52 @@ class CommunicationRepository:
         return list(rows), total, unread
 
     @staticmethod
+    async def dismiss_notification_batch(
+        db: AsyncSession,
+        *,
+        notification_ids: list[uuid.UUID],
+        actor_type: CommunicationActorType,
+        actor_id: uuid.UUID,
+        tenant_id: uuid.UUID | None,
+        dismissed_at: datetime,
+    ) -> list[uuid.UUID]:
+        stmt = (
+            update(NotificationDelivery)
+            .where(
+                NotificationDelivery.id.in_(notification_ids),
+                NotificationDelivery.recipient_actor_type == actor_type,
+                NotificationDelivery.recipient_actor_id == actor_id,
+                NotificationDelivery.status != NotificationStatus.DISMISSED,
+            )
+            .values(status=NotificationStatus.DISMISSED, dismissed_at=dismissed_at)
+            .returning(NotificationDelivery.id)
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(
+                or_(
+                    NotificationDelivery.tenant_id == tenant_id,
+                    NotificationDelivery.tenant_id.is_(None),
+                )
+            )
+        return list((await db.scalars(stmt)).all())
+
+    @staticmethod
     async def get_notification_for_actor(
         db: AsyncSession,
         *,
         notification_id: uuid.UUID,
         actor_type: CommunicationActorType,
         actor_id: uuid.UUID,
+        for_update: bool = False,
     ) -> NotificationDelivery | None:
-        return (
-            await db.execute(
-                select(NotificationDelivery).where(
-                    NotificationDelivery.id == notification_id,
-                    NotificationDelivery.recipient_actor_type == actor_type,
-                    NotificationDelivery.recipient_actor_id == actor_id,
-                )
-            )
-        ).scalar_one_or_none()
+        stmt = select(NotificationDelivery).where(
+            NotificationDelivery.id == notification_id,
+            NotificationDelivery.recipient_actor_type == actor_type,
+            NotificationDelivery.recipient_actor_id == actor_id,
+        )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return (await db.execute(stmt)).scalar_one_or_none()
 
     @staticmethod
     async def get_notice(db: AsyncSession, notice_id: uuid.UUID) -> Notice | None:
