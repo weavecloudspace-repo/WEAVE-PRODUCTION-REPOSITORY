@@ -43,8 +43,8 @@ export default function StudentReadinessConflictsModal({ row, onClose, mode = "r
               ) : (
                 <p>{results.expected === 0
                   ? "No expected subjects were found for this period. Check this student’s enrollment and curriculum."
-                  : conflicts.gradingUnavailable
-                    ? "The expected results are locked, but an overall score or grade is not available. Ask an administrator to check the grading setup for this period."
+                  : conflicts.performanceUnavailable
+                    ? "The expected results are locked, but Weave couldn’t calculate the weighted overall percentage. Ask an administrator to check the finalized assessment components for this period."
                     : "Some expected results are not locked. Check the Results workspace for this period."}</p>
               )}
             </div>
