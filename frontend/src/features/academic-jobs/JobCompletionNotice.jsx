@@ -19,7 +19,7 @@ export default function JobCompletionNotice({ anchorRef, job, onDismiss, inline 
   const Icon = warning ? TriangleAlert : Check;
   const dismissCurrent = useCallback(() => onDismiss(job), [job, onDismiss]);
 
-  const { leaving, dismiss } = useJobFeedbackDismiss(dismissCurrent, 7500, !positioned || hovered || focused, job);
+  const { leaving, dismiss } = useJobFeedbackDismiss(dismissCurrent, 8000, !positioned || hovered || focused, job);
 
   if (!inline && !host) return null;
   const notice = (
