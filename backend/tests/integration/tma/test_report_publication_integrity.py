@@ -1,5 +1,6 @@
 """Publication sees only finalized class rankings, including across committed chunks."""
 
+import asyncio
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -61,7 +62,51 @@ async def test_committed_prefix_cannot_publish_until_generation_retry_finalizes(
     monkeypatch.setattr(worker.RealtimePublisher, "publish_deferred_after_commit", AsyncMock())
     monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
     assert await worker._step(w.tenant.id, job.id, 0) == ("running", 1)
-    assert await worker._step(w.tenant.id, job.id, 1) == ("running", 2)
+
+    written_uncommitted = asyncio.Event()
+    release_writer = asyncio.Event()
+    trying_to_publish = asyncio.Event()
+    run_chunk = worker._run_chunk
+    uncommitted_card_ids = []
+
+    async def hold_first_chunk(db, locked_job):
+        await run_chunk(db, locked_job)
+        card = await ReportCardRepository.get_current_draft(
+            db, w.tenant.id, student.id, w.session.id, w.term.id
+        )
+        assert card is not None and card.position is None
+        uncommitted_card_ids.append(card.id)
+        written_uncommitted.set()
+        await release_writer.wait()
+
+    async def publish_while_chunk_runs(card_id):
+        async with sessions() as db:
+            trying_to_publish.set()
+            return await ReportCardService.publish(db, w.admin, card_id)
+
+    with monkeypatch.context() as hold:
+        hold.setattr(worker, "_run_chunk", hold_first_chunk)
+        writer = asyncio.create_task(worker._step(w.tenant.id, job.id, 1))
+        reader = None
+        try:
+            await asyncio.wait_for(written_uncommitted.wait(), 5)
+            reader = asyncio.create_task(publish_while_chunk_runs(uncommitted_card_ids[0]))
+            await asyncio.wait_for(trying_to_publish.wait(), 2)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(reader), 0.1)
+            release_writer.set()
+            assert await asyncio.wait_for(writer, 5) == ("running", 2)
+            with pytest.raises(BadRequestException, match="rankings are not finalized"):
+                await asyncio.wait_for(reader, 5)
+        finally:
+            release_writer.set()
+            for task in (writer, reader):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                *(task for task in (writer, reader) if task is not None),
+                return_exceptions=True,
+            )
 
     async with sessions() as db:
         card = await ReportCardRepository.get_current_draft(
