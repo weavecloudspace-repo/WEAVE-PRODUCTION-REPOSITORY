@@ -10,6 +10,7 @@ import { Link } from "react-router-dom";
 
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
+import { JOB_FEEDBACK_TOAST } from "../academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
@@ -192,7 +193,7 @@ function BulkAcademicActionsWorkspace({
       );
       return;
     }
-    if (!pendingAction || !contextReady) return;
+    if (saving || !pendingAction || !contextReady) return;
     if (pendingAction.requiresReason && reason.trim().length < 3) {
       showWarning("Enter a reason of at least 3 characters.");
       return;
@@ -241,7 +242,7 @@ function BulkAcademicActionsWorkspace({
       }
 
       setQueuedJob(response);
-      showSuccess(response?.status === "queued" ? "Bulk action queued. You can keep working." : "Job accepted. View its status on the Jobs page.");
+      showSuccess(response?.status === "queued" ? "Bulk action queued. You can keep working." : "Job accepted. View its status on the Jobs page.", JOB_FEEDBACK_TOAST);
       setPendingAction(null);
       setReason("");
     } catch (error) {
@@ -373,6 +374,7 @@ function BulkAcademicActionsWorkspace({
           }
         }}
         closeOnOverlay={!saving}
+        showClose={!saving}
         footer={
           <div className="flex justify-end gap-2">
             <Button
@@ -386,6 +388,7 @@ function BulkAcademicActionsWorkspace({
             <Button
               type="button"
               disabled={saving || !paidAccess}
+              aria-busy={saving}
               onClick={runAction}
             >
               {saving ? "Queueing…" : "Queue action"}

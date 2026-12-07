@@ -23,6 +23,7 @@ export const toastBus = {
       message: normalizedMessage,
       type,
       duration: type === "error" ? null : (options.duration ?? 3200),
+      jobFeedback: options.jobFeedback === true,
     });
     return id;
   },

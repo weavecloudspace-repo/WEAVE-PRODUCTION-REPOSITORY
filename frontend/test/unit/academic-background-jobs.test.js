@@ -11,6 +11,8 @@ import {
   jobStatusLabel,
 } from "../../src/features/academic-jobs/jobDisplay.js";
 
+import { completionCopy, isJobWorkspace, JOB_FEEDBACK_TOAST } from "../../src/features/academic-jobs/jobCompletion.js";
+
 const source = (path) => readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8");
 
 test("jobs deep link to their exact feature page", () => {
@@ -55,7 +57,7 @@ test("all bulk academic UI operations enqueue, but single generation keeps its e
 test("active-only jobs listen for WebSocket events and reconnect without polling", () => {
   const topbar = source("features/academic-jobs/TopbarJobs.jsx");
   assert.match(topbar, /active: true/);
-  assert.match(topbar, /if \(!jobs.length\) return null/);
+  assert.match(topbar, /if \(!jobs.length && !completion && !checkingCount\) return null/);
   const updates = source("features/academic-jobs/useJobEvents.js");
   assert.match(updates, /academic_job.changed/);
   assert.match(updates, /bulk_import.changed/);
@@ -73,4 +75,39 @@ test("job filters use the shared responsive picker and stay outside selected job
   const detailsStart = page.indexOf('<section aria-labelledby="selected-academic-job-heading"');
   assert.ok(detailsStart > 0);
   assert.doesNotMatch(page.slice(detailsStart), /<AcademicJobFilters/);
+});
+
+test("completion is quiet on its own workspace but follows admins to other dashboard areas", () => {
+  const report = { kind: "report.generate" };
+  const result = { kind: "result.transition" };
+  const importJob = { kind: "import" };
+  assert.equal(isJobWorkspace("/admin/imports/process/import-42", importJob), true);
+  assert.equal(isJobWorkspace("/admin/imports/history", importJob), true);
+  assert.equal(isJobWorkspace("/admin/tma", importJob), false);
+  assert.equal(isJobWorkspace("/admin/academic/report-cards/", report), true);
+  assert.equal(isJobWorkspace("/admin/academic/report-cards/jobs", report), true);
+  assert.equal(isJobWorkspace("/admin/academic/results", report), false);
+  assert.equal(isJobWorkspace("/admin/academic/results/jobs", result), true);
+  assert.equal(isJobWorkspace("/admin/academic/results/broadsheet", result), false);
+});
+
+test("completion copy reports actual outcomes and queue feedback has its own dwell", () => {
+  assert.deepEqual(completionCopy({ kind: "import", successful_rows: 1 }), {
+    title: "Bulk import completed", detail: "1 row imported.",
+  });
+  assert.deepEqual(completionCopy({ kind: "result.transition", target_status: "locked", class_name: "JSS 1", processed: 2, skipped: 1 }), {
+    title: "Result locking finished", detail: "JSS 1 · 2 succeeded · 1 skipped",
+  });
+  assert.equal(completionCopy({ kind: "report.generate", processed: 0 }).detail, "0 succeeded · 0 skipped");
+  assert.deepEqual(JOB_FEEDBACK_TOAST, { duration: 5000, jobFeedback: true });
+});
+
+test("queue confirmations respond during the request and do not wait on import history", () => {
+  const imports = source("pages/admin/BulkImportPage.jsx");
+  const confirm = imports.slice(imports.indexOf("const handleConfirm"), imports.indexOf("const handleDownloadResult"));
+  assert.match(confirm, /setBusy\("confirm"\)[\s\S]*await bulkImportService.confirm[\s\S]*setConfirmOpen\(false\)[\s\S]*navigateSmooth/u);
+  assert.doesNotMatch(confirm, /await loadJobs/u);
+  assert.match(imports, /aria-busy=\{busy === "confirm"\}/u);
+  const bulk = source("features/academic-admin/BulkAcademicActionsWorkspace.jsx");
+  assert.match(bulk, /aria-busy=\{saving\}/u);
 });

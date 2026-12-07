@@ -3,7 +3,7 @@ import { ACADEMIC_JOBS_CHANGED } from "../../services/academicJobsService";
 import { realtimeClient } from "../../services/realtimeClient";
 import { BULK_IMPORT_REALTIME_EVENTS } from "../../services/realtimeEventMatchers";
 
-export function subscribeJobUpdates(refresh, onConnection = () => {}) {
+export function subscribeJobUpdates(refresh, onConnection = () => {}, onMessage = () => {}) {
   // Coalesce simultaneous local and WebSocket progress signals, without polling.
   let timer;
   const schedule = () => {
@@ -14,7 +14,10 @@ export function subscribeJobUpdates(refresh, onConnection = () => {}) {
     }, 150);
   };
   const unsubscribe = ["academic_job.changed", "bulk_import_job.changed", "bulk_import.changed", "bulk_import.queued", ...BULK_IMPORT_REALTIME_EVENTS]
-    .map((type) => realtimeClient.subscribe(type, schedule));
+    .map((type) => realtimeClient.subscribe(type, (message) => {
+      onMessage(message);
+      schedule();
+    }));
   unsubscribe.push(realtimeClient.subscribeConnection(({ status }) => {
     onConnection(status);
     if (status === "ready" || status === "reconnected") schedule();

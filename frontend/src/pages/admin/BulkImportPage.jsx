@@ -25,6 +25,7 @@ import Card from "../../components/ui/Card";
 import Modal from "../../components/ui/Modal";
 import EmptyState from "../../components/shared/EmptyState";
 import LoadingState from "../../components/shared/LoadingState";
+import { JOB_FEEDBACK_TOAST } from "../../features/academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
 import { getErrorMessage } from "../../services/api";
 import { bulkImportService } from "../../services/bulkImport.service";
@@ -542,14 +543,13 @@ function BulkImportPage() {
   };
 
   const handleConfirm = async () => {
-    if (!currentJob?.id) return;
+    if (busy || !currentJob?.id) return;
     setBusy("confirm");
     try {
       const job = await bulkImportService.confirm(currentJob.id);
       setCurrentJob(job);
       setConfirmOpen(false);
-      await loadJobs({ skip: historySkip, status: historyStatus });
-      showSuccess("Student import queued for background processing.");
+      showSuccess("Student import accepted. You can keep working.", JOB_FEEDBACK_TOAST);
       navigateSmooth(`/admin/imports/process/${job.id}`);
     } catch (error) {
       showError(getErrorMessage(error, "Could not queue the import."));
@@ -1281,6 +1281,8 @@ function BulkImportPage() {
         title={`Process ${currentJob?.successful_rows || 0} students`}
         description="This queues the import for background processing. The uploaded file cannot be changed after confirmation."
         onClose={() => setConfirmOpen(false)}
+        closeOnOverlay={busy !== "confirm"}
+        showClose={busy !== "confirm"}
         footer={
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button
@@ -1290,13 +1292,13 @@ function BulkImportPage() {
             >
               Cancel
             </Button>
-            <Button onClick={handleConfirm} disabled={Boolean(busy)}>
+            <Button onClick={handleConfirm} disabled={Boolean(busy)} aria-busy={busy === "confirm"}>
               {busy === "confirm" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <CheckCircle2 className="h-4 w-4" />
               )}
-              Confirm and process {currentJob?.successful_rows || 0} students
+              {busy === "confirm" ? "Queueing…" : `Confirm and process ${currentJob?.successful_rows || 0} students`}
             </Button>
           </div>
         }
