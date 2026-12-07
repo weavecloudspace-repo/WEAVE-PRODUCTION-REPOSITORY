@@ -9,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.academic_jobs.models import AcademicJob
 from app.modules.academic_jobs.schemas import AcademicJobSummary
+from app.modules.academic_jobs.teacher_comments import KIND as TEACHER_COMMENT_KIND
 from app.modules.bulk_imports.models import ImportJob, ImportJobStatus
-from app.modules.job_outcomes.models import JobOutcomeReceipt
+from app.modules.job_outcomes.models import JobOutcomeReceipt, TeacherJobOutcomeReceipt
 from app.modules.job_outcomes.schemas import (
     MAX_OUTCOMES,
     ImportOutcomeSummary,
@@ -19,8 +20,10 @@ from app.modules.job_outcomes.schemas import (
     UnseenOutcome,
     UnseenOutcomes,
 )
+from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.subscriptions.service import SubscriptionFeatureService
 from app.modules.subscriptions.subscription_enums import FeatureCode
+from app.modules.teachers.models import TeacherMembership
 from app.modules.tenant_admins.models import TenantAdmin
 
 _CUTOVER = datetime(2026, 12, 7, 13, 21, tzinfo=timezone.utc)
@@ -37,11 +40,19 @@ _FEATURES: dict[Source, FeatureCode] = {
 }
 
 
-def _scope(source: Source, actor: TenantAdmin, now: datetime):
+Actor = TenantAdmin | TeacherMembership
+
+
+def _scope(source: Source, actor: Actor, now: datetime):
     cutoff = max(_CUTOVER, now - _RETENTION)
     if source == "academic":
         model, finished = AcademicJob, AcademicJob.finished_at
+        teacher = isinstance(actor, TeacherMembership)
         predicates = (
+            AcademicJob.kind == TEACHER_COMMENT_KIND
+            if teacher
+            else AcademicJob.kind != TEACHER_COMMENT_KIND,
+            AcademicJob.requested_by_id == actor.id if teacher else True,
             AcademicJob.actor_id == actor.id,
             AcademicJob.status.in_(("completed", "failed")),
             AcademicJob.history_cleared_at.is_(None),
@@ -76,26 +87,43 @@ def _scope(source: Source, actor: TenantAdmin, now: datetime):
     )
 
 
-async def _allowed(db: AsyncSession, actor: TenantAdmin, source: Source) -> bool:
+async def _allowed(db: AsyncSession, actor: Actor, source: Source) -> bool:
+    if isinstance(actor, TeacherMembership):
+        if source != "academic" or not await ReportCommentService._is_current_class_teacher(
+            db, tenant_id=actor.tenant_id, teacher_membership_id=actor.id
+        ):
+            return False
     check = await SubscriptionFeatureService.check_feature(db, actor.tenant_id, _FEATURES[source])
     return check.allowed
 
 
-async def _list_source(db: AsyncSession, actor: TenantAdmin, source: Source, now: datetime):
+async def _list_source(db: AsyncSession, actor: Actor, source: Source, now: datetime):
     if not await _allowed(db, actor, source):
         return [], 0
     model, finished, attention, predicates = _scope(source, actor, now)
-    seen = (
-        select(JobOutcomeReceipt.job_id)
-        .where(
-            JobOutcomeReceipt.tenant_id == actor.tenant_id,
-            JobOutcomeReceipt.admin_id == actor.id,
-            JobOutcomeReceipt.source == source,
-            JobOutcomeReceipt.job_id == model.id,
-            JobOutcomeReceipt.finished_at == finished,
+    if isinstance(actor, TeacherMembership):
+        seen = (
+            select(TeacherJobOutcomeReceipt.job_id)
+            .where(
+                TeacherJobOutcomeReceipt.tenant_id == actor.tenant_id,
+                TeacherJobOutcomeReceipt.teacher_membership_id == actor.id,
+                TeacherJobOutcomeReceipt.job_id == model.id,
+                TeacherJobOutcomeReceipt.finished_at == finished,
+            )
+            .exists()
         )
-        .exists()
-    )
+    else:
+        seen = (
+            select(JobOutcomeReceipt.job_id)
+            .where(
+                JobOutcomeReceipt.tenant_id == actor.tenant_id,
+                JobOutcomeReceipt.admin_id == actor.id,
+                JobOutcomeReceipt.source == source,
+                JobOutcomeReceipt.job_id == model.id,
+                JobOutcomeReceipt.finished_at == finished,
+            )
+            .exists()
+        )
     # Import metadata can contain the entire result sheet: never select that
     # document merely to render a brief completion notice.
     columns = (
@@ -158,7 +186,7 @@ async def _list_source(db: AsyncSession, actor: TenantAdmin, source: Source, now
     return items, rows[0].total if rows else 0
 
 
-async def list_unseen(db: AsyncSession, actor: TenantAdmin) -> UnseenOutcomes:
+async def list_unseen(db: AsyncSession, actor: Actor) -> UnseenOutcomes:
     now = datetime.now(timezone.utc)
     academic, academic_total = await _list_source(db, actor, "academic", now)
     imports, import_total = await _list_source(db, actor, "import", now)
@@ -172,9 +200,10 @@ async def list_unseen(db: AsyncSession, actor: TenantAdmin) -> UnseenOutcomes:
     )
 
 
-async def acknowledge(db: AsyncSession, actor: TenantAdmin, items: list[OutcomeKey]) -> int:
+async def acknowledge(db: AsyncSession, actor: Actor, items: list[OutcomeKey]) -> int:
     now = datetime.now(timezone.utc)
     receipts = []
+    teacher = isinstance(actor, TeacherMembership)
     # Stable source and row order to avoid taking job locks in opposite orders.
     for source in _FEATURES:
         requested = {(item.job_id, item.finished_at) for item in items if item.source == source}
@@ -192,8 +221,11 @@ async def acknowledge(db: AsyncSession, actor: TenantAdmin, items: list[OutcomeK
         receipts.extend(
             {
                 "tenant_id": actor.tenant_id,
-                "admin_id": actor.id,
-                "source": source,
+                **(
+                    {"teacher_membership_id": actor.id}
+                    if teacher
+                    else {"admin_id": actor.id, "source": source}
+                ),
                 "job_id": job_id,
                 "finished_at": finished_at,
             }
@@ -201,12 +233,7 @@ async def acknowledge(db: AsyncSession, actor: TenantAdmin, items: list[OutcomeK
         )
     if not receipts:
         return 0
-    await db.execute(
-        insert(JobOutcomeReceipt)
-        .values(receipts)
-        .on_conflict_do_nothing(
-            index_elements=["tenant_id", "admin_id", "source", "job_id", "finished_at"]
-        )
-    )
+    receipt_model = TeacherJobOutcomeReceipt if teacher else JobOutcomeReceipt
+    await db.execute(insert(receipt_model).values(receipts).on_conflict_do_nothing())
     # A retry of an already acknowledged key is itself a successful acknowledgement.
     return len(receipts)

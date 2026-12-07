@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { completionCopy } from "../../src/features/academic-jobs/jobCompletion.js";
+import { jobLabel, jobPath, jobStatusLabel } from "../../src/features/academic-jobs/jobDisplay.js";
+import { jobOutcomeCopy } from "../../src/features/academic-jobs/jobOutcomeDisplay.js";
+
+const source = (path) => readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8");
+
+test("teacher comment job keeps draft-only wording and links to its own history", () => {
+  const job = { id: "a&b", kind: "teacher_comment.draft", status: "completed", processed: 2, skipped: 1 };
+  assert.equal(jobLabel(job), "Draft class comments");
+  assert.equal(jobPath(job), "/teacher/student-comments/jobs?job=a%26b&details=1");
+  assert.deepEqual(completionCopy(job), {
+    title: "Comment drafting finished",
+    detail: "2 drafted · 1 skipped",
+    tone: "warning",
+  });
+  assert.equal(jobStatusLabel({ ...job, processed: 0 }), "No drafts created");
+  assert.equal(jobOutcomeCopy(job, { status: "processed" }).message, "Comment saved as a draft");
+});
+
+test("class scope is confirmed before enqueue, and teacher history shares job details and clear action", () => {
+  const actions = source("features/academic-jobs/TeacherCommentJobActions.jsx");
+  assert.match(actions, /title="Draft comments for this class\?"/);
+  assert.match(actions, /won’t submit any comments or change existing ones/);
+  assert.match(actions, /enqueue\("teacher_comment\.draft", confirmation\.scope\)/);
+  assert.match(actions, /scope: \{ class_id: classId, academic_session_id: sessionId, academic_term_id: termId \}/);
+  const routes = source("routes/teacherRoutes.jsx");
+  assert.match(routes, /<TeacherClassDutyRoute[\s\S]*?path="\/teacher\/student-comments\/jobs"[\s\S]*?<TeacherCommentJobsPage/);
+  const history = source("pages/admin/AcademicJobsPage.jsx");
+  assert.match(history, /isTeacher \? teacherCommentJobsService : academicJobsService/);
+  assert.match(history, /clearCompletedHistory\(apiCategory\)/);
+  assert.match(history, /This does not remove any student comments/);
+  const topbar = source("features/academic-jobs/TopbarJobs.jsx");
+  assert.match(topbar, /role === "teacher" \? teacherCommentJobsService : academicJobsService/);
+  const catchUp = source("features/academic-jobs/useJobCatchUp.js");
+  assert.match(catchUp, /role === "teacher" \? TEACHER_ROOT : ROOT/);
+});
+
+test("teacher job API never sends job reads, retries or clears to the admin namespace", async () => {
+  const apiSource = source("services/academicJobsService.js")
+    .replace(/^import[^\n]+\n/gm, "");
+  const calls = [];
+  const result = (method) => (path, body) => {
+    calls.push({ method, path, body });
+    return Promise.resolve({ id: "job-1", status: "queued" });
+  };
+  const browser = { dispatchEvent() {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} } };
+  const inject = new Function("api", "authSession", "window", "rememberJobAcknowledgement", `${apiSource.replaceAll("export ", "")}\nreturn { teacherCommentJobsService, academicJobsService };`);
+  const { teacherCommentJobsService: teacher, academicJobsService: admin } = inject(
+    { get: result("GET"), post: result("POST"), delete: result("DELETE") },
+    { getUser: () => ({ tenant_id: "s", id: "t" }) },
+    browser,
+    () => {},
+  );
+  const scope = { class_id: "a", academic_session_id: "b", academic_term_id: "c" };
+  await teacher.capability();
+  await teacher.list({ active: true });
+  await teacher.enqueue("teacher_comment.draft", scope);
+  await teacher.detail("job-1");
+  await teacher.retry("job-1");
+  await teacher.clearCompletedHistory();
+  assert.ok(calls.every(({ path }) => path.startsWith("/teachers/me/student-comments/jobs")));
+  assert.equal(calls[2].body.kind, "teacher_comment.draft");
+  assert.deepEqual(calls[2].body.payload, scope);
+  assert.match(calls[2].body.request_id, /[0-9a-f-]{36}/);
+  assert.equal(calls[5].method, "DELETE");
+  await admin.list({ category: "results" });
+  assert.match(calls[6].path, /^\/tenant-admin\/academic\/jobs\?.*category=results/);
+});

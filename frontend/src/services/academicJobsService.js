@@ -2,8 +2,10 @@ import { rememberJobAcknowledgement } from "../features/academic-jobs/jobPresent
 import { api, authSession } from "./api";
 
 const ROOT = "/tenant-admin/academic/jobs";
+const TEACHER_ROOT = "/teachers/me/student-comments/jobs";
 const inFlight = new Map();
 export const ACADEMIC_JOBS_CHANGED = "weave:academic-jobs-changed";
+export const TEACHER_COMMENT_JOB_FINISHED = "weave:teacher-comment-job-finished";
 
 function announce(job) {
   if (["queued", "running"].includes(job?.status)) rememberJobAcknowledgement(job.id);
@@ -28,7 +30,7 @@ async function requestIdentity(kind, payload) {
   return { key, id };
 }
 
-export const academicJobsService = {
+const jobService = (root) => ({
   list: ({ category, active, class_id, academic_session_id, academic_term_id, status, limit = 25, offset = 0, signal } = {}) => {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (category) params.set("category", category);
@@ -36,19 +38,19 @@ export const academicJobsService = {
     for (const [name, value] of Object.entries({ class_id, academic_session_id, academic_term_id, status })) {
       if (value) params.set(name, value);
     }
-    return api.get(`${ROOT}?${params}`, { signal });
+    return api.get(`${root}?${params}`, { signal });
   },
 
   detail: (id, { signal, offset = 0, limit = 100, outcomeStatus } = {}) => {
     const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
     if (outcomeStatus) params.set("outcome_status", outcomeStatus);
-    return api.get(`${ROOT}/${encodeURIComponent(id)}?${params}`, { signal });
+    return api.get(`${root}/${encodeURIComponent(id)}?${params}`, { signal });
   },
 
   enqueue: async (kind, payload) => {
     const { key, id } = await requestIdentity(kind, payload);
     if (inFlight.has(key)) return inFlight.get(key);
-    const request = api.post(ROOT, { request_id: id, kind, payload }).then((result) => {
+    const request = api.post(root, { request_id: id, kind, payload }).then((result) => {
       try {
         window.sessionStorage.removeItem(key);
       } catch {
@@ -61,8 +63,14 @@ export const academicJobsService = {
   },
 
   clearCompletedHistory: (category) => api.delete(
-    `${ROOT}/history?${new URLSearchParams({ category })}`,
+    `${root}/history${category ? `?${new URLSearchParams({ category })}` : ""}`,
   ),
 
-  retry: async (id) => announce(await api.post(`${ROOT}/${encodeURIComponent(id)}/retry`)),
+  retry: async (id) => announce(await api.post(`${root}/${encodeURIComponent(id)}/retry`)),
+});
+
+export const academicJobsService = jobService(ROOT);
+export const teacherCommentJobsService = {
+  ...jobService(TEACHER_ROOT),
+  capability: () => api.get(`${TEACHER_ROOT}/capability`),
 };

@@ -6,18 +6,19 @@ from uuid import UUID
 
 from sqlalchemy import and_, func, insert, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, selectinload
 
 from app.config.database import AsyncSessionLocal
 from app.config.logging import get_logger
 from app.core.cache.events import flush_cache_invalidation_events
-from app.core.dependencies.route_guards import get_current_tenant_admin
-from app.core.exceptions import AppException
-from app.modules.academic_jobs import operations
-from app.modules.academic_jobs.dispatch import dispatch, publish_change
+from app.core.dependencies.route_guards import get_current_teacher, get_current_tenant_admin
+from app.core.exceptions import AppException, ForbiddenException
+from app.modules.academic_jobs import operations, teacher_comments
+from app.modules.academic_jobs.dispatch import dispatch, publish_change, publish_teacher_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.realtime.publisher import RealtimePublisher
 from app.modules.student_academics.write_guard import ensure_academic_write_window
+from app.modules.teachers.models import TeacherMembership
 from app.modules.tenant_admins.models import TenantAdmin
 from app.shared.mixins import utc_now
 
@@ -74,8 +75,14 @@ async def _claim(db: AsyncSession, job: AcademicJob) -> bool:
         # lifecycle write lock and persist the IDs in this claim transaction.
         actor = await _load_actor(db, job)
         await ensure_academic_write_window(db, tenant_id=job.tenant_id)
-        payload = operations.validate_payload(job.kind, job.payload)
-        ids = list(dict.fromkeys(await operations.select_targets(db, actor, job.kind, payload)))
+        if isinstance(actor, TeacherMembership):
+            teacher_scope = teacher_comments.TeacherCommentDraftScope.model_validate(job.payload)
+            await operations.ensure_entitlement(db, job.tenant_id)
+            selected = await teacher_comments.select_targets(db, actor, teacher_scope)
+        else:
+            payload = operations.validate_payload(job.kind, job.payload)
+            selected = await operations.select_targets(db, actor, job.kind, payload)
+        ids = list(dict.fromkeys(selected))
         for offset in range(0, len(ids), 1000):
             await db.execute(
                 insert(AcademicJobItem),
@@ -107,7 +114,20 @@ async def _locked_job(
     )
 
 
-async def _load_actor(db: AsyncSession, job: AcademicJob) -> TenantAdmin:
+async def _load_actor(db: AsyncSession, job: AcademicJob) -> TenantAdmin | TeacherMembership:
+    if job.kind == teacher_comments.KIND:
+        teacher = await db.scalar(
+            select(TeacherMembership)
+            .where(
+                TeacherMembership.id == job.actor_id,
+                TeacherMembership.tenant_id == job.tenant_id,
+            )
+            .options(selectinload(TeacherMembership.teacher_account))
+        )
+        if teacher is None or job.requested_by_id != teacher.id:
+            raise ForbiddenException("The requesting teacher no longer has access.")
+        return await get_current_teacher(teacher, db)
+
     actor = await db.scalar(
         select(TenantAdmin).where(
             TenantAdmin.id == job.actor_id,
@@ -115,8 +135,6 @@ async def _load_actor(db: AsyncSession, job: AcademicJob) -> TenantAdmin:
         )
     )
     if actor is None:
-        from app.core.exceptions import ForbiddenException
-
         raise ForbiddenException("The requesting administrator no longer has access.")
     await get_current_tenant_admin(actor, db)
     return actor
@@ -126,7 +144,6 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
     actor = await _load_actor(db, job)
     await operations.ensure_entitlement(db, job.tenant_id)
     await ensure_academic_write_window(db, tenant_id=job.tenant_id)
-    payload = operations.validate_payload(job.kind, job.payload)
     items = list(
         await db.scalars(
             select(AcademicJobItem)
@@ -137,7 +154,12 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
     )
     ids = [item.target_id for item in items]
     if ids:
-        outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
+        if isinstance(actor, TeacherMembership):
+            teacher_scope = teacher_comments.TeacherCommentDraftScope.model_validate(job.payload)
+            outcomes = await teacher_comments.execute_batch(db, actor, teacher_scope, ids)
+        else:
+            payload = operations.validate_payload(job.kind, job.payload)
+            outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
         if outcomes.keys() != set(ids):
             raise RuntimeError("A job chunk did not report exactly one outcome per target")
         for item in items:
@@ -150,7 +172,16 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                 item.reason = reason[:500]
                 job.skipped += 1
     if job.processed + job.skipped == job.total:
-        await operations.finalize_job(db, actor, job.kind, payload)
+        if isinstance(actor, TeacherMembership):
+            if not ids:
+                # Validate scope even if claiming a class with no students.
+                await teacher_comments.validate_scope(
+                    db, actor, teacher_comments.TeacherCommentDraftScope.model_validate(job.payload)
+                )
+        else:
+            await operations.finalize_job(
+                db, actor, job.kind, operations.validate_payload(job.kind, job.payload)
+            )
         job.status = "completed"
         job.finished_at = utc_now()
     elif not items:
@@ -177,7 +208,19 @@ async def _step(tenant_id: UUID, job_id: UUID, revision: int) -> tuple[str, int]
             await flush_cache_invalidation_events(db)
         except Exception:
             logger.warning("Academic job post-commit notifications unavailable")
-        return job.status, job.revision
+        state, version = job.status, job.revision
+        teacher_id = job.actor_id if job.kind == teacher_comments.KIND else None
+    await _publish_job_change(tenant_id, job_id, teacher_id=teacher_id, status=state)
+    return state, version
+
+
+async def _publish_job_change(
+    tenant_id: UUID, job_id: UUID, *, teacher_id: UUID | None, status: str
+) -> None:
+    if teacher_id is None:
+        await publish_change(tenant_id)
+    else:
+        await publish_teacher_change(tenant_id, teacher_id, job_id=job_id, status=status)
 
 
 async def _mark_failed(
@@ -198,7 +241,9 @@ async def _mark_failed(
         job.finished_at = utc_now()
         job.revision += 1
         await db.commit()
-        return True
+        teacher_id = job.actor_id if job.kind == teacher_comments.KIND else None
+    await _publish_job_change(tenant_id, job_id, teacher_id=teacher_id, status="failed")
+    return True
 
 
 async def process_academic_job(
@@ -213,33 +258,30 @@ async def process_academic_job(
         async with asyncio.timeout(100):
             next_step = await _step(tenant, job, revision)
     except AppException as exc:
-        if await _mark_failed(
+        await _mark_failed(
             tenant,
             job,
             revision,
             message=exc.detail,
             retryable=exc.status_code >= 500 or bool(exc.payload.get("writes_paused")),
-        ):
-            await publish_change(tenant)
+        )
         return
     except Exception as exc:
         logger.error(
             "Academic job chunk failed",
             extra={"job_id": job_id, "error_type": type(exc).__name__},
         )
-        if await _mark_failed(
+        await _mark_failed(
             tenant,
             job,
             revision,
             message="The job could not finish. Retry to resume the remaining records.",
             retryable=True,
-        ):
-            await publish_change(tenant)
+        )
         return
     if next_step is None:
         return
     status, version = next_step
-    await publish_change(tenant)
     if status == "running":
         # Dispatch a separate ARQ job to release the shared Heavy slot between chunks.
         await dispatch(tenant, job, version, pool=ctx.get("redis"))
