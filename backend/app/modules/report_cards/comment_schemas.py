@@ -123,6 +123,7 @@ class TeacherStudentCommentRow(OutputBase):
     average: Decimal | None = None
     overall_grade: str | None = Field(default=None, deprecated=True)
     comment_status: str
+    has_admin_override: bool = False
     comment: TeacherCommentResponse | None = None
     suggested_template: CommentTemplateResponse | None = None
 

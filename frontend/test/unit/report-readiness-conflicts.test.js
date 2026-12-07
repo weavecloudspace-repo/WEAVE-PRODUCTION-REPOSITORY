@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterStudentCommentRows } from "../../src/features/report-comments/filterStudentCommentRows.js";
+import { displayTeacherCommentStatus, filterStudentCommentRows } from "../../src/features/report-comments/filterStudentCommentRows.js";
 import { reportReadinessConflicts, teacherReadinessConflicts } from "../../src/features/academic-admin/reportReadinessConflicts.js";
 
 test("only server-confirmed ready rows have no conflict action", () => {
@@ -94,4 +94,16 @@ test("teacher status composes with student search before the roster is paginated
   assert.deepEqual(filterStudentCommentRows(rows, "a-2"), [rows[1]]);
   assert.deepEqual(filterStudentCommentRows(rows, "", "draft"), [rows[0], rows[2]]);
   assert.equal(filterStudentCommentRows(rows), rows);
+});
+
+test("comment labels and filters distinguish missing comments from results and admin overrides", () => {
+  const rows = [
+    { comment_status: "ready_for_comment" }, { comment_status: "waiting_for_results" },
+    { comment_status: "draft" }, { comment_status: "submitted" }, { comment_status: "needs_review" },
+    { comment_status: "ready_for_comment", has_admin_override: true },
+  ];
+  assert.deepEqual(rows.map(displayTeacherCommentStatus),
+    ["not_started", "not_started", "draft", "submitted", "needs_review", "admin_override"]);
+  assert.deepEqual(filterStudentCommentRows(rows, "", "needs_attention"), [rows[0], rows[1], rows[2], rows[4]]);
+  assert.deepEqual(filterStudentCommentRows(rows, "", "admin_override"), [rows[5]]);
 });

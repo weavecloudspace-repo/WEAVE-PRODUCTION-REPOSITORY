@@ -18,7 +18,7 @@ import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
 import StudentReadinessConflictsModal from "../../features/academic-admin/StudentReadinessConflictsModal";
 import { teacherReadinessConflicts } from "../../features/academic-admin/reportReadinessConflicts.js";
-import { filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
+import { displayTeacherCommentStatus, filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
 
 import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
 import { BroadsheetResultDrawer } from "./TeacherBroadsheetResultPage";
@@ -26,12 +26,14 @@ import { BroadsheetResultDrawer } from "./TeacherBroadsheetResultPage";
 const PAGE_SIZE = 50;
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
-  { value: "waiting_for_results", label: "Waiting for results" },
-  { value: "ready_for_comment", label: "Ready for comment" },
+  { value: "needs_attention", label: "Needs my attention" },
+  { value: "not_started", label: "Not started" },
   { value: "draft", label: "Draft" },
   { value: "submitted", label: "Submitted" },
   { value: "needs_review", label: "Needs review" },
+  { value: "admin_override", label: "Admin override" },
 ];
+const COMMENT_LABELS = Object.fromEntries(STATUS_OPTIONS.map(({ value, label }) => [value, label]));
 
 const asItems = (response) =>
   Array.isArray(response)
@@ -54,6 +56,7 @@ const commentOptionLabel = (template) => {
 const statusVariant = (status) => {
   const value = String(status || "").toLowerCase();
   if (value === "submitted") return "success";
+  if (value === "admin_override") return "info";
   if (value === "needs_review") return "error";
   if (value === "draft") return "warning";
   return "default";
@@ -469,7 +472,7 @@ function TeacherStudentCommentsPage() {
                       <tr>
                         <th scope="col" className="px-2 py-2 sm:px-3">Student</th>
                         <th scope="col" className="px-2 py-2 text-center sm:px-3">Action</th>
-                        <th className="px-2 py-2 sm:px-3">Academic readiness</th>
+                        <th className="px-2 py-2 sm:px-3">Results</th>
                         <th className="px-2 py-2 sm:px-3">Overall performance</th>
                         <th className="px-2 py-2 sm:px-3">Comment</th>
                       </tr>
@@ -477,6 +480,7 @@ function TeacherStudentCommentsPage() {
                     <tbody className="divide-y divide-border">
                       {visibleRows.map((row) => {
                         const canOpen = row.academic_ready || Boolean(row.comment);
+                        const commentStatus = displayTeacherCommentStatus(row);
                         return (
                           <tr key={row.student_id}>
                             <th scope="row" className="min-w-36 px-2 py-2 sm:px-3 text-left font-normal">
@@ -509,13 +513,16 @@ function TeacherStudentCommentsPage() {
                                   <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" /> View conflicts
                                 </Button>
                               ) : (
-                                <Badge variant={row.academic_ready ? "success" : "warning"}>{titleCase(row.readiness_label)}</Badge>
+                                <Badge className="rounded-md" variant={row.academic_ready ? "success" : "warning"}>{row.academic_ready ? "Locked" : "Waiting for results"}</Badge>
                               )}
                             </td>
                             <td className="px-2 py-2 sm:px-3 text-text-soft">{row.average != null ? `${row.average}%` : "—"}</td>
                             <td className="px-2 py-2 sm:px-3">
                               <div className="flex items-center gap-1.5">
-                                <Badge variant={statusVariant(row.comment_status)}>{titleCase(row.comment_status)}</Badge>
+                                <Badge className="rounded-md" variant={statusVariant(commentStatus)}
+                                  title={commentStatus === "admin_override" ? "An admin comment is on file for this report card." : undefined}>
+                                  {COMMENT_LABELS[commentStatus]}
+                                </Badge>
                                 {canOpen && (
                                   <Button type="button" size="icon" variant="outline"
                                     aria-label={row.comment ? "Review comment" : "Write comment"}
@@ -525,7 +532,7 @@ function TeacherStudentCommentsPage() {
                                   </Button>
                                 )}
                               </div>
-                              {row.comment_status === "needs_review" ? <p className="mt-1 max-w-xs text-xs text-error">Performance or placement context changed after submission. Review and resubmit.</p> : null}
+                              {commentStatus === "needs_review" ? <p className="mt-1 max-w-xs text-xs text-error">Performance or placement context changed after submission. Review and resubmit.</p> : null}
                             </td>
                           </tr>
                         );
