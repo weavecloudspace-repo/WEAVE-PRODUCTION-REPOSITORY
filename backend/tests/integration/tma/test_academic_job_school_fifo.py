@@ -1,14 +1,18 @@
 """Real PostgreSQL: academic job turns and admission across independent workers."""
 
 import asyncio
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from fastapi import BackgroundTasks
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.exceptions import ConflictException
+from app.modules.academic_jobs import router as admin_jobs
 from app.modules.academic_jobs import worker
 from app.modules.academic_jobs.models import AcademicJob
 from app.modules.academic_jobs.scheduling import dispatch_priority, unfinished_predecessor
@@ -115,3 +119,53 @@ async def test_postgres_serializes_school_heads_but_allows_other_schools(
         await w.db.execute(delete(AcademicJob).where(AcademicJob.tenant_id == other_tenant.id))
         await w.db.execute(delete(Tenant).where(Tenant.id == other_tenant.id))
         await w.db.commit()
+
+
+@pytest.mark.asyncio
+async def test_queued_cancel_serializes_with_claim_and_fences_old_delivery(
+    tma_committed_world, test_engine, monkeypatch
+):
+    w = tma_committed_world
+    now = datetime.now(timezone.utc)
+    starting = await w.add(make_job(w.tenant.id, w.admin.id, now - timedelta(seconds=1)))
+    queued = await w.add(make_job(w.tenant.id, w.admin.id, now))
+    await w.db.commit()
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    monkeypatch.setattr(admin_jobs.operations, "ensure_entitlement", AsyncMock())
+    entered = asyncio.Event()
+
+    async def try_to_cancel_starting():
+        async with sessions() as db:
+            entered.set()
+            with pytest.raises(ConflictException, match="Only queued"):
+                await admin_jobs.cancel_job(starting.id, db, w.admin, BackgroundTasks())
+
+    async with sessions() as db:
+        claimed = await worker._locked_job(db, starting.tenant_id, starting.id, 0)
+        assert claimed is not None and await worker._claim(db, claimed)
+        request = asyncio.create_task(try_to_cancel_starting())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            assert not request.done()
+            await db.commit()
+            await asyncio.wait_for(request, timeout=5)
+        finally:
+            if not request.done():
+                request.cancel()
+                with suppress(asyncio.CancelledError):
+                    await request
+
+    async with sessions() as db:
+        started = await db.get(AcademicJob, starting.id)
+        assert started is not None and started.status == "running" and started.processed == 0
+        assert started.cancelled_by_id is None
+
+    async with sessions() as db:
+        background = BackgroundTasks()
+        response = await admin_jobs.cancel_job(queued.id, db, w.admin, background)
+        assert response.status == "cancelled" and not response.can_cancel
+        assert len(background.tasks) == 1
+        replay = await admin_jobs.cancel_job(queued.id, db, w.admin, background)
+        assert replay.status == "cancelled"
+        assert len(background.tasks) == 1
+        assert await worker._locked_job(db, queued.tenant_id, queued.id, 0) is None

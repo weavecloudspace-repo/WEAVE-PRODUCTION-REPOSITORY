@@ -216,15 +216,17 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
     setCancelTarget(null);
     setCancelError("");
   };
+  const queuedCancelTarget = cancelTarget && jobs.find(({ id }) => id === cancelTarget.id);
+  const canConfirmCancel = canCancelAcademicJob(queuedCancelTarget);
   const confirmCancel = async () => {
-    if (cancelling || !canCancelAcademicJob(cancelTarget)) return;
+    if (cancelling || !canConfirmCancel) return;
     setCancelling(true);
     setCancelError("");
     try {
       await jobsService.cancel(cancelTarget.id);
       setCancelTarget(null);
     } catch (err) {
-      setCancelError(err?.message || "Could not safely cancel this job. No earlier jobs were changed.");
+      setCancelError(err?.message || "Could not cancel this job. It may have already started.");
     } finally {
       setCancelling(false);
     }
@@ -245,13 +247,17 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
       footer={(
         <>
           <Button type="button" variant="outline" disabled={cancelling} onClick={closeCancel}>Keep job</Button>
-          <Button type="button" variant="danger" disabled={cancelling} aria-busy={cancelling} onClick={confirmCancel}>
+          <Button type="button" variant="danger" disabled={cancelling || !canConfirmCancel} aria-busy={cancelling} onClick={confirmCancel}>
             {cancelling ? "Cancelling…" : "Cancel this job"}
           </Button>
         </>
       )}
     >
-      <p className="text-sm text-text-soft">This stops the selected job and undoes changes from this run only. Earlier jobs are not affected.</p>
+      <p className="text-sm text-text-soft">
+        {canConfirmCancel
+          ? "This removes the queued job before it starts. It does not undo any saved work."
+          : "This job is no longer available to cancel."}
+      </p>
       {cancelError ? <p role="alert" className="mt-3 text-sm text-error">{cancelError}</p> : null}
     </Modal>
     {!blocked ? <JobCatchUpModal items={catchUp} onClose={closeCatchUp} onView={viewCatchUp} /> : null}
@@ -297,7 +303,8 @@ export default function TopbarJobs({ academic, imports, role = "admin" }) {
           {completion && open ? (
             <JobCompletionNotice anchorRef={anchorRef} job={completion} onDismiss={dismissCompletion} onShown={onNoticeShown} activity={activity} inline />
           ) : null}
-          <ul className="max-h-[50dvh] divide-y divide-border overflow-y-auto">
+          {/* The viewport-capped Dropdown is the only scroll area. */}
+          <ul className="divide-y divide-border">
             {jobs.map((job) => (
               <li key={`${job.kind}:${job.id}`} className="flex items-start gap-1">
                 <Link to={jobPath(job)} onClick={() => setOpen(false)} className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
