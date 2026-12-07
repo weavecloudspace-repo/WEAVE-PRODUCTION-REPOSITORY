@@ -121,3 +121,29 @@ async def test_retry_resumes_existing_progress_and_preserves_original_requester(
     db.commit.assert_awaited_once()
     assert len(background.tasks) == 1
     assert background.tasks[0].args == (job.tenant_id, job.id, 13)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category,prefix", [("results", "result."), ("reports", "report.")])
+async def test_clear_history_updates_only_completed_jobs_in_scope(monkeypatch, category, prefix):
+    actor, _, _ = sample()
+    db = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(rowcount=2)), commit=AsyncMock()
+    )
+    entitlement = AsyncMock()
+    monkeypatch.setattr(router.operations, "ensure_entitlement", entitlement)
+    background = BackgroundTasks()
+
+    response = await router.clear_completed_history(db, actor, category, background)
+
+    statement = db.execute.await_args.args[0].compile(dialect=dialect())
+    assert str(statement).startswith("UPDATE public.academic_jobs SET ")
+    assert "academic_jobs.history_cleared_at IS NULL" in str(statement)
+    assert actor.tenant_id in statement.params.values()
+    assert prefix in statement.params.values()
+    assert "completed" in statement.params.values()
+    assert response.cleared == 2
+    entitlement.assert_awaited_once_with(db, actor.tenant_id)
+    db.commit.assert_awaited_once()
+    assert len(background.tasks) == 1
+    assert background.tasks[0].args == (actor.tenant_id,)

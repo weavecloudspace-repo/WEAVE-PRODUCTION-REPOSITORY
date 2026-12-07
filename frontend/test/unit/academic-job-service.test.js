@@ -53,3 +53,15 @@ test("job list and detail carry server pagination and encode the selected ID", a
   assert.equal(urls[0], "/tenant-admin/academic/jobs?limit=25&offset=50&category=reports&active=true");
   assert.equal(urls[1], "/tenant-admin/academic/jobs/a%26b?offset=25&limit=25");
 });
+
+
+test("clearing completed history is a category-scoped request", async () => {
+  const urls = [];
+  const { service } = withApi({ delete: async (url) => { urls.push(url); return { cleared: 2 }; } });
+  assert.equal((await service.clearCompletedHistory("reports")).cleared, 2);
+  await service.clearCompletedHistory("results");
+  assert.deepEqual(urls, [
+    "/tenant-admin/academic/jobs/history?category=reports",
+    "/tenant-admin/academic/jobs/history?category=results",
+  ]);
+});

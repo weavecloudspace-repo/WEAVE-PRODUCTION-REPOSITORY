@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.dependencies.db import DbSession
@@ -16,6 +16,7 @@ from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.academic_jobs.schemas import (
     AcademicJobCreate,
     AcademicJobDetail,
+    AcademicJobHistoryClear,
     AcademicJobList,
     AcademicJobOutcome,
     AcademicJobSummary,
@@ -28,6 +29,10 @@ from app.modules.tenant_admins.models import TenantAdmin
 router = APIRouter(prefix="/tenant-admin/academic/jobs", tags=["Academic Jobs"])
 Admin = Annotated[TenantAdmin, Depends(get_current_tenant_admin)]
 Category = Literal["results", "reports"]
+
+
+def _category_filter(category: Category):
+    return AcademicJob.kind.startswith("result." if category == "results" else "report.")
 
 
 def _summary(job: AcademicJob) -> AcademicJobSummary:
@@ -193,10 +198,12 @@ async def list_jobs(
 ) -> AcademicJobList:
     response.headers["Cache-Control"] = "private, no-store"
     await operations.ensure_entitlement(db, actor.tenant_id)
-    stmt = select(AcademicJob).where(AcademicJob.tenant_id == actor.tenant_id)
+    stmt = select(AcademicJob).where(
+        AcademicJob.tenant_id == actor.tenant_id,
+        AcademicJob.history_cleared_at.is_(None),
+    )
     if category is not None:
-        prefix = "result." if category == "results" else "report."
-        stmt = stmt.where(AcademicJob.kind.startswith(prefix))
+        stmt = stmt.where(_category_filter(category))
     if active:
         stmt = stmt.where(AcademicJob.status.in_(("queued", "running")))
     for column, value in (
@@ -214,6 +221,34 @@ async def list_jobs(
         .limit(limit),
     )
     return AcademicJobList(items=[_summary(job) for job in pages], total=total or 0)
+
+
+@router.delete("/history")
+async def clear_completed_history(
+    db: DbSession,
+    actor: Admin,
+    category: Category,
+    background: BackgroundTasks,
+) -> AcademicJobHistoryClear:
+    await operations.ensure_entitlement(db, actor.tenant_id)
+    # Keep the request ID, execution details, and all job targets for audit and
+    # idempotency. Only remove terminal successes from the tenant's history view.
+    result = await db.execute(
+        update(AcademicJob)
+        .where(
+            AcademicJob.tenant_id == actor.tenant_id,
+            _category_filter(category),
+            AcademicJob.status == "completed",
+            AcademicJob.history_cleared_at.is_(None),
+        )
+        .values(history_cleared_at=func.now(), updated_at=AcademicJob.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    cleared = result.rowcount
+    await db.commit()
+    if cleared:
+        background.add_task(publish_change, actor.tenant_id)
+    return AcademicJobHistoryClear(cleared=cleared)
 
 
 @router.get("/{job_id}")

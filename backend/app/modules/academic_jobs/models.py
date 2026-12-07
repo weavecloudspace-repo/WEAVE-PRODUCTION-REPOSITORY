@@ -67,6 +67,7 @@ class AcademicJob(TimestampMixin, Base):
     # Every committed execution step advances this fencing token.
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    history_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AcademicJobItem(Base):

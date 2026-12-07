@@ -112,3 +112,13 @@ test("queue confirmations respond during the request and do not wait on import h
   const bulk = source("features/academic-admin/BulkAcademicActionsWorkspace.jsx");
   assert.match(bulk, /aria-busy=\{saving\}/u);
 });
+
+
+test("both job histories share softly squared filters and a confirmed completed-only cleanup", () => {
+  const filters = source("features/academic-jobs/AcademicJobFilters.jsx");
+  assert.match(filters, /buttonClassName="min-h-11 rounded-lg /u);
+  const page = source("pages/admin/AcademicJobsPage.jsx");
+  assert.match(page, /open=\{confirmClear\}/u);
+  assert.match(page, /clearCompletedHistory\(category\)/u);
+  assert.match(page, /Active and failed jobs stay/u);
+});

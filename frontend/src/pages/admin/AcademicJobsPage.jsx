@@ -1,16 +1,17 @@
-import { ArrowLeft, Layers, RotateCw, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Layers, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import Button from "../../components/ui/Button";
+import Modal from "../../components/ui/Modal";
 import AcademicJobFilters from "../../features/academic-jobs/AcademicJobFilters";
 import JobProgress, { JobStatus } from "../../features/academic-jobs/JobProgress";
 import { jobLabel, jobPath } from "../../features/academic-jobs/jobDisplay";
 import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
 import { JOB_FEEDBACK_TOAST } from "../../features/academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
-import { academicJobsService } from "../../services/academicJobsService";
+import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
 import { getErrorMessage } from "../../services/api";
 
 const PAGE_SIZE = 25;
@@ -66,6 +67,8 @@ export default function AcademicJobsPage({ category }) {
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const request = useRef(null);
   const { showSuccess, showError } = useToast();
 
@@ -110,6 +113,31 @@ export default function AcademicJobsPage({ category }) {
       showError(getErrorMessage(retryError, "Could not retry this job."));
     } finally {
       setRetrying("");
+    }
+  }
+
+  async function clearCompleted() {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      const { cleared } = await academicJobsService.clearCompletedHistory(category);
+      request.current?.abort();
+      setConfirmClear(false);
+      setPage(0);
+      if (selectedId) {
+        const nextParams = new URLSearchParams(params);
+        nextParams.delete("job");
+        nextParams.delete("details");
+        setParams(nextParams, { replace: true });
+      }
+      window.dispatchEvent(new Event(ACADEMIC_JOBS_CHANGED));
+      showSuccess(cleared
+        ? `${cleared} completed ${cleared === 1 ? "job" : "jobs"} cleared from history.`
+        : "There are no completed jobs to clear.");
+    } catch (clearError) {
+      showError(getErrorMessage(clearError, "Could not clear completed jobs."));
+    } finally {
+      setClearing(false);
     }
   }
 
@@ -185,7 +213,12 @@ export default function AcademicJobsPage({ category }) {
           <Link to={`${workspace}/jobs`} aria-current="page" className="rounded-lg bg-primary-soft px-3 py-2 text-sm font-semibold text-primary">Jobs</Link>
         </nav>
         <section aria-labelledby="academic-job-heading" className="min-w-0 space-y-4 rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-5">
-          <h2 id="academic-job-heading" className="text-lg font-bold text-text sm:text-xl">{title}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="academic-job-heading" className="text-lg font-bold text-text sm:text-xl">{title}</h2>
+            <Button variant="outline" size="sm" disabled={!list || clearing} onClick={() => setConfirmClear(true)}>
+              <Trash2 aria-hidden="true" className="h-3.5 w-3.5" /> Clear completed
+            </Button>
+          </div>
           <div className="border-b border-border pb-4">
             <AcademicJobFilters filters={filters} onChange={updateFilters} />
           </div>
@@ -196,7 +229,7 @@ export default function AcademicJobsPage({ category }) {
               <Layers aria-hidden="true" className="h-5 w-5 text-primary" />
               <div>
                 <p className="text-sm font-semibold text-text">{Object.values(filters).some(Boolean) ? "No matching jobs" : "No jobs yet"}</p>
-                <p className="text-sm text-text-muted">{Object.values(filters).some(Boolean) ? "Try changing the filters." : "Only jobs started after this feature was enabled appear here."}</p>
+                <p className="text-sm text-text-muted">{Object.values(filters).some(Boolean) ? "Try changing the filters." : "New jobs will appear here as they are queued."}</p>
               </div>
             </div>
           ) : null}
@@ -234,6 +267,22 @@ export default function AcademicJobsPage({ category }) {
             <OutcomeDetails details={shown} offset={outcomeOffset} onOffsetChange={(offset) => setOutcomePage({ id: shown.id, offset })} />
           </section>
         ) : null}
+        <Modal
+          open={confirmClear}
+          title={isReport ? "Clear completed report card jobs?" : "Clear completed result jobs?"}
+          description="This clears completed jobs from this history across all filters. Active and failed jobs stay, and no results or report cards are changed."
+          onClose={() => setConfirmClear(false)}
+          showClose={!clearing}
+          closeOnOverlay={!clearing}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" disabled={clearing} onClick={() => setConfirmClear(false)}>Cancel</Button>
+              <Button variant="danger" disabled={clearing} aria-busy={clearing} onClick={clearCompleted}>
+                {clearing ? "Clearing…" : "Clear completed"}
+              </Button>
+            </div>
+          }
+        />
       </div>
     </DashboardLayout>
   );
