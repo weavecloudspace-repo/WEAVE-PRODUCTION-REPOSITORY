@@ -18,6 +18,7 @@ from app.modules.report_cards.comment_summary_service import TeacherCommentSumma
 
 
 RosterRow = namedtuple("RosterRow", "enrollment student has_admin_override")
+SummaryRow = namedtuple("SummaryRow", "enrollment has_admin_override")
 
 
 class Rows(list):
@@ -78,7 +79,7 @@ async def test_warm_summary_uses_a_fixed_query_budget_across_two_classes(monkeyp
                 Rows(classrooms),
                 Rows([SimpleNamespace(id=session_id)]),
                 Rows([SimpleNamespace(id=term_id)]),
-                Rows([(item,) for item in enrollments]),
+                Rows([SummaryRow(item, False) for item in enrollments]),
                 Rows([stale]),
             ]
         ),
@@ -97,6 +98,7 @@ async def test_warm_summary_uses_a_fixed_query_budget_across_two_classes(monkeyp
     assert "students.tenant_id" in roster_statement
     assert "students.is_archived IS false" in roster_statement
     assert "students.first_name" not in roster_statement
+    assert "teacher_comment_overrides.withdrawn_at IS NULL" in roster_statement
     comment_statement = statement_sql(db.execute.await_args_list[4].args[0])
     assert "student_term_teacher_comments.tenant_id" in comment_statement
     assert "student_term_teacher_comments.teacher_membership_id" in comment_statement

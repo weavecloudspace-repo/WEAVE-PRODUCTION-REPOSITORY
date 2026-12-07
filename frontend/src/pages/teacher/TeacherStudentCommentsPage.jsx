@@ -376,12 +376,13 @@ function TeacherStudentCommentsPage() {
                 ["Comments to submit", totals?.students_requiring_comments ?? "—"],
                 ["Draft", totals?.draft_comments ?? "—"],
                 ["Submitted", totals?.submitted_comments ?? "—"],
-                ["Needs review", totals?.needs_review_comments ?? "—"],
+                ["Needs review", totals?.needs_review_comments ?? "—", "Included in comments to submit"],
                 ["Completion", totals ? `${totals.comment_completion_percent}%` : "—"],
-              ].map(([label, value]) => (
+              ].map(([label, value, detail]) => (
                 <Card key={label} className="rounded-lg p-4">
                   <p className="text-xs font-semibold uppercase text-text-muted">{label}</p>
                   <p className="mt-2 text-2xl font-semibold text-text">{value}</p>
+                  {detail && <p className="mt-1 text-xs text-text-muted">{detail}</p>}
                 </Card>
               ))}
             </section>

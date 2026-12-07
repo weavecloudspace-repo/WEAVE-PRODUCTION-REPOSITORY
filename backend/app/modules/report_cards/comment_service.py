@@ -788,7 +788,7 @@ class ReportCommentService:
         statement = (
             select(StudentEnrollment, Student, has_admin_override)
             if include_student
-            else select(StudentEnrollment)
+            else select(StudentEnrollment, has_admin_override)
         )
         rows = (
             await db.execute(
@@ -858,7 +858,7 @@ class ReportCommentService:
                 snapshot=snapshot,
                 comment=comment,
                 student=row[1] if include_student else None,
-                has_admin_override=bool(row.has_admin_override) if include_student else False,
+                has_admin_override=bool(row.has_admin_override),
             )
             if state.stale_submission:
                 stale.append(len(states))
