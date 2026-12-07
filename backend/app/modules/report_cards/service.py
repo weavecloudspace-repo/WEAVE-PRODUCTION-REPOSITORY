@@ -477,17 +477,21 @@ class ReportCardService:
             academic_term_id=academic_term_id,
         )
         if preserve_replaced_principal_comment and replaces is not None:
-            principal_text, principal_source_template_id = (
-                await refresh_principal_comment_for_performance(
-                    db,
-                    admin=actor,
-                    saved_text=replaces.principal_comment,
-                    source_template_id=replaces.principal_comment_source_template_id,
-                    performance_percentage=performance.percentage,
-                )
+            (
+                principal_text,
+                principal_source_template_id,
+            ) = await refresh_principal_comment_for_performance(
+                db,
+                admin=actor,
+                saved_text=replaces.principal_comment,
+                source_template_id=replaces.principal_comment_source_template_id,
+                performance_percentage=performance.percentage,
             )
         else:
-            principal_text, principal_source_template_id = await ReportCardService._principal_comment(
+            (
+                principal_text,
+                principal_source_template_id,
+            ) = await ReportCardService._principal_comment(
                 db,
                 actor=actor,
                 performance_percentage=performance.percentage,

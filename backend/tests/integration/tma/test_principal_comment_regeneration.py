@@ -9,7 +9,9 @@ from sqlalchemy import select
 from app.modules.report_cards.comment_models import CommentTemplate, CommentTemplateOwnerType
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
-from app.modules.report_cards.principal_comment_policy import refresh_principal_comment_for_performance
+from app.modules.report_cards.principal_comment_policy import (
+    refresh_principal_comment_for_performance,
+)
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.models import StudentAssessmentScore, StudentSubjectResult
 from app.modules.tenant_admins.models import TenantAdmin
@@ -139,7 +141,10 @@ async def test_regeneration_does_not_expose_private_edits_by_another_admin(tma_w
         source_template_id=source.id,
         performance_percentage=Decimal("80"),
     )
-    assert await refresh_principal_comment_for_performance(w.db, **kwargs) == (saved_text, source.id)
+    assert await refresh_principal_comment_for_performance(w.db, **kwargs) == (
+        saved_text,
+        source.id,
+    )
     source.text = "Another admin's private edit."
     await w.db.flush()
     assert await refresh_principal_comment_for_performance(w.db, **kwargs) == (None, None)
