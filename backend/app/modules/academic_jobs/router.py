@@ -13,12 +13,12 @@ from app.core.exceptions import BadRequestException, ConflictException, NotFound
 from app.modules.academic_jobs import operations
 from app.modules.academic_jobs.dispatch import dispatch, publish_change
 from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
+from app.modules.academic_jobs.outcome_labels import label_outcomes
 from app.modules.academic_jobs.schemas import (
     AcademicJobCreate,
     AcademicJobDetail,
     AcademicJobHistoryClear,
     AcademicJobList,
-    AcademicJobOutcome,
     AcademicJobSummary,
 )
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
@@ -259,21 +259,29 @@ async def get_job(
     response: Response,
     offset: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
+    outcome_status: Literal["processed", "skipped"] | None = None,
 ) -> AcademicJobDetail:
     response.headers["Cache-Control"] = "private, no-store"
     await operations.ensure_entitlement(db, actor.tenant_id)
     job = await _lookup(db, actor, job_id)
-    outcomes = await db.scalars(
-        select(AcademicJobItem)
-        .where(AcademicJobItem.job_id == job.id, AcademicJobItem.status != "pending")
-        .order_by(AcademicJobItem.status.desc(), AcademicJobItem.target_id)
-        .offset(offset)
-        .limit(limit),
+    stmt = select(AcademicJobItem).where(
+        AcademicJobItem.job_id == job.id, AcademicJobItem.status != "pending"
     )
+    total = job.processed + job.skipped
+    if outcome_status is not None:
+        stmt = stmt.where(AcademicJobItem.status == outcome_status)
+        total = job.skipped if outcome_status == "skipped" else job.processed
+    items = (
+        await db.scalars(
+            stmt.order_by(AcademicJobItem.status.desc(), AcademicJobItem.target_id)
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
     return AcademicJobDetail(
         **_summary(job).model_dump(),
-        outcomes=[AcademicJobOutcome.model_validate(item) for item in outcomes],
-        outcomes_total=job.processed + job.skipped,
+        outcomes=await label_outcomes(db, job, items),
+        outcomes_total=total,
     )
 
 

@@ -51,6 +51,9 @@ class AcademicJobOutcome(BaseModel):
     target_id: UUID
     status: Literal["processed", "skipped"]
     reason: str | None
+    student_name: str | None = None
+    admission_number: str | None = None
+    subject_name: str | None = None
 
 
 class AcademicJobDetail(AcademicJobSummary):
