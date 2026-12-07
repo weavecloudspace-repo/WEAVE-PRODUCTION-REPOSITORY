@@ -29,7 +29,7 @@ test("both roles share the result drawer, but keep their separate result and pas
   assert.match(admin, /passport_photo_url/);
   assert.match(teacher, /<BroadsheetResultDrawer\s+role="teacher"/);
   assert.match(teacher, /openEditor\(row\)/);
-  assert.match(detail, /placement="right"/);
+  assert.match(detail, /placement="right"\s+className="sm:!max-w-\[52rem\]"/u);
   assert.match(detail, /getAdminBroadsheetStudent[\s\S]*?getTeacherBroadsheetStudent/);
   assert.match(portraits, /getAdminBroadsheetPassports/);
   assert.match(portraits, /getTeacherBroadsheetPassports/);
