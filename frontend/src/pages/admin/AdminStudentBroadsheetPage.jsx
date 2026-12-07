@@ -119,8 +119,6 @@ export default function AdminStudentBroadsheetPage() {
     setSearch("");
     selections({ class_id: "", academic_level_id: "", search: "" });
   };
-  const reportParams = new URLSearchParams({ view: "generate", academic_session_id: sessionId, academic_term_id: termId });
-  if (classId) reportParams.set("class_id", classId);
   const submitOverride = async (event) => {
     event.preventDefault();
     if (!override?.comment_text.trim() || !override?.reason.trim()) return;
@@ -175,7 +173,7 @@ export default function AdminStudentBroadsheetPage() {
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <Button variant="outline" type="button" onClick={clear} className="min-h-11"><RotateCcw className="h-4 w-4" /> Clear filters</Button>
-            <Link to={`/admin/academic/report-cards?${reportParams}`}
+            <Link to="/admin/academic/report-cards"
               className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover">
               <FileText className="h-4 w-4" aria-hidden="true" /> Go to Report Cards
             </Link>
