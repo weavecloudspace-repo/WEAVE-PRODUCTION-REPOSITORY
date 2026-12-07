@@ -139,7 +139,7 @@ function TeacherDashboardPage() {
       ? {
           key: "comments-required",
           title: "Comments to submit",
-          description: `${requiringComments} student${requiringComments === 1 ? " has" : "s have"} locked results but no current submitted class-teacher comment.`,
+          description: `${requiringComments} student${requiringComments === 1 ? " has" : "s have"} locked results and still need a class-teacher submission.`,
           icon: MessageSquareText,
           tone: "primary",
           to: "/teacher/student-comments",
@@ -306,7 +306,7 @@ function TeacherDashboardPage() {
                 <InfoTile label="Subject classes" value={subjectClasses.length} />
                 {hasClassTeacherClasses ? (
                   <>
-                    <InfoTile label="Needs review" value={needsReview} />
+                    <InfoTile label="Of those, need review" value={needsReview} />
                     <InfoTile label="Comment completion" value={`${completion.toFixed(0)}%`} />
                   </>
                 ) : null}
