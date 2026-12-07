@@ -6,7 +6,10 @@ from app.core.queue.heavy_worker import WorkerSettings as HeavyWorkerSettings
 
 
 def _function_names(worker_settings) -> set[str]:
-    return {function.__name__ for function in worker_settings.functions}
+    return {
+        (getattr(function, "name", None) or function.__name__)
+        for function in worker_settings.functions
+    }
 
 
 def test_general_worker_registration_imports_cleanly() -> None:
@@ -25,6 +28,7 @@ def test_general_worker_registration_imports_cleanly() -> None:
 def test_heavy_worker_registration_imports_cleanly() -> None:
     assert HeavyWorkerSettings.queue_name == HEAVY_QUEUE_NAME
     assert _function_names(HeavyWorkerSettings) == {
+        "process_academic_job",
         "process_bulk_import_job",
         "process_session_progression_job",
         "process_cbt_result_rollback_job",
