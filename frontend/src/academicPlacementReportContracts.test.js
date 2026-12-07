@@ -79,11 +79,9 @@ test("report-card workspace uses authoritative readiness and audited teacher ove
   );
 
   assert.match(workspace, /report_readiness !== "ready"/);
-  const broadsheet = readSource("pages", "admin", "AdminStudentBroadsheetPage.jsx");
-  const override = readSource("features", "academic-admin", "TeacherCommentOverrideModal.jsx");
-  assert.match(broadsheet, /teacher_comment_status/);
-  assert.match(broadsheet, /overrideTeacherComment/);
-  assert.match(override, /Audit reason/);
+  assert.match(workspace, /teacher_comment_status/);
+  assert.match(workspace, /overrideTeacherComment/);
+  assert.match(workspace, /Audit reason/);
   assert.match(workspace, /apply_default_principal_template/);
   assert.match(workspace, /principal_template_id/);
   assert.match(workspace, /Create editable revision/);

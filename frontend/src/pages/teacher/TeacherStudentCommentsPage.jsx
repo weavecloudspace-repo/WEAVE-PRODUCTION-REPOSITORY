@@ -1,6 +1,6 @@
 import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import EmptyState from "../../components/shared/EmptyState";
@@ -17,7 +17,6 @@ import { reportCommentService } from "../../services/reportCommentService";
 import { filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
 
 import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
-import { BroadsheetResultDrawer } from "./TeacherBroadsheetResultPage";
 
 const PAGE_SIZE = 50;
 
@@ -87,7 +86,6 @@ function TeacherStudentCommentsPage() {
   const [loading, setLoading] = useState(true);
   const [rosterLoading, setRosterLoading] = useState(false);
   const [editor, setEditor] = useState(null);
-  const [resultStudentId, setResultStudentId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [studentSearch, setStudentSearch] = useState(() => state?.broadsheetSearch || "");
@@ -220,6 +218,8 @@ function TeacherStudentCommentsPage() {
   const visibleRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const studentList = visibleRows.map((row) => row.student_id).join(",");
   const marksRequestKey = `${resultScope}:${studentList}`;
+  const returnScope = new URLSearchParams(resultScope);
+  if (currentPage > 1) returnScope.set("page", String(currentPage));
   useEffect(() => {
     if (!studentList || !classId || !sessionId || !termId) return;
     const controller = new AbortController();
@@ -438,15 +438,14 @@ function TeacherStudentCommentsPage() {
                               />
                             </th>
                             <td className="whitespace-nowrap px-2 py-2 text-center sm:px-3">
-                              <button
-                                type="button"
-                                onClick={() => setResultStudentId(row.student_id)}
-                                aria-haspopup="dialog"
+                              <Link
+                                to={`/teacher/student-comments/${row.student_id}/result?${returnScope}`}
+                                state={{ broadsheetSearch: studentSearch }}
                                 aria-label={`View result for ${row.student_name || row.admission_number}`}
-                                className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-semibold text-text hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-semibold text-text hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                               >
                                 <FileText className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" /> View Result
-                              </button>
+                              </Link>
                             </td>
                             {subjectColumns.map((subject) => {
                               const mark = marks.get(`${row.student_id}:${subject.curriculum_subject_id}`);
@@ -494,10 +493,6 @@ function TeacherStudentCommentsPage() {
         )}
       </div>
 
-      <BroadsheetResultDrawer
-        role="teacher" studentId={resultStudentId} classId={classId} sessionId={sessionId} termId={termId}
-        onClose={() => setResultStudentId(null)}
-      />
       <Modal
         open={Boolean(editor)}
         title={editor ? `Teacher comment · ${editor.row.student_name || editor.row.admission_number}` : "Teacher comment"}

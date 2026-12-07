@@ -118,12 +118,7 @@ function AcademicWorkflowShell({
             className="overflow-x-auto border-b border-border/70 pb-2 pt-0.5"
           >
             <div className="flex w-max min-w-full gap-2 px-1 sm:gap-3">
-              {visibleTabs.map((tab) => tab.to ? (
-                <Link key={tab.id} to={tab.to}
-                  className="inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg border border-transparent px-3 py-2 text-sm font-semibold text-text-muted hover:bg-surface-muted hover:text-text">
-                  {tab.label}
-                </Link>
-              ) : (
+              {visibleTabs.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
