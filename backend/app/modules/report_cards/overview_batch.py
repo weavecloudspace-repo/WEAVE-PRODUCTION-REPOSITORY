@@ -7,7 +7,9 @@ The batch result derivation is also shared with class-teacher reads.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.exc import MultipleResultsFound
@@ -24,6 +26,7 @@ from app.modules.report_cards.comment_models import (
     TeacherCommentOverride,
     TeacherCommentStatus,
 )
+from app.modules.report_cards.comment_range_policy import active_minima, matching_templates
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.performance_service import calculate_report_performance
 from app.modules.report_cards.readiness_service import (
@@ -240,12 +243,16 @@ async def _cold_snapshots(
 
 
 def _principal_available(
-    snapshot: StudentResultReadiness, templates: list[CommentTemplate]
+    snapshot: StudentResultReadiness,
+    templates: list[CommentTemplate],
+    minima: Collection[Decimal] | None = None,
 ) -> bool:
     score = snapshot.performance_percentage
     if score is None:
         return False
-    matches = [row for row in templates if row.minimum_score <= score <= row.maximum_score]
+    matches = matching_templates(
+        templates, score, active_minima(templates) if minima is None else minima
+    )
     if not matches:
         return False
     ranges = {(row.minimum_score, row.maximum_score) for row in matches}
@@ -453,11 +460,12 @@ class ReportOverviewBatch:
                     )
                 ).scalars()
             )
+        minima = active_minima(templates)
         return {
             student_id: OverviewStudentReadiness(
                 result=snapshot,
                 teacher_status=statuses[student_id],
-                principal_available=_principal_available(snapshot, templates),
+                principal_available=_principal_available(snapshot, templates, minima),
             )
             for student_id, snapshot in snapshots.items()
         }

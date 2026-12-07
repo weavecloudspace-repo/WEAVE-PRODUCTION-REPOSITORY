@@ -27,9 +27,16 @@ async def test_drafts_skip_existing_missing_and_unqualified_students(monkeypatch
     template = SimpleNamespace(
         id=uuid.uuid4(),
         minimum_score=Decimal("80"),
-        maximum_score=Decimal("100"),
+        maximum_score=Decimal("84"),
         is_default=True,
         text="Excellent progress.",
+    )
+    next_template = SimpleNamespace(
+        id=uuid.uuid4(),
+        minimum_score=Decimal("85"),
+        maximum_score=Decimal("100"),
+        is_default=True,
+        text="Keep up the excellent work.",
     )
     academic = AsyncMock(
         return_value={
@@ -40,7 +47,9 @@ async def test_drafts_skip_existing_missing_and_unqualified_students(monkeypatch
         }
     )
     db = SimpleNamespace(
-        scalars=AsyncMock(side_effect=[valid_students, [existing], [template], [ready]])
+        scalars=AsyncMock(
+            side_effect=[valid_students, [existing], [template, next_template], [ready]]
+        )
     )
     monkeypatch.setattr(teacher_comments, "ensure_academic_write_window", AsyncMock())
     monkeypatch.setattr(teacher_comments.TMAAcademicGuard, "lock", AsyncMock())
@@ -69,6 +78,8 @@ async def test_drafts_skip_existing_missing_and_unqualified_students(monkeypatch
     assert insertion.params["submitted_at_m1"] is None
     assert insertion.params["grade_snapshot_m0"] is None
     assert insertion.params["grade_snapshot_m1"] is None
+    lower_row = 0 if insertion.params["average_snapshot_m0"] == Decimal("84.50") else 1
+    assert insertion.params[f"source_template_id_m{lower_row}"] == template.id
 
 
 @pytest.mark.asyncio

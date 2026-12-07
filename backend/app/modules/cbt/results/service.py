@@ -61,6 +61,7 @@ from app.modules.students.repository import (
     StudentEnrollmentRepository,
     StudentRepository,
 )
+from app.shared.score_ranges import score_matches_range
 
 
 _SCORE_QUANTUM = Decimal("0.01")
@@ -502,11 +503,12 @@ class CBTResultIngestionService:
     def _find_grade(
         grading_scales,
         total: Decimal,
+        active_minima: set[Decimal],
     ):
         """Resolve one score against already-loaded grading scales."""
 
         for scale in grading_scales:
-            if scale.min_score <= total <= scale.max_score:
+            if score_matches_range(total, scale.min_score, scale.max_score, active_minima):
                 return scale
 
         return None
@@ -541,6 +543,7 @@ class CBTResultIngestionService:
             active_only=True,
         )
 
+        active_minima = {scale.min_score for scale in grading_scales}
         for result in results:
             rows = component_rows.get(
                 result.id,
@@ -566,6 +569,7 @@ class CBTResultIngestionService:
                 scale = cls._find_grade(
                     grading_scales,
                     total,
+                    active_minima,
                 )
 
                 if scale is not None:

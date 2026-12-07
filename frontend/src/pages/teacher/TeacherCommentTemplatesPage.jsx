@@ -204,7 +204,7 @@ function TeacherCommentTemplatesPage() {
                         <Badge variant="default">{rangeLabel(range)}</Badge>
                         <span className="text-xs text-text-muted">{group.length} comment{group.length === 1 ? "" : "s"}</span>
                       </div>
-                      <p className="mt-1 text-xs text-text-muted">Both endpoints are included. Different ranges cannot overlap.</p>
+                      <p className="mt-1 text-xs text-text-muted">Both endpoints are included. For adjacent whole-number ranges, fractions below the next minimum use the lower range.</p>
                     </div>
                     {range.status !== "archived" ? (
                       <Button type="button" size="small" variant="outline" onClick={() => openCreate(range)} disabled={busy || !canCreate}>
