@@ -1,6 +1,6 @@
 """Tenant admin endpoints for submitting and tracking background academic work."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
@@ -22,6 +22,7 @@ from app.modules.academic_jobs.schemas import (
     AcademicJobList,
     AcademicJobSummary,
 )
+from app.modules.academic_jobs.teacher_comments import KIND as TEACHER_COMMENT_KIND
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
 from app.modules.student_academics.models import AcademicSession, AcademicTerm
 from app.modules.student_academics.write_guard import ensure_academic_write_window
@@ -47,7 +48,9 @@ async def _lookup(
     db: DbSession, actor: TenantAdmin, job_id: UUID, *, lock: bool = False
 ) -> AcademicJob:
     stmt = select(AcademicJob).where(
-        AcademicJob.id == job_id, AcademicJob.tenant_id == actor.tenant_id
+        AcademicJob.id == job_id,
+        AcademicJob.tenant_id == actor.tenant_id,
+        AcademicJob.kind != TEACHER_COMMENT_KIND,
     )
     if lock:
         stmt = stmt.with_for_update()
@@ -60,6 +63,64 @@ async def _lookup(
 async def _schedule(tenant_id: UUID, job_id: UUID, revision: int) -> None:
     await dispatch(tenant_id, job_id, revision)
     await publish_change(tenant_id)
+
+
+class _JobScope(Protocol):
+    @property
+    def class_id(self) -> UUID | None: ...
+
+    @property
+    def academic_session_id(self) -> UUID: ...
+
+    @property
+    def academic_term_id(self) -> UUID: ...
+
+
+async def job_scope_names(db: DbSession, tenant_id: UUID, scope: _JobScope) -> tuple[str, str, str]:
+    names = (
+        await db.execute(
+            select(AcademicLevel.name, ArmLabel.label, AcademicSession.name, AcademicTerm.name)
+            .select_from(ClassRoom)
+            .join(
+                AcademicLevel,
+                and_(
+                    AcademicLevel.id == ClassRoom.academic_level_id,
+                    AcademicLevel.tenant_id == ClassRoom.tenant_id,
+                ),
+            )
+            .join(
+                ArmLabel,
+                and_(
+                    ArmLabel.id == ClassRoom.arm_label_id,
+                    ArmLabel.tenant_id == ClassRoom.tenant_id,
+                ),
+            )
+            .join(
+                AcademicSession,
+                and_(
+                    AcademicSession.id == scope.academic_session_id,
+                    AcademicSession.tenant_id == ClassRoom.tenant_id,
+                ),
+            )
+            .join(
+                AcademicTerm,
+                and_(
+                    AcademicTerm.id == scope.academic_term_id,
+                    AcademicTerm.tenant_id == ClassRoom.tenant_id,
+                    AcademicTerm.academic_session_id == AcademicSession.id,
+                ),
+            )
+            .where(ClassRoom.id == scope.class_id, ClassRoom.tenant_id == tenant_id)
+        )
+    ).one_or_none()
+    if names is None:
+        raise NotFoundException("Class or academic period not found.")
+    level_name, arm, session_name, term_name = names
+    return (
+        f"{level_name} {arm}".strip(),
+        session_name,
+        term_name.value.replace("_", " ").capitalize(),
+    )
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
@@ -101,45 +162,7 @@ async def create_job(
         targets = list(
             dict.fromkeys(await operations.select_targets(db, actor, body.kind, payload))
         )
-    names = (
-        await db.execute(
-            select(AcademicLevel.name, ArmLabel.label, AcademicSession.name, AcademicTerm.name)
-            .select_from(ClassRoom)
-            .join(
-                AcademicLevel,
-                and_(
-                    AcademicLevel.id == ClassRoom.academic_level_id,
-                    AcademicLevel.tenant_id == ClassRoom.tenant_id,
-                ),
-            )
-            .join(
-                ArmLabel,
-                and_(
-                    ArmLabel.id == ClassRoom.arm_label_id,
-                    ArmLabel.tenant_id == ClassRoom.tenant_id,
-                ),
-            )
-            .join(
-                AcademicSession,
-                and_(
-                    AcademicSession.id == payload.academic_session_id,
-                    AcademicSession.tenant_id == ClassRoom.tenant_id,
-                ),
-            )
-            .join(
-                AcademicTerm,
-                and_(
-                    AcademicTerm.id == payload.academic_term_id,
-                    AcademicTerm.tenant_id == ClassRoom.tenant_id,
-                    AcademicTerm.academic_session_id == AcademicSession.id,
-                ),
-            )
-            .where(ClassRoom.id == payload.class_id, ClassRoom.tenant_id == actor.tenant_id)
-        )
-    ).one_or_none()
-    if names is None:
-        raise NotFoundException("Class or academic period not found.")
-    level_name, arm, session_name, term_name = names
+    class_name, session_name, term_name = await job_scope_names(db, actor.tenant_id, payload)
     created_id = await db.scalar(
         insert(AcademicJob)
         .values(
@@ -152,9 +175,9 @@ async def create_job(
             class_id=payload.class_id,
             academic_session_id=payload.academic_session_id,
             academic_term_id=payload.academic_term_id,
-            class_name=f"{level_name} {arm}".strip(),
+            class_name=class_name,
             session_name=session_name,
-            term_name=term_name.value.replace("_", " ").capitalize(),
+            term_name=term_name,
             total=len(targets),
             targets_pending=targets_pending,
         )
@@ -210,6 +233,7 @@ async def list_jobs(
     await operations.ensure_entitlement(db, actor.tenant_id)
     stmt = select(AcademicJob).where(
         AcademicJob.tenant_id == actor.tenant_id,
+        AcademicJob.kind != TEACHER_COMMENT_KIND,
         AcademicJob.history_cleared_at.is_(None),
     )
     if category is not None:
@@ -274,6 +298,17 @@ async def get_job(
     response.headers["Cache-Control"] = "private, no-store"
     await operations.ensure_entitlement(db, actor.tenant_id)
     job = await _lookup(db, actor, job_id)
+    return await job_detail(db, job, offset=offset, limit=limit, outcome_status=outcome_status)
+
+
+async def job_detail(
+    db: DbSession,
+    job: AcademicJob,
+    *,
+    offset: int,
+    limit: int,
+    outcome_status: Literal["processed", "skipped"] | None,
+) -> AcademicJobDetail:
     stmt = select(AcademicJobItem).where(
         AcademicJobItem.job_id == job.id, AcademicJobItem.status != "pending"
     )

@@ -5,12 +5,13 @@ import { realtimeClient } from "../../services/realtimeClient";
 import { catchUpItems, outcomeKey } from "./jobCatchUp";
 
 const ROOT = "/tenant-admin/job-outcomes";
+const TEACHER_ROOT = "/teachers/me/student-comments/job-outcomes";
 const NO_ITEMS = [];
 let signedInVisit;
 
 function currentScope() {
   const user = authSession.getUser();
-  return user?.id ? JSON.stringify([user.tenant_id ?? null, user.id]) : null;
+  return user?.id ? JSON.stringify([user.actor_type ?? null, user.tenant_id ?? null, user.id]) : null;
 }
 
 // A visit spans dashboard route remounts, but not logout, account changes or a
@@ -43,7 +44,8 @@ export function useNoticeDialogAvailability() {
   return blocked;
 }
 
-export function useJobCatchUp(blocked) {
+export function useJobCatchUp(blocked, role = "admin") {
+  const root = role === "teacher" ? TEACHER_ROOT : ROOT;
   const [batch, setBatch] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
   const scope = currentScope();
@@ -62,7 +64,7 @@ export function useJobCatchUp(blocked) {
     let request;
     const load = () => {
       if (request || visit !== signedInVisit || visit.modalShown) return;
-      request = api.get(`${ROOT}/unseen`, { signal: controller.signal }).then(({ items }) => {
+      request = api.get(`${root}/unseen`, { signal: controller.signal }).then(({ items }) => {
         if (controller.signal.aborted || visit !== signedInVisit || scope !== currentScope()) return;
         setSnapshot({ scope, items });
       }).catch(() => {}).finally(() => { request = null; });
@@ -75,7 +77,7 @@ export function useJobCatchUp(blocked) {
       controller.abort();
       stop();
     };
-  }, [scope]);
+  }, [root, scope]);
 
   const acknowledge = useCallback((receipts) => {
     const visit = getVisit();
@@ -88,11 +90,11 @@ export function useJobCatchUp(blocked) {
       return true;
     });
     if (items.length) {
-      api.post(`${ROOT}/seen`, { items }).catch(() => {
+      api.post(`${root}/seen`, { items }).catch(() => {
         for (const receipt of items) visit.sent.delete(outcomeKey(receipt));
       });
     }
-  }, [scope]);
+  }, [root, scope]);
 
   const reserveLive = useCallback((receipt) => {
     if (!receipt) return true;

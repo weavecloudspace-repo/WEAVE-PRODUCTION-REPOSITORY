@@ -17,6 +17,8 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { useTeacherCommentJobAccess } from "../../features/academic-jobs/useTeacherCommentJobAccess";
+import { useTeacherClassDutyAccess } from "../../features/teachers/TeacherClassDutyAccessContext";
 import TopbarJobs from "../../features/academic-jobs/TopbarJobs";
 import { formatCurrentPlanName } from "../../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../../features/subscriptions/useSubscription";
@@ -95,7 +97,11 @@ export default function Topbar({
     ["parent_account", "teacher_account"].includes(actorType) &&
     !user?.tenant_id;
   const { isTenantAdmin, planCode, entitlements } = useSubscription();
-  const jobsAllowed = role === "admin" && Boolean(entitlements?.features?.bulk_academic_operations);
+  const { hasClassTeacherDuties } = useTeacherClassDutyAccess();
+  const teacherJobs = useTeacherCommentJobAccess(role === "teacher" && !isAccountScope && hasClassTeacherDuties);
+  const jobsAllowed = role === "admin"
+    ? Boolean(entitlements?.features?.bulk_academic_operations)
+    : role === "teacher" && teacherJobs.can_view;
   const importsAllowed = role === "admin" && planCode !== "free_trial" && Boolean(entitlements?.features?.bulk_import);
   const [soundsEnabled, setSoundsEnabled] = useState(() => dashboardSoundsEnabled());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -375,6 +381,7 @@ export default function Topbar({
           {jobsAllowed || importsAllowed ? (
             <TopbarJobs
               key={`${user.tenant_id || "school"}:${user.id || "admin"}`}
+              role={role}
               academic={jobsAllowed}
               imports={importsAllowed}
             />

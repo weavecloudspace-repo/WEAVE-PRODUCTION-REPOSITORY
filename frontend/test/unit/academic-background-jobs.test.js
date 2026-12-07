@@ -136,7 +136,7 @@ test("both job histories share softly squared filters and a confirmed completed-
   assert.match(filters, /buttonClassName="min-h-11 rounded-lg /u);
   const page = source("pages/admin/AcademicJobsPage.jsx");
   assert.match(page, /open=\{confirmClear\}/u);
-  assert.match(page, /clearCompletedHistory\(category\)/u);
+  assert.match(page, /clearCompletedHistory\(apiCategory\)/u);
   assert.match(page, /Active and failed jobs stay/u);
 });
 
@@ -161,3 +161,4 @@ test("a delayed result transition with no targets is not announced as a success"
     tone: "warning",
   });
 });
+

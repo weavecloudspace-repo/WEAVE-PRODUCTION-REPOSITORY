@@ -79,3 +79,25 @@ async def publish_change(tenant_id: UUID) -> None:
     except Exception:
         # A missed notification must not lose/retry already committed academic writes.
         logger.warning("Academic job live notification unavailable")
+
+
+async def publish_teacher_change(
+    tenant_id: UUID,
+    teacher_id: UUID,
+    *,
+    job_id: UUID | None = None,
+    status: str | None = None,
+) -> None:
+    from app.modules.realtime.publisher import RealtimePublisher
+
+    try:
+        async with asyncio.timeout(3):
+            await RealtimePublisher.to_actor(
+                event_type="academic_job.changed",
+                tenant_id=tenant_id,
+                actor_type="teacher",
+                actor_id=teacher_id,
+                data={"job_id": str(job_id), "status": status} if job_id else {},
+            )
+    except Exception:
+        logger.warning("Teacher academic job live notification unavailable")
