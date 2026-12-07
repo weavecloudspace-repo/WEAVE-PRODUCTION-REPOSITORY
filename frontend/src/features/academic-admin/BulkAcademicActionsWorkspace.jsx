@@ -408,7 +408,7 @@ function BulkAcademicActionsWorkspace({
           </label>
         ) : pendingAction?.id === "generate" ? (
           <p className="text-sm text-text-muted">
-            Drafts use the default principal comment for each student’s performance range, when one is available. This job does not publish reports.
+            New drafts use the matching default principal comment when available. Refreshed drafts keep their existing principal comment. This job does not publish reports.
           </p>
         ) : (
           <p className="text-sm text-text-muted">
