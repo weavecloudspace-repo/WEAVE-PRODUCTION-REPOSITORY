@@ -50,6 +50,15 @@ export function completionCopy(job) {
       tone: "warning",
     };
   }
+  if (job.kind === "teacher_comment.draft") {
+    const drafted = count(job.processed);
+    const skipped = count(job.skipped);
+    return {
+      title: drafted ? "Comment drafting finished" : "No comment drafts created",
+      detail: [scope, `${drafted} drafted · ${skipped} skipped`].filter(Boolean).join(" · "),
+      tone: !drafted || skipped ? "warning" : "success",
+    };
+  }
   if (job.kind === "import") {
     const imported = count(job.successful_rows);
     const summary = `${imported} ${imported === 1 ? "row" : "rows"} imported`;

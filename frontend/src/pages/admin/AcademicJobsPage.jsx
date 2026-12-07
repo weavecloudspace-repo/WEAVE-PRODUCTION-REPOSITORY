@@ -12,7 +12,7 @@ import { jobLabel } from "../../features/academic-jobs/jobDisplay";
 import { waitForJobPresentation } from "../../features/academic-jobs/jobPresentation";
 import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
 import { useToast } from "../../hooks/useToast";
-import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
+import { ACADEMIC_JOBS_CHANGED, academicJobsService, teacherCommentJobsService } from "../../services/academicJobsService";
 import { getErrorMessage } from "../../services/api";
 import { getCachedDashboardBundle } from "../../services/dashboardSessionCache";
 
@@ -21,16 +21,16 @@ const OUTCOME_PAGE_SIZE = 25;
 const empty = { items: [], total: 0 };
 const recordList = (value) => Array.isArray(value) ? value : [];
 
-function loadOutcomePage({ detailKey, selectedId, outcomeOffset, outcomeFilter, isReport, force }) {
+function loadOutcomePage({ detailKey, selectedId, outcomeOffset, outcomeFilter, client, kindPrefix, force }) {
   return getCachedDashboardBundle(
     detailKey,
     async () => {
       // The shared cache owns the request; closing one view stops rendering
       // without cancelling a read that a reopened view can still reuse.
-      const job = await academicJobsService.detail(selectedId, {
+      const job = await client.detail(selectedId, {
         offset: outcomeOffset, limit: OUTCOME_PAGE_SIZE, outcomeStatus: outcomeFilter,
       });
-      if (!job?.kind?.startsWith(isReport ? "report." : "result.")) {
+      if (!job?.kind?.startsWith(kindPrefix)) {
         throw new Error("This job could not be opened in this workspace.");
       }
       return job;
@@ -45,10 +45,14 @@ function JobPeriod({ job }) {
   return <span className="mt-0.5 block text-xs font-normal text-text-muted">{[period, created].filter(Boolean).join(" · ")}</span>;
 }
 
-export default function AcademicJobsPage({ category }) {
+export default function AcademicJobsPage({ category, canRetry = true }) {
   const isReport = category === "reports";
-  const title = isReport ? "Report Card Jobs" : "Result Jobs";
-  const workspace = isReport ? "/admin/academic/report-cards" : "/admin/academic/results";
+  const isTeacher = category === "teacher-comments";
+  const client = isTeacher ? teacherCommentJobsService : academicJobsService;
+  const apiCategory = isTeacher ? undefined : category;
+  const kindPrefix = isTeacher ? "teacher_comment." : isReport ? "report." : "result.";
+  const title = isTeacher ? "Comment Jobs" : isReport ? "Report Card Jobs" : "Result Jobs";
+  const workspace = isTeacher ? "/teacher/student-comments" : isReport ? "/admin/academic/report-cards" : "/admin/academic/results";
   const [params, setParams] = useSearchParams();
   const [openJobId, setOpenJobId] = useState(null);
   const linkedJobId = params.get("job");
@@ -82,7 +86,7 @@ export default function AcademicJobsPage({ category }) {
     request.current = controller;
     const { signal } = controller;
     try {
-      const collection = await academicJobsService.list({ ...filters, category, limit: PAGE_SIZE, offset: page * PAGE_SIZE, signal });
+      const collection = await client.list({ ...filters, category: apiCategory, limit: PAGE_SIZE, offset: page * PAGE_SIZE, signal });
       const hold = waitForJobPresentation(recordList(collection?.items), signal);
       if (hold) await hold;
       if (signal.aborted) return;
@@ -91,7 +95,7 @@ export default function AcademicJobsPage({ category }) {
     } catch (error) {
       if (!signal.aborted) setError(getErrorMessage(error, "Could not load jobs."));
     }
-  }, [category, filters, page]);
+  }, [apiCategory, client, filters, page]);
 
   const refreshDetails = useCallback(async ({ force = false } = {}) => {
     if (!selectedId) return;
@@ -100,7 +104,7 @@ export default function AcademicJobsPage({ category }) {
     detailRequest.current = controller;
     const { signal } = controller;
     try {
-      const detail = await loadOutcomePage({ detailKey, selectedId, outcomeOffset, outcomeFilter, isReport, force });
+      const detail = await loadOutcomePage({ detailKey, selectedId, outcomeOffset, outcomeFilter, client, kindPrefix, force });
       const hold = waitForJobPresentation([detail], signal);
       if (hold) await hold;
       if (signal.aborted) return;
@@ -109,7 +113,7 @@ export default function AcademicJobsPage({ category }) {
     } catch (error) {
       if (!signal.aborted) setDetailIssue({ detailKey, message: getErrorMessage(error, "Could not load job details.") });
     }
-  }, [detailKey, isReport, outcomeFilter, outcomeOffset, selectedId]);
+  }, [client, detailKey, kindPrefix, outcomeFilter, outcomeOffset, selectedId]);
 
   useJobEvents(refreshList);
   useJobEvents(refreshDetails, showDetails || Boolean(selectedId && !rowPreview));
@@ -129,11 +133,11 @@ export default function AcademicJobsPage({ category }) {
   }
 
   async function retry(job) {
-    if (!job.retryable || retrying || job.status !== "failed") return;
+    if (!canRetry || !job.retryable || retrying || job.status !== "failed") return;
     setRetrying(job.id);
     setRetryIssue(null);
     try {
-      await academicJobsService.retry(job.id);
+      await client.retry(job.id);
     } catch (retryError) {
       setRetryIssue({ jobId: job.id, message: getErrorMessage(retryError, "Could not retry this job.") });
     } finally {
@@ -145,7 +149,7 @@ export default function AcademicJobsPage({ category }) {
     if (clearing) return;
     setClearing(true);
     try {
-      const { cleared } = await academicJobsService.clearCompletedHistory(category);
+      const { cleared } = await client.clearCompletedHistory(apiCategory);
       request.current?.abort();
       setConfirmClear(false);
       setPage(0);
@@ -172,7 +176,7 @@ export default function AcademicJobsPage({ category }) {
   const count = list?.total ?? 0;
   const modalJob = shown?.detailKey === detailKey ? shown : rowPreview || shown;
   const modalLoading = shown?.detailKey !== detailKey;
-  const workspaceTitle = isReport ? "Report Cards" : "Results";
+  const workspaceTitle = isTeacher ? "Broadsheet" : isReport ? "Report Cards" : "Results";
   const cell = "min-w-0 break-words px-3 py-1.5 lg:table-cell lg:px-4 lg:py-3.5";
   const mobileLabel = "mb-1 block text-xs font-medium text-text-muted lg:hidden";
   const navItem = "rounded-lg px-3 py-2 text-sm font-semibold text-text-muted transition hover:bg-surface-muted hover:text-text";
@@ -206,7 +210,7 @@ export default function AcademicJobsPage({ category }) {
         <td role="cell" className={cell}>
           <span aria-hidden="true" className={mobileLabel}>Action</span>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            {job.retryable && job.status === "failed" ? (
+            {canRetry && job.retryable && job.status === "failed" ? (
               <button
                 type="button"
                 disabled={Boolean(retrying)}
@@ -236,11 +240,11 @@ export default function AcademicJobsPage({ category }) {
   }
 
   return (
-    <DashboardLayout role="admin" title={workspaceTitle}>
+    <DashboardLayout role={isTeacher ? "teacher" : "admin"} title={workspaceTitle}>
       <div className="min-w-0 space-y-4">
         <nav aria-label={`${workspaceTitle} navigation`} className="flex flex-wrap items-center gap-1 border-b border-border px-0.5 pb-1">
-          <Link to={workspace} className={navItem}><ArrowLeft aria-hidden="true" className="mr-1.5 inline h-3.5 w-3.5" />Overview</Link>
-          <Link to={`${workspace}?view=bulk-actions`} className={navItem}>Bulk Actions</Link>
+          <Link to={workspace} className={navItem}><ArrowLeft aria-hidden="true" className="mr-1.5 inline h-3.5 w-3.5" />{isTeacher ? "Back to Broadsheet" : "Overview"}</Link>
+          {!isTeacher && <Link to={`${workspace}?view=bulk-actions`} className={navItem}>Bulk Actions</Link>}
           <Link to={`${workspace}/jobs`} aria-current="page" className="rounded-lg bg-primary-soft px-3 py-2 text-sm font-semibold text-primary">Jobs</Link>
         </nav>
         <section aria-labelledby="academic-job-heading" className="min-w-0 space-y-4 rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-5">
@@ -250,9 +254,11 @@ export default function AcademicJobsPage({ category }) {
               <Trash2 aria-hidden="true" className="h-3.5 w-3.5" /> Clear completed
             </Button>
           </div>
-          <div className="border-b border-border pb-4">
-            <AcademicJobFilters filters={filters} onChange={updateFilters} />
-          </div>
+          {!isTeacher && (
+            <div className="border-b border-border pb-4">
+              <AcademicJobFilters filters={filters} onChange={updateFilters} />
+            </div>
+          )}
           {error ? <p role="alert" className="rounded-xl border border-error/40 bg-error/10 p-3 text-sm text-error">{error}</p> : null}
           {!list && !error ? <p className="text-sm text-text-muted" role="status">Loading jobs…</p> : null}
           {list && !visibleJobs.length ? (
@@ -281,7 +287,7 @@ export default function AcademicJobsPage({ category }) {
               </tbody>
             </table>
           ) : null}
-          {visibleJobs.some((job) => job.status === "failed" && job.retryable) ? (
+          {canRetry && visibleJobs.some((job) => job.status === "failed" && job.retryable) ? (
             <p className="flex items-center gap-2 text-xs text-text-muted"><TriangleAlert aria-hidden="true" className="h-4 w-4 text-warning" /> Retry resumes unfinished records.</p>
           ) : null}
           {count > PAGE_SIZE ? (
@@ -314,8 +320,10 @@ export default function AcademicJobsPage({ category }) {
         />
         <Modal
           open={confirmClear}
-          title={isReport ? "Clear completed report card jobs?" : "Clear completed result jobs?"}
-          description="This clears completed jobs from this history across all filters. Active and failed jobs stay, and no results or report cards are changed."
+          title={isTeacher ? "Clear completed comment jobs?" : isReport ? "Clear completed report card jobs?" : "Clear completed result jobs?"}
+          description={isTeacher
+            ? "Active and failed jobs stay. This does not remove any student comments."
+            : "This clears completed jobs from this history across all filters. Active and failed jobs stay, and no results or report cards are changed."}
           onClose={() => setConfirmClear(false)}
           showClose={!clearing}
           closeOnOverlay={!clearing}

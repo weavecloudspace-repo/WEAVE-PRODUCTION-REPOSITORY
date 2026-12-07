@@ -5,6 +5,7 @@ const jobLabels = {
   "report.archive": "Archive report cards",
   "report.reopen": "Reopen report cards",
   "import": "Bulk import",
+  "teacher_comment.draft": "Draft class comments",
 };
 const transitionLabels = {
   submitted: "Submit results",
@@ -30,6 +31,7 @@ export function emptyResultJobMessage(job) {
 }
 
 export function jobStatusLabel(job) {
+  if (job.kind === "teacher_comment.draft" && job.status === "completed" && !job.processed) return "No drafts created";
   if (isEmptyResultJob(job)) return "No eligible results";
   if (job.status === "completed") return job.skipped ? "Completed with skips" : "Completed";
   return { queued: "Queued", running: "Running", failed: "Failed" }[job.status] || "Unknown";
@@ -37,6 +39,7 @@ export function jobStatusLabel(job) {
 
 export function jobPath(job) {
   const id = encodeURIComponent(job.id);
+  if (job.kind === "teacher_comment.draft") return `/teacher/student-comments/jobs?job=${id}&details=1`;
   if (job.kind === "import") return `/admin/imports/history?job=${id}`;
   const workspace = job.kind.startsWith("report.") ? "report-cards" : "results";
   return `/admin/academic/${workspace}/jobs?job=${id}`;

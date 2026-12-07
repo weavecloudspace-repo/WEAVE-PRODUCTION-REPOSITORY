@@ -1,5 +1,6 @@
 const outcomeActions = {
   "result.reopen": "Result reopened",
+  "teacher_comment.draft": "Comment saved as a draft",
   "report.generate": "Report card generated",
   "report.publish": "Report card published",
   "report.archive": "Report card archived",

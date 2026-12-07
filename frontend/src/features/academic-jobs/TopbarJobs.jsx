@@ -3,7 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { Link } from "react-router-dom";
 
 import Dropdown from "../../components/ui/Dropdown";
-import { ACADEMIC_JOBS_CHANGED, academicJobsService } from "../../services/academicJobsService";
+import { ACADEMIC_JOBS_CHANGED, TEACHER_COMMENT_JOB_FINISHED, academicJobsService, teacherCommentJobsService } from "../../services/academicJobsService";
 import { bulkImportService } from "../../services/bulkImport.service";
 import { playDashboardSound } from "../../utils/dashboardSounds";
 import { createJobBatchProgress, jobBatchLabel } from "./jobBatchProgress";
@@ -33,7 +33,8 @@ async function allActive(load, signal) {
   return rows;
 }
 
-export default function TopbarJobs({ academic, imports }) {
+export default function TopbarJobs({ academic, imports, role = "admin" }) {
+  const jobsService = role === "teacher" ? teacherCommentJobsService : academicJobsService;
   const [jobs, setJobs] = useState([]);
   const [reconnecting, setReconnecting] = useState(false);
   const [open, setOpen] = useState(false);
@@ -44,7 +45,7 @@ export default function TopbarJobs({ academic, imports }) {
   const presented = useRef(new WeakSet());
   const activity = useRef(null);
   const blocked = useNoticeDialogAvailability();
-  const { items: catchUp, close: closeCatchUp, view: viewCatchUp, acknowledge, reserveLive } = useJobCatchUp(blocked);
+  const { items: catchUp, close: closeCatchUp, view: viewCatchUp, acknowledge, reserveLive } = useJobCatchUp(blocked, role);
   const onNoticeShown = useCallback((job) => {
     if (presented.current.has(job)) return;
     presented.current.add(job);
@@ -83,7 +84,7 @@ export default function TopbarJobs({ academic, imports }) {
       setCheckingCount(checking.size);
       const detail = isImport
         ? bulkImportService.getJob(id, { signal, force: true })
-        : academicJobsService.detail(id, { signal, limit: 1 });
+        : jobsService.detail(id, { signal, limit: 1 });
       detail.then(async (current) => {
         const hold = waitForJobPresentation([current], signal);
         if (hold) await hold;
@@ -99,6 +100,9 @@ export default function TopbarJobs({ academic, imports }) {
         publishProgress();
         seen.set(key, statusKey);
         showCompletion(outcome);
+        if (outcome.kind === "teacher_comment.draft") {
+          window.dispatchEvent(new CustomEvent(TEACHER_COMMENT_JOB_FINISHED, { detail: outcome }));
+        }
       }).catch(() => {}).finally(() => {
         checking.delete(key);
         if (signal.aborted) return;
@@ -119,7 +123,7 @@ export default function TopbarJobs({ academic, imports }) {
       do {
         dirty = false;
         const [academicResult, importResult] = await Promise.allSettled([
-          academic ? allActive((offset) => academicJobsService.list({ active: true, limit: LIMIT, offset, signal }), signal) : [],
+          academic ? allActive((offset) => jobsService.list({ active: true, limit: LIMIT, offset, signal }), signal) : [],
           imports ? allActive((skip) => bulkImportService.listJobs({ active: true, limit: LIMIT, skip, signal }), signal) : [],
         ]);
         if (signal.aborted) return;
@@ -161,6 +165,7 @@ export default function TopbarJobs({ academic, imports }) {
     const seedAcknowledgedJob = ({ detail }) => {
       if (!detail?.id) return;
       const isImport = detail.kind === "import";
+      if (!isImport && (detail.kind === "teacher_comment.draft") !== (role === "teacher")) return;
       if ((isImport && !imports) || (!isImport && (!academic || !isActiveJob(detail)))) return;
       const category = isImport ? "imports" : "academic";
       const job = isImport
@@ -189,7 +194,7 @@ export default function TopbarJobs({ academic, imports }) {
       window.removeEventListener(ACADEMIC_JOBS_CHANGED, seedAcknowledgedJob);
       stop();
     };
-  }, [academic, imports]);
+  }, [academic, imports, jobsService, role]);
 
   if (!jobs.length && !completion && !checkingCount && !catchUp.length) return null;
 

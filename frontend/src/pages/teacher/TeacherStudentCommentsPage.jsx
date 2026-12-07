@@ -10,7 +10,9 @@ import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
 import Modal from "../../components/ui/Modal";
 import SearchableSelect from "../../components/ui/SearchableSelect";
+import TeacherCommentJobActions from "../../features/academic-jobs/TeacherCommentJobActions";
 import { useToast } from "../../hooks/useToast";
+import { TEACHER_COMMENT_JOB_FINISHED } from "../../services/academicJobsService";
 import { academicService } from "../../services/academicService";
 import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
@@ -157,10 +159,12 @@ function TeacherStudentCommentsPage() {
     };
   }, [sessionId, showError]);
 
-  const loadRoster = useCallback(async () => {
+  const loadRoster = useCallback(async ({ quiet = false } = {}) => {
     rosterRequest.current?.abort();
-    setRosterData(null);
-    setPortraitState(null);
+    if (!quiet) {
+      setRosterData(null);
+      setPortraitState(null);
+    }
     if (!classId || !sessionId || !termId || !terms.some((item) => item.id === termId)) {
       setRosterLoading(false);
       return;
@@ -168,7 +172,7 @@ function TeacherStudentCommentsPage() {
     const controller = new AbortController();
     rosterRequest.current = controller;
     const scope = { class_id: classId, academic_session_id: sessionId, academic_term_id: termId };
-    setRosterLoading(true);
+    if (!quiet) setRosterLoading(true);
     setError("");
     try {
       const response = await reportCommentService.listTeacherStudentComments(scope, {
@@ -190,6 +194,17 @@ function TeacherStudentCommentsPage() {
     loadRoster();
     return () => rosterRequest.current?.abort();
   }, [loadRoster]);
+
+  useEffect(() => {
+    const onFinished = ({ detail }) => {
+      if (detail?.processed > 0 && detail.class_id === classId
+        && detail.academic_session_id === sessionId && detail.academic_term_id === termId) {
+        void loadRoster({ quiet: true });
+      }
+    };
+    window.addEventListener(TEACHER_COMMENT_JOB_FINISHED, onFinished);
+    return () => window.removeEventListener(TEACHER_COMMENT_JOB_FINISHED, onFinished);
+  }, [classId, sessionId, termId, loadRoster]);
 
   const classOptions = useMemo(
     () => (summary?.classes || []).map((item) => ({ value: item.class_id, label: item.class_name })),
@@ -360,6 +375,16 @@ function TeacherStudentCommentsPage() {
                 <SelectField label="Academic session" value={sessionId} options={sessionOptions} onChange={(value) => { setPage(1); setTerms([]); setTermId(""); setSessionId(value); }} />
                 <SelectField label="Academic term" value={termId} options={termOptions} onChange={(value) => { setPage(1); setTermId(value); }} disabled={!sessionId} />
               </div>
+              <TeacherCommentJobActions
+                classId={classId}
+                sessionId={sessionId}
+                termId={termOptions.some(({ value }) => value === termId) ? termId : ""}
+                scopeLabel={[
+                  classOptions.find(({ value }) => value === classId)?.label,
+                  sessionOptions.find(({ value }) => value === sessionId)?.label,
+                  termOptions.find(({ value }) => value === termId)?.label,
+                ].filter(Boolean).join(" · ")}
+              />
             </Card>
 
             <Card className="overflow-hidden">
