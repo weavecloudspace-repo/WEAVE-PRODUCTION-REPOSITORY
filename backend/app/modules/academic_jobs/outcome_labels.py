@@ -37,7 +37,7 @@ async def label_outcomes(
             )
             .where(StudentSubjectResult.id.in_(ids), StudentSubjectResult.tenant_id == tenant_id)
         )
-    elif job.kind == "report.generate":
+    elif job.kind in ("report.generate", "teacher_comment.draft"):
         stmt = select(Student.id, *student_fields, literal(None)).where(
             Student.id.in_(ids), Student.tenant_id == tenant_id
         )
