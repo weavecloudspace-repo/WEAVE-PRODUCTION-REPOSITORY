@@ -436,6 +436,9 @@ async def dismiss_notification_batch(
 ) -> None:
     current = await _active_communication_actor(actor, db)
     await NotificationService.dismiss_batch(db, actor=current, notification_ids=payload.ids)
+    # The bell refetches as soon as this request succeeds. Commit first; the
+    # request session will publish its deferred realtime event after commit.
+    await db.commit()
 
 
 @notifications_router.get("/{notification_id}", response_model=NotificationResponse)
