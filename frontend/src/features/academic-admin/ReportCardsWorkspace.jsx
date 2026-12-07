@@ -4,9 +4,13 @@ import {
   Eye,
   FilePlus2,
   FileText,
+  MessageSquareWarning,
+  MoreHorizontal,
+  RefreshCw,
+  TriangleAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import {
   loadAcademicResultPeriods,
@@ -16,7 +20,10 @@ import {
 } from "./academicResultPeriods.js";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
+import Dropdown from "../../components/ui/Dropdown";
 import Modal from "../../components/ui/Modal";
+import StudentReadinessConflictsModal from "./StudentReadinessConflictsModal";
+import "./reportReadinessTable.css";
 import ReportCardPreview from "../../components/shared/ReportCardPreview";
 import useReportCardPreview from "../../components/shared/useReportCardPreview";
 import { useToast } from "../../hooks/useToast";
@@ -157,13 +164,13 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [readinessPage, setReadinessPage] = useState(0);
   const [readinessQuery, setReadinessQuery] = useState("");
   const [debouncedReadinessQuery, setDebouncedReadinessQuery] = useState("");
-  const [filters, setFilters] = useState(() => ({
-    class_id: searchParams.get("class_id") || "",
-    academic_session_id: searchParams.get("academic_session_id") || "",
-    academic_term_id: searchParams.get("academic_term_id") || "",
+  const [filters, setFilters] = useState({
+    class_id: "",
+    academic_session_id: "",
+    academic_term_id: "",
     status: "",
     record_state: "",
-  }));
+  });
   const [generationTarget, setGenerationTarget] = useState("class");
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [principalMode, setPrincipalMode] = useState("default");
@@ -172,6 +179,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [generationSummary, setGenerationSummary] = useState(null);
   const preview = useReportCardPreview("admin", { enabled: activeTab === "overview" });
   const previewCard = preview.card;
+  const [overrideState, setOverrideState] = useState(null);
   const [principalEditor, setPrincipalEditor] = useState(null);
   const [revisionTarget, setRevisionTarget] = useState(null);
   const [saving, setSaving] = useState("");
@@ -219,7 +227,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, current);
         return {
           ...current,
-          class_id: nextClasses.some((item) => item.id === current.class_id) ? current.class_id : nextClasses[0]?.id || "",
+          class_id: current.class_id || nextClasses[0]?.id || "",
           academic_session_id: session?.id || "",
           academic_term_id: term?.id || "",
         };
@@ -311,7 +319,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   }, [loadCards]);
 
   useEffect(() => {
-    if (["overview", "generate"].includes(activeTab)) loadOverview();
+    if (["overview", "ready", "generate"].includes(activeTab)) loadOverview();
   }, [activeTab, loadOverview]);
 
   useEffect(() => {
@@ -337,6 +345,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const rows = overview?.items || [];
   const readinessTotal = Number(overview?.total || 0);
   const selectedStudent = rows.find((item) => item.student_id === selectedStudentId);
+  const selectedClass = classes.find((item) => item.id === filters.class_id);
+  const selectedSession = sessions.find((item) => item.id === filters.academic_session_id);
+  const selectedTerm = terms.find((item) => item.id === filters.academic_term_id);
   const generationTemplateOptions = useMemo(
     () => templateOptionsForPerformance(templates, selectedStudent?.performance_percentage),
     [selectedStudent?.performance_percentage, templates],
@@ -422,6 +433,28 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       }
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not generate report card."));
+    } finally {
+      setSaving("");
+    }
+  };
+
+  const submitOverride = async (event) => {
+    event.preventDefault();
+    if (!overrideState?.comment_text?.trim() || !overrideState?.reason?.trim()) return;
+    setSaving("override");
+    try {
+      await reportCommentService.overrideTeacherComment({
+        student_id: overrideState.student.student_id,
+        academic_session_id: filters.academic_session_id,
+        academic_term_id: filters.academic_term_id,
+        comment_text: overrideState.comment_text.trim(),
+        reason: overrideState.reason.trim(),
+      });
+      showSuccess("Teacher comment override recorded with its audit reason.");
+      setOverrideState(null);
+      await loadOverview();
+    } catch (requestError) {
+      showError(getErrorMessage(requestError, "Could not record the teacher comment override."));
     } finally {
       setSaving("");
     }
@@ -620,20 +653,15 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     </div>
   );
 
-  const broadsheetQuery = new URLSearchParams({
-    class_id: filters.class_id, academic_session_id: filters.academic_session_id,
-    academic_term_id: filters.academic_term_id,
-  });
-  const pageReadyCount = rows.filter((row) => row.report_readiness === "ready").length;
   const contextSummary = (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
-      <span className="text-text-muted">
-        {overview && !overviewLoading && !debouncedReadinessQuery
-          ? `${rows.length < readinessTotal ? "Readiness preview: " : ""}${pageReadyCount} ready · ${rows.length - pageReadyCount} need attention${rows.length < readinessTotal ? ` (first ${rows.length} of ${readinessTotal})` : ""}`
-          : "Check locked results and teacher comments in Broadsheet."}
+    <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-surface px-4 py-3 text-sm text-text-muted sm:flex-row sm:items-center sm:justify-between">
+      <span>
+        <span className="font-semibold text-text">Selected report context:</span>{" "}
+        {classLabel(selectedClass)} · {selectedSession?.name || "No session"} · {termLabel(selectedTerm)}
       </span>
-      <Link className="inline-flex min-h-10 items-center font-semibold text-primary hover:underline"
-        to={`/admin/academic/results/broadsheet?${broadsheetQuery}`}>Review in Broadsheet</Link>
+      <Button type="button" size="small" variant="outline" onClick={() => Promise.all([loadOverview(), loadCards()])}>
+        <RefreshCw className="h-4 w-4" /> Refresh
+      </Button>
     </div>
   );
 
@@ -650,7 +678,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     return (
       <div className="space-y-4">
         {contextSelectors}
-        {contextSummary}
         <WorkspacePanel
           title="Create report card"
           description="Choose the report context here. Creation does not depend on the Academic Hub overview page state."
@@ -807,6 +834,32 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     );
   }
 
+  if (activeTab === "ready") {
+    return (
+      <div className="space-y-4">
+        {contextSelectors}
+        {contextSummary}
+        <ReadinessTable
+          rows={rows}
+          total={readinessTotal}
+          loading={overviewLoading}
+          query={readinessQuery}
+          onQuery={setReadinessQuery}
+          page={readinessPage}
+          onPage={setReadinessPage}
+          onOverride={(student) => setOverrideState({ student, comment_text: "", reason: "" })}
+        />
+        <OverrideModal
+          state={overrideState}
+          saving={saving === "override"}
+          onChange={setOverrideState}
+          onClose={() => setOverrideState(null)}
+          onSubmit={submitOverride}
+        />
+      </div>
+    );
+  }
+
   return (
     <>
       {preview.cardId ? (
@@ -853,7 +906,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             />
           </div>
 
-          <div className="mb-4">{contextSummary}</div>
           <RecordList
             title={`Report cards${loading ? "" : ` (${cardTotal})`}`}
             description="Drafts can be edited, regenerated and published. Published reports stay immutable; create an editable revision when corrections are required."
@@ -887,7 +939,13 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} />
           </div>
 
-
+          <OverrideModal
+            state={overrideState}
+            saving={saving === "override"}
+            onChange={setOverrideState}
+            onClose={() => setOverrideState(null)}
+            onSubmit={submitOverride}
+          />
 
         </>
       )}
@@ -1012,6 +1070,207 @@ function ReportInspector({ card, actions }) {
         </section>
       </div>
     </div>
+  );
+}
+
+function ReadinessCardLabel({ children }) {
+  return <span aria-hidden="true" className="report-readiness-card-label text-xs font-semibold text-text-muted">{children}</span>;
+}
+
+function ReadinessRowMenu({ label, open, onOpenChange, actions }) {
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    // The shared floating menu is measured and positioned before it is visible.
+    const frame = requestAnimationFrame(() =>
+      menuRef.current?.querySelector('[role="menuitem"]')?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  const focusTrigger = () => triggerRef.current?.closest("button")?.focus({ preventScroll: true });
+
+  return (
+    <Dropdown
+      strategy="fixed"
+      align="right"
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={
+        <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0"
+          aria-label={`Readiness actions for ${label}`} aria-haspopup="menu" aria-expanded={open}>
+          <span ref={triggerRef}><MoreHorizontal className="h-5 w-5" aria-hidden="true" /></span>
+        </Button>
+      }
+    >
+      <div ref={menuRef} role="menu" aria-label={`Readiness actions for ${label}`}
+        onKeyDown={(event) => {
+          if (event.key === "Tab") {
+            onOpenChange(false);
+            focusTrigger();
+            return;
+          }
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const choices = [...event.currentTarget.querySelectorAll('[role="menuitem"]')];
+          const current = choices.indexOf(document.activeElement);
+          const next = event.key === "Home" ? 0
+            : event.key === "End" ? choices.length - 1
+              : (current + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+          choices[next]?.focus();
+        }}>
+        {actions.map(({ label: actionLabel, icon: Icon, warning, run }) => (
+          <button key={actionLabel} type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
+            className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-text hover:bg-surface-muted focus-visible:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            onClick={() => {
+              onOpenChange(false);
+              focusTrigger();
+              run();
+            }}>
+            <Icon className={`h-4 w-4 shrink-0 ${warning ? "text-warning" : "text-text-muted"}`} aria-hidden="true" />
+            {actionLabel}
+          </button>
+        ))}
+      </div>
+    </Dropdown>
+  );
+}
+
+export function ReadinessTable({ rows, total, loading, query, onQuery, page, onPage, onOverride }) {
+  const [conflictStudentId, setConflictStudentId] = useState(null);
+  const [actionStudentId, setActionStudentId] = useState(null);
+  const conflictStudent = rows.find((item) => item.student_id === conflictStudentId);
+  return (
+    <WorkspacePanel
+      title="Student readiness"
+      description="Check which students are ready to generate a report. Use the three-dot menu to view conflicts or override a comment."
+      actions={
+        <Input label="Search" value={query} placeholder="Student or admission number" onChange={(event) => onQuery(event.target.value)} />
+      }
+    >
+      {loading ? (
+        <p className="py-8 text-center text-sm text-text-muted">Resolving readiness...</p>
+      ) : rows.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-text-muted">No students match this report context.</div>
+      ) : (
+        <div className="report-readiness-layout min-w-0 rounded-xl border border-border/70">
+          <table className="report-readiness-table w-full text-left text-sm" role="table" aria-label="Student report readiness">
+            <colgroup>
+              <col className="w-[20%]" />
+              <col className="w-[12%]" />
+              <col className="w-[14%]" />
+              <col className="w-[12%]" />
+              <col className="w-[12%]" />
+              <col className="w-[12%]" />
+              <col className="w-[18%]" />
+            </colgroup>
+            <thead className="bg-surface-muted/60 text-xs uppercase tracking-wide text-text-muted" role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Student</th>
+                <th role="columnheader" scope="col">Results</th>
+                <th role="columnheader" scope="col">Teacher comment</th>
+                <th role="columnheader" scope="col">Performance / grade</th>
+                <th role="columnheader" scope="col">Principal comment</th>
+                <th role="columnheader" scope="col">Report</th>
+                <th role="columnheader" scope="col">Readiness / actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/70" role="rowgroup">
+              {rows.map((item) => {
+                const canOverride = ["missing", "needs_review"].includes(item.teacher_comment_status);
+                return (
+                  <tr key={item.student_id} role="row">
+                    <td role="cell" className="report-readiness-student">
+                      <p className="font-semibold text-text">{item.student_name || "Student"}</p>
+                      <p className="text-xs text-text-muted">{item.admission_number}</p>
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Results</ReadinessCardLabel>
+                      <StatusBadge value={item.results_readiness} />
+                      <p className="mt-1 whitespace-nowrap text-xs text-text-muted">{item.submitted_count}/{item.expected_count} locked</p>
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Teacher comment</ReadinessCardLabel>
+                      <StatusBadge value={item.teacher_comment_status} />
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Performance / grade</ReadinessCardLabel>
+                      <p className="font-semibold text-text">{formatPercent(item.performance_percentage)}</p>
+                      {item.overall_grade && <p className="text-xs text-text-muted">Grade {item.overall_grade}</p>}
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Principal comment</ReadinessCardLabel>
+                      <StatusBadge value={item.principal_comment_status} />
+                    </td>
+                    <td role="cell">
+                      <ReadinessCardLabel>Report</ReadinessCardLabel>
+                      {item.report_card_id ? (
+                        <div className="flex flex-wrap gap-1.5"><StatusBadge value={item.is_outdated ? "outdated" : item.report_card_status} /><Badge variant="default">v{item.report_card_version || 1}</Badge></div>
+                      ) : <span className="text-text-muted">Not generated</span>}
+                    </td>
+                    <td role="cell" className="report-readiness-actions">
+                      <ReadinessCardLabel>Readiness / actions</ReadinessCardLabel>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="min-w-0" title={humanize(item.report_readiness)}>
+                          <StatusBadge value={item.report_readiness} />
+                        </div>
+                        {(item.report_readiness !== "ready" || canOverride) && (
+                          <ReadinessRowMenu
+                            label={studentLabel(item)}
+                            open={actionStudentId === item.student_id}
+                            onOpenChange={(open) => setActionStudentId((current) =>
+                              open ? item.student_id : current === item.student_id ? null : current)}
+                            actions={[
+                              ...(item.report_readiness !== "ready" ? [{
+                                label: "View conflicts",
+                                icon: TriangleAlert,
+                                warning: true,
+                                run: () => setConflictStudentId(item.student_id),
+                              }] : []),
+                              ...(canOverride ? [{
+                                label: "Override",
+                                icon: MessageSquareWarning,
+                                run: () => onOverride(item),
+                              }] : []),
+                            ]}
+                          />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="mt-4"><Pager page={page} total={total} pageSize={READINESS_PAGE_SIZE} onPage={onPage} /></div>
+      <StudentReadinessConflictsModal row={conflictStudent} onClose={() => setConflictStudentId(null)} />
+    </WorkspacePanel>
+  );
+}
+
+function OverrideModal({ state, saving, onChange, onClose, onSubmit }) {
+  return (
+    <Modal
+      open={Boolean(state)}
+      title="Override class-teacher comment"
+      description="Use this only when the effective class-teacher comment is missing or needs review. The reason is stored as audit evidence."
+      onClose={saving ? undefined : onClose}
+    >
+      {state ? (
+        <form className="space-y-4" onSubmit={onSubmit}>
+          <div className="rounded-xl border border-warning/30 bg-warning-soft/40 px-4 py-3 text-sm text-text-soft">
+            <p className="font-semibold text-text">{studentLabel(state.student)}</p>
+            <p className="mt-1">Current teacher-comment state: {humanize(state.student.teacher_comment_status)}</p>
+          </div>
+          <label className="grid gap-1.5 text-sm font-medium text-text-soft">Override comment<textarea value={state.comment_text} onChange={(event) => onChange((current) => ({ ...current, comment_text: event.target.value }))} rows={5} maxLength={2000} className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary" required /></label>
+          <label className="grid gap-1.5 text-sm font-medium text-text-soft">Audit reason<textarea value={state.reason} onChange={(event) => onChange((current) => ({ ...current, reason: event.target.value }))} rows={3} maxLength={1000} className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary" required /></label>
+          <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? "Saving..." : "Record override"}</Button></div>
+        </form>
+      ) : null}
+    </Modal>
   );
 }
 
