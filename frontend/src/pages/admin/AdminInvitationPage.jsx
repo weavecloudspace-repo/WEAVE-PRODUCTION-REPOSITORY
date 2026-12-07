@@ -128,8 +128,7 @@ function AdminInvitationPage() {
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary"><MailPlus className="h-5 w-5" /></span>
             <div>
-              <h2 className="text-lg font-semibold text-text">{config.title}</h2>
-              <p className="mt-1 text-sm leading-6 text-text-muted">
+              <p className="text-sm leading-6 text-text-muted">
                 {role === "teacher"
                   ? "They can sign in or create an account, then accept your school invitation."
                   : "Choose the student and enter the parent or guardian's email. Weave includes the student automatically."}
