@@ -164,20 +164,32 @@ test("a delayed result transition with no targets is not announced as a success"
   });
 });
 
-test("only server-authorized active academic jobs offer cancel and undo", () => {
+test("only server-authorized queued academic jobs offer cancellation", () => {
   for (const kind of ["result.reopen", "report.generate", "teacher_comment.draft"]) {
-    assert.equal(canCancelAcademicJob({ id: "job", kind, status: "running", can_cancel: true }), true);
+    assert.equal(canCancelAcademicJob({ id: "job", kind, status: "queued", can_cancel: true }), true);
   }
-  assert.equal(canCancelAcademicJob({ id: "import", kind: "import", status: "running", can_cancel: true }), false);
-  assert.equal(canCancelAcademicJob({ id: "job", kind: "result.reopen", status: "running", can_cancel: false }), false);
+  assert.equal(canCancelAcademicJob({ id: "import", kind: "import", status: "queued", can_cancel: true }), false);
+  assert.equal(canCancelAcademicJob({ id: "job", kind: "result.reopen", status: "running", can_cancel: true }), false);
+  assert.equal(canCancelAcademicJob({ id: "job", kind: "result.reopen", status: "queued", can_cancel: false }), false);
   assert.equal(canCancelAcademicJob({ id: "job", kind: "result.reopen", status: "cancelled", can_cancel: true }), false);
   assert.equal(jobStatusLabel({ status: "cancelled" }), "Cancelled");
   const topbar = source("features/academic-jobs/TopbarJobs.jsx");
   assert.match(topbar, /await jobsService\.cancel\(cancelTarget\.id\)/);
-  assert.match(topbar, /Earlier jobs are not affected/);
+  assert.match(topbar, /It does not undo any saved work/);
+  assert.match(topbar, /disabled=\{cancelling \|\| !canConfirmCancel\}/);
   assert.match(topbar, /role === "teacher" \? teacherCommentJobsService : academicJobsService/);
 });
 
+test("the Jobs popover uses the viewport-capped Dropdown as its only scroll area", () => {
+  const topbar = source("features/academic-jobs/TopbarJobs.jsx");
+  const dropdown = source("components/ui/Dropdown.jsx");
+  assert.match(topbar, /<ul className="divide-y divide-border">/);
+  assert.doesNotMatch(topbar, /<ul[^>]*(?:overflow-y|max-h-)/);
+  assert.match(dropdown, /overflow-y-auto overscroll-contain/);
+  assert.match(dropdown, /\.\.\.placement/);
+  const floating = source("components/ui/useFloatingMenu.js");
+  assert.match(floating, /maxHeight: Math\.min\(maxHeight, next\.maxHeight\)/);
+});
 
 test("bulk report outcomes distinguish created, refreshed, and skipped drafts", () => {
   const job = { kind: "report.generate", status: "completed", processed: 8, refreshed: 3, skipped: 2 };

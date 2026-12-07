@@ -262,7 +262,7 @@ async def cancel_teacher_comment_job(
     try:
         await set_lock_timeout(db)
         job = await _lookup(db, actor, job_id, lock=True)
-        changed = await cancel_locked_job(db, job, actor_id=actor.id, actor_type="teacher")
+        changed = cancel_locked_job(job, actor_id=actor.id, actor_type="teacher")
         if changed:
             await db.flush()
         response = job_summary(job)
