@@ -164,7 +164,9 @@ async def get_teacher_report_card_filters(
             )
         )
     return TeacherReportCardFilters(
-        classes=[FilterOption(id=room_id, name=f"{level} {arm}") for room_id, level, arm in classes],
+        classes=[
+            FilterOption(id=room_id, name=f"{level} {arm}") for room_id, level, arm in classes
+        ],
         sessions=list(sessions.values()),
         terms=terms,
     )
