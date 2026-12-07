@@ -3,16 +3,17 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { webcrypto as crypto } from "node:crypto";
+import { rememberJobAcknowledgement } from "../../src/features/academic-jobs/jobPresentation.js";
 
 const source = readFileSync(new URL("../../src/services/academicJobsService.js", import.meta.url), "utf8")
-  .replace(/^import[^\n]+\n/, "")
+  .replace(/^import[^\n]+\n/gm, "")
   .replaceAll("export const", "const");
 
 function withApi(api) {
   const bucket = new Map();
   const events = [];
   const service = runInNewContext(`${source}\nacademicJobsService`, {
-    crypto, TextEncoder, URLSearchParams, CustomEvent, api,
+    rememberJobAcknowledgement, crypto, TextEncoder, URLSearchParams, CustomEvent, api,
     authSession: { getUser: () => ({ tenant_id: "tenant", id: "admin" }) },
     window: {
       sessionStorage: {

@@ -8,6 +8,7 @@ import Modal from "../../components/ui/Modal";
 import AcademicJobFilters from "../../features/academic-jobs/AcademicJobFilters";
 import JobProgress, { JobStatus } from "../../features/academic-jobs/JobProgress";
 import { jobLabel, jobPath } from "../../features/academic-jobs/jobDisplay";
+import { waitForJobPresentation } from "../../features/academic-jobs/jobPresentation";
 import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
 import { JOB_FEEDBACK_TOAST } from "../../features/academic-jobs/jobCompletion";
 import { useToast } from "../../hooks/useToast";
@@ -80,6 +81,11 @@ export default function AcademicJobsPage({ category }) {
     const listRequest = academicJobsService.list({ ...filters, category, limit: PAGE_SIZE, offset: page * PAGE_SIZE, signal });
     const detailRequest = selectedId ? academicJobsService.detail(selectedId, { signal, offset: outcomeOffset, limit: OUTCOME_PAGE_SIZE }) : Promise.resolve(null);
     const [collection, detail] = await Promise.allSettled([listRequest, detailRequest]);
+    const hold = waitForJobPresentation([
+      ...recordList(collection.value?.items),
+      detail.value,
+    ], signal);
+    if (hold) await hold;
     if (signal.aborted) return;
     if (collection.status === "fulfilled") setList(collection.value ?? empty);
     const rightCategory = detail.status === "fulfilled" && detail.value && detail.value.kind.startsWith(isReport ? "report." : "result.");

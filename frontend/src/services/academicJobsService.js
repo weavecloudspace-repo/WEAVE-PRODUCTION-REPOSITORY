@@ -1,3 +1,4 @@
+import { rememberJobAcknowledgement } from "../features/academic-jobs/jobPresentation";
 import { api, authSession } from "./api";
 
 const ROOT = "/tenant-admin/academic/jobs";
@@ -5,6 +6,7 @@ const inFlight = new Map();
 export const ACADEMIC_JOBS_CHANGED = "weave:academic-jobs-changed";
 
 function announce(job) {
+  if (["queued", "running"].includes(job?.status)) rememberJobAcknowledgement(job.id);
   window.dispatchEvent(new CustomEvent(ACADEMIC_JOBS_CHANGED, { detail: job }));
   return job;
 }

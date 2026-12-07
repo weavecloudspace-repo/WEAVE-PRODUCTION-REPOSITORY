@@ -10,6 +10,7 @@ import JobCompletionNotice from "./JobCompletionNotice";
 import { completionCopy, isJobWorkspace, JOB_FEEDBACK_TOAST } from "./jobCompletion";
 import JobProgress, { JobStatus } from "./JobProgress";
 import { importJobForDisplay, isActiveJob, jobLabel, jobPath } from "./jobDisplay";
+import { waitForJobAcknowledgements, waitForJobPresentation } from "./jobPresentation";
 import { subscribeJobUpdates } from "./useJobEvents";
 
 const LIMIT = 50;
@@ -77,7 +78,9 @@ export default function TopbarJobs({ academic, imports }) {
       const detail = isImport
         ? bulkImportService.getJob(id, { signal, force: true })
         : academicJobsService.detail(id, { signal, limit: 1 });
-      detail.then((current) => {
+      detail.then(async (current) => {
+        const hold = waitForJobPresentation([current], signal);
+        if (hold) await hold;
         if (signal.aborted) return;
         if (current?.status === "completed") {
           completed.add(key);
@@ -109,28 +112,45 @@ export default function TopbarJobs({ academic, imports }) {
           academic: academicResult.status === "fulfilled" ? academicResult.value.filter(isActiveJob) : previous.academic,
           imports: importResult.status === "fulfilled" ? importResult.value.map(importJobForDisplay).filter(Boolean) : previous.imports,
         };
+        const departed = ["academic", "imports"].flatMap((category) => {
+          const activeIds = new Set(next[category].map(({ id }) => id));
+          return previous[category]
+            .filter(({ id }) => !activeIds.has(id))
+            .map(({ id }) => ({ id, category }));
+        });
+        // An active-only response does not include the terminal row. Hold its
+        // visible acknowledgement briefly, then resolve the real outcome by ID.
+        const hold = waitForJobAcknowledgements(departed.map(({ id }) => id), signal);
+        const snapshotBeforeHold = previous;
+        if (hold) await hold;
+        if (signal.aborted) return;
+        if (hold && (dirty || snapshotBeforeHold !== previous)) {
+          dirty = true;
+          continue;
+        }
         const active = [...next.academic, ...next.imports].sort(
           (a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
         );
         setJobs(active);
         if (!active.length) setOpen(false);
         if (initialized) {
-          for (const category of ["academic", "imports"]) {
-            const activeIds = new Set(next[category].map(({ id }) => id));
-            for (const { id } of previous[category]) {
-              if (!activeIds.has(id)) checkTerminal(id, category === "imports");
-            }
-          }
+          for (const { id, category } of departed) checkTerminal(id, category === "imports");
         }
         previous = next;
         initialized = true;
       } while (dirty);
       loading = false;
     };
-    const seedAcknowledgedJob = ({ detail: job }) => {
-      if (!academic || !job?.id || !isActiveJob(job)) return;
-      if (!previous.academic.some(({ id }) => id === job.id)) {
-        previous.academic = [job, ...previous.academic];
+    const seedAcknowledgedJob = ({ detail }) => {
+      if (!detail?.id) return;
+      const isImport = detail.kind === "import";
+      if ((isImport && !imports) || (!isImport && (!academic || !isActiveJob(detail)))) return;
+      const category = isImport ? "imports" : "academic";
+      const job = isImport
+        ? importJobForDisplay({ ...detail, status: "processing", background_started: false })
+        : detail;
+      if (!previous[category].some(({ id }) => id === job.id)) {
+        previous = { ...previous, [category]: [job, ...previous[category]] };
         initialized = true;
         setJobs((current) => current.some(({ id }) => id === job.id) ? current : [job, ...current]);
       }

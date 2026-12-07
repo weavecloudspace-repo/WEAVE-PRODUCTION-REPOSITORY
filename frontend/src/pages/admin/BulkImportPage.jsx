@@ -18,6 +18,7 @@ import {
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import JobProgress from "../../features/academic-jobs/JobProgress";
 import { importJobForDisplay } from "../../features/academic-jobs/jobDisplay";
+import { waitForJobPresentation } from "../../features/academic-jobs/jobPresentation";
 import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
@@ -262,6 +263,8 @@ function BulkImportPage() {
     linkedRead.current = controller;
     try {
       const record = await bulkImportService.getJob(linkedJobId, { force: true, signal: controller.signal });
+      const hold = waitForJobPresentation([record], controller.signal);
+      if (hold) await hold;
       if (!controller.signal.aborted) {
         setLinkedJob(record);
         setLinkedJobErrorId("");
@@ -275,6 +278,8 @@ function BulkImportPage() {
 
   const [file, setFile] = useState(null);
   const [currentJob, setCurrentJob] = useState(null);
+  const currentJobRead = useRef(0);
+  useEffect(() => () => { currentJobRead.current += 1; }, []);
   const [jobs, setJobs] = useState([]);
   const [jobsTotal, setJobsTotal] = useState(0);
   const [historySearch, setHistorySearch] = useState("");
@@ -325,14 +330,18 @@ function BulkImportPage() {
   );
 
   const loadJob = useCallback(async (id, { force = false } = {}) => {
+    const version = ++currentJobRead.current;
     const job = await bulkImportService.getJob(id, { force });
+    const hold = waitForJobPresentation([job]);
+    if (hold) await hold;
+    if (version !== currentJobRead.current) return job;
     setCurrentJob(job);
     if (job?.id) {
       window.sessionStorage.setItem(ACTIVE_IMPORT_JOB_STORAGE_KEY, job.id);
       const errorResponse = await bulkImportService
         .getErrors(job.id, force ? { force: true } : {})
         .catch(() => ({ items: [] }));
-      setErrors(Array.isArray(errorResponse?.items) ? errorResponse.items : []);
+      if (version === currentJobRead.current) setErrors(Array.isArray(errorResponse?.items) ? errorResponse.items : []);
     }
     return job;
   }, []);
@@ -341,7 +350,12 @@ function BulkImportPage() {
     ({ skip, status }) => {
       const requestVersion = ++historyRequestVersion.current;
       return loadImportHistoryPage({
-        listJobs: bulkImportService.listJobs,
+        listJobs: async (options) => {
+          const result = await bulkImportService.listJobs(options);
+          const hold = waitForJobPresentation(result?.items || []);
+          if (hold) await hold;
+          return result;
+        },
         skip,
         status,
         search: appliedHistorySearch,
@@ -547,7 +561,8 @@ function BulkImportPage() {
     setBusy("confirm");
     try {
       const job = await bulkImportService.confirm(currentJob.id);
-      setCurrentJob(job);
+      currentJobRead.current += 1;
+      setCurrentJob(isTerminalJob(job) ? { ...job, status: "processing", background_started: false } : job);
       setConfirmOpen(false);
       showSuccess("Student import accepted. You can keep working.", JOB_FEEDBACK_TOAST);
       navigateSmooth(`/admin/imports/process/${job.id}`);
