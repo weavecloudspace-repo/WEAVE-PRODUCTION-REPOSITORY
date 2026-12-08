@@ -1,5 +1,9 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import WorkspaceSearch from "../../../src/components/layout/WorkspaceSearch";
+import PhoneNumberInput from "../../../src/components/ui/PhoneNumberInput";
+import GeofenceMapPicker from "../../../src/features/attendance/components/GeofenceMapPicker";
 import Input from "../../../src/components/ui/Input";
 import Modal from "../../../src/components/ui/Modal";
 import StyledSelect from "../../../src/components/ui/StyledSelect";
@@ -14,6 +18,7 @@ const options = [
 ];
 
 export function Fixture() {
+  const [phone, setPhone] = useState("");
   const [value, setValue] = useState("");
   const [output, setOutput] = useState("");
   const [open, setOpen] = useState(false);
@@ -44,6 +49,13 @@ export function Fixture() {
       </form>
       <Input label="Opening time" type="time" defaultValue="08:00" />
       <button type="button" onClick={() => setOpen(true)}>Open modal</button>
+      <MemoryRouter><WorkspaceSearch role="admin" /></MemoryRouter>
+      <PhoneNumberInput aria-label="Contact phone" name="phone" fixedCountryCode value={phone}
+        onChange={(event) => setPhone(event.target.value)} />
+      <div aria-label="Chat composer" className="rounded-2xl border border-border focus-within:ring-2 focus-within:ring-primary">
+        <textarea data-field-inset aria-label="Chat message" className="bg-transparent outline-none" />
+      </div>
+      <GeofenceMapPicker latitude={6.52} longitude={3.38} radiusM={100} onChange={() => {}} />
       <Modal open={open} onClose={() => setOpen(false)} title="Configure calendar">
         <TmaDeadlinePicker value={deadline} onChange={setDeadline} />
       </Modal>

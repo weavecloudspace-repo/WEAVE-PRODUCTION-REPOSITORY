@@ -281,9 +281,11 @@ function GeofenceMapPicker({
           onSubmit={searchLocation}
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border/70 bg-surface px-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border/70 bg-surface px-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
             <Search size={16} className="shrink-0 text-text-muted" />
             <input
+              data-field-inset
+              aria-label="Search school address or landmark"
               className="h-10 min-w-0 flex-1 bg-transparent text-sm font-medium text-text outline-none"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
