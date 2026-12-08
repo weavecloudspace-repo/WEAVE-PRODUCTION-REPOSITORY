@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { FileText, MessageSquareWarning, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -110,6 +111,7 @@ export default function AdminStudentBroadsheetPage() {
   }, [request, requestKey, sessionId, termId]);
 
   const current = data?.key === requestKey ? data : null;
+  useDashboardStartupPending(!baseError && (!base || Boolean(sessionId && termId && !current)), "Loading the student Broadsheet...");
   const rows = current?.value?.items || [];
   const total = current?.value?.total || 0;
   const readyOnPage = rows.filter((row) => row.report_readiness === "ready").length;

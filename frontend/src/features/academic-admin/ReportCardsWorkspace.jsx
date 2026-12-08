@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -160,6 +161,14 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [saving, setSaving] = useState("");
   const [loading, setLoading] = useState(true);
   const [overviewLoading, setOverviewLoading] = useState(false);
+  const [settledCardsKey, setSettledCardsKey] = useState("");
+  const cardsKey = filters.class_id && filters.academic_session_id && filters.academic_term_id
+    ? JSON.stringify([filters, cardPage, appliedCardSearch])
+    : "";
+  useDashboardStartupPending(
+    preview.cardId ? preview.loading : loading || Boolean(!error && activeTab === "overview" && cardsKey && settledCardsKey !== cardsKey),
+    "Loading report cards...",
+  );
   const [error, setError] = useState("");
 
   const selectView = useCallback(
@@ -267,8 +276,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setCards([]);
       setCardTotal(0);
       showError(getErrorMessage(requestError, "Could not load report cards."));
+    } finally {
+      if (requestVersion === cardRequestVersion.current) setSettledCardsKey(cardsKey);
     }
-  }, [cardPage, filters, appliedCardSearch, showError]);
+  }, [cardPage, cardsKey, filters, appliedCardSearch, showError]);
 
   useEffect(() => {
     loadBase();

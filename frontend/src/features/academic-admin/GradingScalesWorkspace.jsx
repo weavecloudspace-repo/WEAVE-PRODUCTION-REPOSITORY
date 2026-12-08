@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { GraduationCap, ShieldCheck, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -31,6 +32,7 @@ function GradingScalesWorkspace({ activeTab }) {
   const [editingId, setEditingId] = useState("");
   const [pendingAction, setPendingAction] = useState(null);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading grading scales...");
   const [saving, setSaving] = useState("");
   const { showSuccess, showError, showWarning } = useToast();
 

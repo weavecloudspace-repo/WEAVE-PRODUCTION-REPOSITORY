@@ -119,7 +119,7 @@ function UsagePage() {
               </div>
             </div>
           </div>
-          <LoadingState label="Loading usage..." />
+          <LoadingState label="Loading usage..." startup />
         </div>
       </DashboardLayout>
     );

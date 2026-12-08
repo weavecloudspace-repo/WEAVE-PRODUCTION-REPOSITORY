@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -296,6 +297,8 @@ function BulkImportPage() {
   const [busy, setBusy] = useState("");
   const [validationProgress, setValidationProgress] = useState(0);
   const [pageLoading, setPageLoading] = useState(true);
+  const [initialHistorySettled, setInitialHistorySettled] = useState(false);
+  useDashboardStartupPending(step === "history" && !initialHistorySettled, "Loading import history...");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmError, setConfirmError] = useState("");
   const [deleteJob, setDeleteJob] = useState(null);
@@ -399,6 +402,8 @@ function BulkImportPage() {
     loadJobs({ skip: historySkip, status: historyStatus }).catch((error) => {
       if (mounted)
         showError(getErrorMessage(error, "Could not load import history."));
+    }).finally(() => {
+      if (mounted) setInitialHistorySettled(true);
     });
 
     return () => {
@@ -640,7 +645,7 @@ function BulkImportPage() {
         title="Import Students"
         description="Download the official template, upload it for validation, then continue step by step."
       >
-        <LoadingState label="Loading import workspace..." />
+        <LoadingState label="Loading import workspace..." startup />
       </DashboardLayout>
     );
   }

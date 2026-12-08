@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ArrowDown, ArrowUp, CheckCircle2, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -23,6 +24,7 @@ function AssessmentConfigWorkspace() {
   const [schemes, setSchemes] = useState([]);
   const [draft, setDraft] = useState(newDraft);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading assessment schemes...");
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
