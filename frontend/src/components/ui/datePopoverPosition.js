@@ -1,11 +1,11 @@
 /**
- * Place a deadline calendar outside scroll-clipped modal content.
+ * Place a date or time picker outside scroll-clipped modal content.
  *
  * Prefer the side of the trigger with enough room. If neither side can show
  * the full calendar, limit its height and let the calendar itself scroll.
  * All coordinates use the visible viewport (including mobile keyboard offsets).
  */
-export function positionDeadlinePopover(trigger, popover, viewport) {
+export function positionDatePopover(trigger, popover, viewport) {
   const margin = 12;
   const gap = 8;
   const top = viewport.top + margin;
