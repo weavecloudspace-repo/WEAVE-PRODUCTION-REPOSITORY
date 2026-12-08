@@ -158,7 +158,7 @@ function SearchableSelect({
       if (event.key === "Home") next = options[0];
       if (event.key === "End") next = options.at(-1);
       if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.altKey && !event.metaKey) {
-        const now = Date.now();
+        const now = event.timeStamp;
         const key = event.key.toLocaleLowerCase();
         const prefix = (now - typed.current.time > 600 ? "" : typed.current.text) + key;
         typed.current = { text: prefix, time: now };

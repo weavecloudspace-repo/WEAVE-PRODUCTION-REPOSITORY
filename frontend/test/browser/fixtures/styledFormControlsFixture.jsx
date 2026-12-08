@@ -12,7 +12,7 @@ const options = [
   { value: "c", label: "Cedar" },
 ];
 
-function Fixture() {
+export function Fixture() {
   const [value, setValue] = useState("");
   const [output, setOutput] = useState("");
   const [open, setOpen] = useState(false);
