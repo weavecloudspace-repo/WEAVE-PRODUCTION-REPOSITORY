@@ -135,7 +135,7 @@ function SchoolCalendarPage({ role = "student" }) {
             {weekdayLabels.map((label) => <div key={label} className="px-3 py-2">{label}</div>)}
           </div>
           <div className="p-3 sm:p-4">
-            {loading ? <LoadingState label="Loading calendar days..." /> : orderedDays.length ? (
+            {loading ? <LoadingState label="Loading calendar days..." startup /> : orderedDays.length ? (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
                 {Array.from({ length: leadingBlankDays }).map((_, index) => <div key={`blank-${index}`} aria-hidden="true" className="hidden min-h-32 md:block" />)}
                 {orderedDays.map((day) => {

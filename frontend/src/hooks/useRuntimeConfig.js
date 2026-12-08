@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 
 import {
+  getRuntimeConfigReadiness,
   getRuntimeConfigSnapshot,
   loadRuntimeConfig,
   subscribeRuntimeConfig,
+  subscribeRuntimeConfigReadiness,
 } from "../services/runtimeConfigService";
 
 export function useRuntimeConfig() {
@@ -17,4 +19,19 @@ export function useRuntimeConfig() {
   }, []);
 
   return config;
+}
+
+// Use the existing shared request; the default snapshot is not an access decision.
+export function useRuntimeFeatureConfig() {
+  const config = useRuntimeConfig();
+  const [readiness, setReadiness] = useState(getRuntimeConfigReadiness);
+
+  useEffect(() => {
+    const sync = () => setReadiness(getRuntimeConfigReadiness());
+    const unsubscribe = subscribeRuntimeConfigReadiness(sync);
+    sync();
+    return unsubscribe;
+  }, []);
+
+  return { config, readiness, retry: loadRuntimeConfig };
 }

@@ -135,7 +135,7 @@ export default function CommunicationInboxPage() {
       }
     >
       <section className="flex w-full flex-col gap-4 sm:gap-5">
-        {loading ? <LoadingState label="Loading inbox" /> : null}
+        {loading ? <LoadingState label="Loading inbox" startup /> : null}
         {!loading && error ? (
           <div className="rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-sm font-semibold text-error">
             {error}
