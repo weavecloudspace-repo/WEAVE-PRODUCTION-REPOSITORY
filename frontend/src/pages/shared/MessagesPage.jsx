@@ -1254,6 +1254,7 @@ export default function MessagesPage() {
                     ) : null}
                     <div className="flex items-end gap-2 rounded-2xl border border-border bg-surface-muted/35 p-1.5 focus-within:border-primary/45 focus-within:ring-2 focus-within:ring-primary/10">
                       <textarea
+                        data-field-inset
                         rows={1}
                         className="min-h-10 flex-1 resize-none border-0 bg-transparent px-2 py-2 text-sm leading-relaxed text-text outline-none placeholder:text-text-faint"
                         value={body}

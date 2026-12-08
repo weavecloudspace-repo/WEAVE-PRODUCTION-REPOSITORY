@@ -405,6 +405,10 @@
   padding: 10px;
   box-shadow: 0 2px 12px rgb(0 0 0/0.03);
 }
+.tma-ai-prompt:focus-within {
+  border-color: rgb(var(--color-primary) / 0.5);
+  box-shadow: 0 0 0 2px rgb(var(--color-primary) / 0.12);
+}
 .tma-ai-prompt textarea {
   display: block;
   width: 100%;

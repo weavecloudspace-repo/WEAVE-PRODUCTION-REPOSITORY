@@ -7,6 +7,19 @@ ROOT = "http://127.0.0.1:4189"
 PATH = "/test/browser/fixtures/styled-form-controls.html"
 
 
+def assert_inset(field, focus=True):
+    if focus:
+        field.focus()
+    style = field.evaluate("""node => {
+      const inner = getComputedStyle(node);
+      const shell = getComputedStyle(node.parentElement);
+      return [inner.borderTopWidth, inner.backgroundColor, inner.boxShadow,
+        parseFloat(shell.borderTopWidth), shell.boxShadow];
+    }""")
+    assert style[:3] == ["0px", "rgba(0, 0, 0, 0)", "none"], style
+    assert style[3] > 0 and style[4] != "none", style
+
+
 def desktop(browser):
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(ROOT + "/") else route.abort())
@@ -34,7 +47,7 @@ def desktop(browser):
     page.keyboard.press("Tab")
     expect(page.get_by_role("textbox", name="Feedback")).to_be_focused()
     expect(page.get_by_role("listbox")).to_have_count(0)
-    assert page.locator("textarea").evaluate("node => getComputedStyle(node).borderTopStyle") == "solid"
+    assert page.locator("textarea#feedback").evaluate("node => getComputedStyle(node).borderTopStyle") == "solid"
     date = page.get_by_role("button", name="Date range")
     expect(page.get_by_role("button", name="Disabled calendar")).to_be_disabled()
     expect(page.locator('input[type="date"]:visible')).to_have_count(0)
@@ -89,6 +102,21 @@ def desktop(browser):
     picker.get_by_role("textbox", name="Minute").fill("7")
     picker.get_by_role("button", name="Apply").click()
     expect(deadline).to_contain_text("18:07")
+    page.get_by_role("dialog", name="Configure calendar").get_by_role("button", name="Close modal").click()
+    search = page.get_by_role("searchbox", name="Search workspace")
+    page.keyboard.press("/")
+    expect(search).to_be_focused()
+    assert_inset(search, focus=False)
+    search.fill("A")
+    expect(search).to_have_value("A")
+    map_field = page.get_by_role("textbox", name="Search school address or landmark")
+    assert_inset(map_field)
+    phone = page.get_by_role("textbox", name="Contact phone")
+    assert_inset(phone)
+    phone.fill("8012345678")
+    expect(phone).to_have_value("8012345678")
+    assert_inset(page.get_by_role("textbox", name="Chat message"))
+    assert page.locator("textarea#feedback").evaluate("node => getComputedStyle(node).borderTopWidth") == "1px"
     page.close()
 
 
@@ -118,6 +146,9 @@ def mobile(browser):
     assert calendar.evaluate("node => getComputedStyle(node).backgroundColor") == "rgb(17, 24, 39)"
     calendar.get_by_role("button", name="Thursday, February 29, 2024").tap()
     expect(date).to_contain_text("Feb 29, 2024")
+    assert_inset(page.get_by_role("textbox", name="Search school address or landmark"))
+    assert_inset(page.get_by_role("textbox", name="Contact phone"))
+    assert_inset(page.get_by_role("textbox", name="Chat message"))
     page.close()
 
 
