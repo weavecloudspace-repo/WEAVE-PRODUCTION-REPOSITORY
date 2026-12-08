@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 import time
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import Error, expect, sync_playwright
 
@@ -50,6 +50,7 @@ INIT = """({token, actor, brand, phone}) => {
         ? Math.abs(rect.x + rect.width / 2 - innerWidth / 2) <= 2 &&
           Math.abs(rect.y + rect.height / 2 - innerHeight / 2) <= 2
         : null,
+      legacySplash: Boolean(document.querySelector(".mobile-startup-screen")),
       headingOutside: active && [...document.querySelectorAll("main h1, main h2")]
         .some(e => visible(e) && !overlay.contains(e) && !e.closest("[inert]")),
     };
@@ -83,7 +84,7 @@ def mock_brand(tenant):
 
 
 def fixture_context(browser, base, role="admin", *, phone=False, expired=False,
-                    refresh_status=200, account_scope=False, foreign_brand=False):
+                    refresh_status=200, account_scope=False, foreign_brand=False, directory=False, reports=False):
     ctx = browser.new_context(
         base_url=base, service_workers="block", is_mobile=phone, has_touch=phone,
         viewport={"width": 390, "height": 844} if phone else {"width": 1280, "height": 800},
@@ -116,6 +117,46 @@ def fixture_context(browser, base, role="admin", *, phone=False, expired=False,
             body = {**actor, "user": actor}
         elif path == "/runtime-config":
             body = {"features": dict(attendance=True, messaging=True, simulations=True)}
+        elif role == "teacher" and path == "/classes":
+            body = {"items": [{"id": TEST_ID, "name": "Synthetic Class", "status": "ACTIVE"}], "total": 1}
+        elif reports and path == "/tenant-admin/academics/sessions":
+            body = {"items": [{"id": TEST_ID, "name": "Fixture Session", "is_current": True, "status": "open"}], "total": 1}
+        elif reports and path == "/tenant-admin/academics/terms":
+            closed = parse_qs(target.query).get("status") == ["closed"]
+            items = [] if closed else [dict(id=TEST_ID, academic_session_id=TEST_ID,
+                                          name="Fixture Term", is_current=True, status="open")]
+            body = {"items": items, "total": len(items)}
+        elif reports and path == "/classes":
+            body = {"items": [{"id": TEST_ID, "display_name": "Synthetic Class", "status": "active"}], "total": 1}
+        elif reports and path == "/teachers/memberships":
+            body = {"items": [{"id": TEST_ID, "first_name": "Teacher", "last_name": "Fixture", "status": "active"}],
+                    "total": 1}
+        elif reports and path == "/tenant-admin/academics/teacher-assignments":
+            time.sleep(0.45)
+            body = {"items": [{"id": TEST_ID, "class_id": TEST_ID, "subject_name": "Fixture Subject",
+                               "teacher_name": "Teacher Fixture", "status": "current"}], "total": 1}
+        elif reports and path == "/tenant-admin/academic/comment-templates":
+            body = {"items": [], "total": 0}
+        elif reports and path == "/tenant-admin/academic/report-cards/overview":
+            body = {"items": [], "total": 0}
+        elif reports and path == "/tenant-admin/academic/report-cards":
+            time.sleep(0.45)
+            body = {"items": [{"id": TEST_ID, "student_id": TEST_ID, "student_name": "Report Fixture Student",
+                               "admission_number": "TEST001", "status": "draft", "version": 1}],
+                    "total": 1}
+        elif directory and path == "/tenant-admin/students":
+            # Keep the initial data request outstanding across real rendered frames.
+            time.sleep(0.45)
+            query = parse_qs(target.query)
+            row_name = "Filtered" if query.get("search") else (
+                "SecondPage" if query.get("skip", ["0"])[0] != "0" else "FirstPage"
+            )
+            row = dict(id=TEST_ID, first_name=row_name, last_name="Fixture",
+                       admission_number="TEST001", status="active")
+            body = {"items": [row], "total": 25 if not query.get("search") else 1}
+        elif directory and path in ("/academic-levels", "/classes",
+                "/tenant-admin/academics/sessions", "/tenant-admin/academics/terms"):
+            body = {"items": [], "total": 0}
         elif path.startswith("/tenants/") and path.endswith("/branding"):
             body = mock_brand(TENANT_ID)
         elif path.startswith("/tenants/"):
@@ -288,6 +329,63 @@ def session_paths(browser, base):
             assert urlparse(page.url).path == redirect, page.url
 
 
+def directory_flow(browser, base):
+    ctx, _ = fixture_context(browser, base, directory=True)
+    with ctx:
+        page = ctx.new_page()
+        page.goto("/admin/students", wait_until="domcontentloaded")
+        expect(page.get_by_text("FirstPage Fixture", exact=True).filter(visible=True)).to_be_visible(timeout=12000)
+        expect(page.locator(OVERLAY)).to_have_count(0)
+        trace_ok(page)
+        page.get_by_role("button", name="Next", exact=True).click()
+        expect(page.get_by_text("SecondPage Fixture", exact=True).filter(visible=True)).to_be_visible(timeout=8000)
+        expect(page.locator(OVERLAY)).to_have_count(0)
+        page.get_by_placeholder("Name or admission number").fill("fixture")
+        expect(page.get_by_text("Filtered Fixture", exact=True).filter(visible=True)).to_be_visible(timeout=8000)
+        expect(page.locator(OVERLAY)).to_have_count(0)
+        trace_ok(page)
+
+
+def reports_success(browser, base):
+    ctx, seen = fixture_context(browser, base, reports=True)
+    with ctx:
+        page = ctx.new_page()
+        page.goto("/admin/academic/report-cards", wait_until="domcontentloaded")
+        for reload in (False, True):
+            if reload:
+                page.reload(wait_until="domcontentloaded")
+            expect(page.get_by_role("heading", name="Report cards (1)", exact=True)).to_be_visible(timeout=12000)
+            expect(page.get_by_role("button", name="Report Fixture Student", exact=True)).to_be_visible()
+            expect(page.get_by_role("heading", name="Something went wrong", exact=True)).not_to_be_visible()
+            expect(page.locator(OVERLAY)).to_have_count(0)
+            trace_ok(page)
+        assert seen.count(("GET", "/tenant-admin/academic/report-cards")) >= 2
+        page.goto("/admin/academic/assignments", wait_until="domcontentloaded")
+        for reload in (False, True):
+            if reload:
+                page.reload(wait_until="domcontentloaded")
+            expect(page.get_by_role("heading", name="Teacher assignments (1)", exact=True)).to_be_visible(timeout=12000)
+            expect(page.get_by_role("button", name="Fixture Subject", exact=True)).to_be_visible()
+            expect(page.get_by_role("heading", name="Something went wrong", exact=True)).not_to_be_visible()
+            expect(page.locator(OVERLAY)).to_have_count(0)
+            trace_ok(page)
+        assert seen.count(("GET", "/tenant-admin/academics/teacher-assignments")) >= 2
+
+
+def full_app_mobile(browser, base):
+    for path in ("/admin/dashboard", "/admin/settings", "/admin/academic/report-cards"):
+        ctx, _ = fixture_context(browser, base, phone=True)
+        with ctx:
+            page = ctx.new_page()
+            page.goto(path, wait_until="domcontentloaded")
+            settled(page)
+            assert page.evaluate("document.documentElement.dataset.standalonePwa") == "true"
+            trace = page.evaluate("window.weaveStartupTrace")
+            assert not any(row["legacySplash"] for row in trace), f"Legacy mobile frontend splash overlapped startup: {path}"
+            if any(row["id"] for row in trace):
+                trace_ok(page)
+
+
 def registered_routes():
     workflow = (FRONTEND / "src/features/academic-admin/academicWorkflowConfig.js").read_text()
     config = workflow.split("export const academicWorkflowConfig = {", 1)[1].split("\n};", 1)[0]
@@ -317,6 +415,7 @@ def matrix(browser, base, filter_role, timeout):
             try:
                 page.goto(path, wait_until="domcontentloaded")
                 settled(page, timeout)
+                assert not page.get_by_role("heading", name="Something went wrong", exact=True).is_visible(), "Unexpected global error boundary"
                 result = urlparse(page.url).path
                 if result != path:
                     redirected.append((role, path, result))
@@ -324,17 +423,18 @@ def matrix(browser, base, filter_role, timeout):
                     continue
                 page.reload(wait_until="domcontentloaded")
                 settled(page, timeout)
+                assert not page.get_by_role("heading", name="Something went wrong", exact=True).is_visible(), "Unexpected global error boundary"
                 result = urlparse(page.url).path
                 if result != path:
                     redirected.append((role, path, result))
                     print("RELOAD REDIRECT", role, path, "→", result, flush=True)
                 else:
-                    failures = page.evaluate("""(selector) => {
+                    failures = page.evaluate("""() => {
                       const out = window.weaveStartupTrace.filter(r => r.id);
                       return out.length && (
                         new Set(out.map(r => r.id)).size !== 1 ||
                         out.some(r => r.count !== 1 || !r.centered || r.outside || r.headingOutside));
-                    }""", OVERLAY)
+                    }""")
                     assert not failures, "Multiple, displaced or escaping startup announcements"
                     rendered.append((role, path))
                     print("SETTLED", role, path, flush=True)
@@ -348,7 +448,7 @@ def matrix(browser, base, filter_role, timeout):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base", default="http://127.0.0.1:4177")
-    p.add_argument("--scenario", choices=["lifecycle", "sessions", "matrix", "all"], default="lifecycle")
+    p.add_argument("--scenario", choices=["lifecycle", "sessions", "directory", "reports", "mobile-app", "matrix", "all"], default="lifecycle")
     p.add_argument("--role", choices=ROLES)
     p.add_argument("--timeout-ms", type=int, default=15000)
     p.add_argument("--list-routes", action="store_true")
@@ -374,6 +474,15 @@ def main():
             if args.scenario in ("sessions", "all"):
                 session_paths(browser, args.base)
                 print("PASS real protected route: expired session, failure, role and school redirects")
+            if args.scenario in ("directory", "all"):
+                directory_flow(browser, args.base)
+                print("PASS real student directory: delayed initial data, pagination and filtering")
+            if args.scenario in ("reports", "all"):
+                reports_success(browser, args.base)
+                print("PASS real report and assignment workspaces: successful prerequisites and delayed list data")
+            if args.scenario in ("mobile-app", "all"):
+                full_app_mobile(browser, args.base)
+                print("PASS whole-app mobile standalone: no second app-rendered splash")
             if args.scenario in ("matrix", "all"):
                 matrix(browser, args.base, args.role, args.timeout_ms)
 
