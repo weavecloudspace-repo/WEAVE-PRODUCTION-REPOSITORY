@@ -1,5 +1,6 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import Input from "../../../src/components/ui/Input";
 import Modal from "../../../src/components/ui/Modal";
 import StyledSelect from "../../../src/components/ui/StyledSelect";
 import TmaDeadlinePicker from "../../../src/features/tma/TmaDeadlinePicker";
@@ -32,6 +33,16 @@ export function Fixture() {
         <button type="submit">Save</button>
         <output>{output}</output>
       </form>
+      <Input label="Date range" type="date" defaultValue="2024-02-28" min="2024-02-28" max="2024-03-31" />
+      <Input label="Disabled calendar" type="date" disabled />
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        setOutput(new FormData(event.currentTarget).get("effective"));
+      }}>
+        <Input label="Effective" type="date" required name="effective" />
+        <button type="submit">Save date</button>
+      </form>
+      <Input label="Opening time" type="time" defaultValue="08:00" />
       <button type="button" onClick={() => setOpen(true)}>Open modal</button>
       <Modal open={open} onClose={() => setOpen(false)} title="Configure calendar">
         <TmaDeadlinePicker value={deadline} onChange={setDeadline} />
