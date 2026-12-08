@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -306,20 +307,13 @@ function SessionLifecycleWorkspace({ activeTab, onContextChange }) {
       <form className="grid gap-4" onSubmit={updateOpenSession}>
         <label className="grid gap-1.5 text-sm font-medium text-text">
           <span>Next academic session</span>
-          <select
-            className="min-h-11 rounded-xl border border-border bg-surface px-3 text-sm text-text"
+          <StyledSelect aria-label="Next academic session"
+            buttonClassName="min-h-11 rounded-xl border border-border bg-surface px-3 text-sm text-text"
             value={sessionForm.next_academic_session_id}
-            onChange={(event) =>
-              setSessionForm({ next_academic_session_id: event.target.value })
+            onChange={(nextValue) =>
+              setSessionForm({ next_academic_session_id: nextValue })
             }
-          >
-            <option value="">Not configured</option>
-            {draftNextSessionOptions.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+            options={[{ value: "", label: "Not configured" }, ...draftNextSessionOptions.map((item) => ({ value: item.id, label: item.name }))]} />
         </label>
         <div className="flex justify-end gap-2">
           <Button
@@ -407,19 +401,13 @@ function SessionLifecycleWorkspace({ activeTab, onContextChange }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <select
-              className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-text"
+            <StyledSelect aria-label="Session"
+              buttonClassName="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-text"
               value={selectedSessionId}
-              onChange={(event) => setSelectedSessionId(event.target.value)}
-            >
-              {sessions
+              onChange={(nextValue) => setSelectedSessionId(nextValue)}
+              options={sessions
                 .filter((item) => ["open", "closing"].includes(item.status))
-                .map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} · {item.status}
-                  </option>
-                ))}
-            </select>
+                .map((item) => ({ value: item.id, label: item.name + " · " + item.status }))} />
             <Button
               type="button"
               variant="outline"

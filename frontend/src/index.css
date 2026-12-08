@@ -162,6 +162,22 @@
     font: inherit;
   }
 
+  /* Theme fallback for hand-built text fields; component and utility styles
+     still win. Preserve browser pickers and all non-text controls. */
+  :where(
+    textarea,
+    input:not([type]),
+    input:is([type="text"], [type="email"], [type="password"], [type="tel"], [type="url"], [type="search"])
+  ):not(:where([data-select-validation])) {
+    @apply min-w-0 max-w-full appearance-none rounded-xl border border-border bg-surface px-3.5 py-2.5 text-text placeholder:text-text-faint
+      focus-visible:border-primary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/10
+      disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted;
+  }
+
+  :where(textarea) {
+    resize: vertical;
+  }
+
   input[type="date"],
   input[type="time"],
   input[type="datetime-local"],

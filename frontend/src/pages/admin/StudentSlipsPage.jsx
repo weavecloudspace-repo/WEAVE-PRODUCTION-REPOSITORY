@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -335,10 +336,7 @@ function StudentSlipsPage() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <select value={layout} onChange={(event) => setLayout(event.target.value)} className="input-base w-auto" aria-label="Print layout">
-                <option value="two">Two slips per page</option>
-                <option value="one">One slip per page</option>
-              </select>
+              <StyledSelect value={layout} onChange={(nextValue) => setLayout(nextValue)} aria-label="Print layout" options={[{ value: "two", label: "Two slips per page" }, { value: "one", label: "One slip per page" }]} />
               <Button variant="outline" onClick={resetFilters} disabled={!search && !classKey}>
                 <X className="h-4 w-4" /> Clear filters
               </Button>

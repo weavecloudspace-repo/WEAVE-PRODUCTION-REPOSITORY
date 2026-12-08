@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import {
   BookOpen,
   LayoutGrid,
@@ -237,15 +238,13 @@ function StudentSubjectsPage() {
               />
             </div>
             <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
-              <select
+              <StyledSelect
                 aria-label="Sort subjects"
-                className="input-base min-h-11 w-auto min-w-0 flex-1 py-2 sm:min-h-10 sm:flex-none"
+                className="min-w-0 flex-1 sm:flex-none"
+                buttonClassName="min-h-11 py-2 sm:min-h-10"
                 value={sortOrder}
-                onChange={(event) => setSortOrder(event.target.value)}
-              >
-                <option value="asc">Name: A to Z</option>
-                <option value="desc">Name: Z to A</option>
-              </select>
+                onChange={(nextValue) => setSortOrder(nextValue)}
+                options={[{ value: "asc", label: "Name: A to Z" }, { value: "desc", label: "Name: Z to A" }]} />
               <div className="inline-flex shrink-0 rounded-xl border border-border p-1">
                 <Button
                   type="button"

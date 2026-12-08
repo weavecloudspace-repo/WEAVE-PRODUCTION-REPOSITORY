@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from "lucide-react";
@@ -33,6 +34,10 @@ export default function TmaDeadlinePicker({ value, onChange, disabled = false, i
   useEffect(() => {
     if (!opened) return undefined;
     const handle = (event) => {
+      const optionPanel = event.target.closest?.("[data-select-panel]");
+      const ownedOptionPanel = optionPanel && [...(popover.current?.querySelectorAll("[aria-controls]") || [])]
+        .some((control) => control.getAttribute("aria-controls") === optionPanel.dataset.selectPanel);
+      if (event.defaultPrevented || ownedOptionPanel) return;
       if (event.type === "keydown" && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation(); // Keep Escape from also dismissing the parent modal.
@@ -145,15 +150,11 @@ export default function TmaDeadlinePicker({ value, onChange, disabled = false, i
           : <span key={index} />)}
       </div>
       <div className="tma-deadline-time">
-        <label>Hour <select aria-label="Deadline hour" value={hour}
-          onChange={(e) => setTime(Number(e.target.value), minute)}>
-          {Array.from({ length: 24 }, (_, i) => <option value={i} key={i}>{pad(i)}</option>)}
-        </select></label>
+        <label>Hour <StyledSelect aria-label="Deadline hour" value={hour}
+          onChange={(nextValue) => setTime(Number(nextValue), minute)} options={Array.from({ length: 24 }, (_, i) => ({ value: i, label: pad(i) }))} /></label>
         <span>:</span>
-        <label>Minute <select aria-label="Deadline minute" value={minute}
-          onChange={(e) => setTime(hour, Number(e.target.value))}>
-          {Array.from({ length: 60 }, (_, i) => <option value={i} key={i}>{pad(i)}</option>)}
-        </select></label>
+        <label>Minute <StyledSelect aria-label="Deadline minute" value={minute}
+          onChange={(nextValue) => setTime(hour, Number(nextValue))} options={Array.from({ length: 60 }, (_, i) => ({ value: i, label: pad(i) }))} /></label>
       </div>
       <button type="button" className="tma-deadline-done" onClick={() => setOpened(false)}>Done</button>
     </div>, host)}

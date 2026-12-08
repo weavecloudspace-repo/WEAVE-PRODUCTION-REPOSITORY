@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Plus, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -71,19 +72,11 @@ function SelectField({
       <span className="mb-1.5 block text-sm font-semibold text-text-soft">
         {label}
       </span>
-      <select
-        className="input-base"
+      <StyledSelect aria-label={label}
         value={value}
         onChange={onChange}
         required={required}
-      >
-        <option value="">{placeholder || "Select"}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        options={[{ value: "", label: placeholder || "Select" }, ...options.map((option) => ({ value: option.value, label: option.label }))]} />
       {error ? (
         <span className="mt-1 block text-xs text-error">{error}</span>
       ) : null}
@@ -413,8 +406,8 @@ function StudentCreatePage() {
                       label: titleCase(value),
                     }))}
                     error={fieldErrors.gender}
-                    onChange={(event) =>
-                      updateField("gender", event.target.value)
+                    onChange={(nextValue) =>
+                      updateField("gender", nextValue)
                     }
                   />
                   <Input
@@ -453,8 +446,8 @@ function StudentCreatePage() {
                     placeholder="Select level"
                     required
                     error={fieldErrors.academic_level_id}
-                    onChange={(event) => {
-                      updateField("academic_level_id", event.target.value);
+                    onChange={(nextValue) => {
+                      updateField("academic_level_id", nextValue);
                       updateField("class_id", "");
                     }}
                   />
@@ -464,8 +457,8 @@ function StudentCreatePage() {
                     options={classOptions}
                     placeholder="Leave unassigned"
                     error={fieldErrors.class_id}
-                    onChange={(event) =>
-                      updateField("class_id", event.target.value)
+                    onChange={(nextValue) =>
+                      updateField("class_id", nextValue)
                     }
                   />
                 </div>
@@ -517,11 +510,11 @@ function StudentCreatePage() {
                           value,
                           label: titleCase(value),
                         }))}
-                        onChange={(event) =>
+                        onChange={(nextValue) =>
                           updateParent(
                             index,
                             "relationship_type",
-                            event.target.value,
+                            nextValue,
                           )
                         }
                       />

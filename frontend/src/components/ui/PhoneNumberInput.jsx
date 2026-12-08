@@ -1,3 +1,4 @@
+import StyledSelect from "./StyledSelect";
 import { useMemo, useState } from "react";
 
 const COUNTRY_CODE_OPTIONS = [
@@ -87,8 +88,7 @@ function PhoneNumberInput({
     });
   };
 
-  const handleCountryCodeChange = (event) => {
-    const nextCountryCode = event.target.value;
+  const handleCountryCodeChange = (nextCountryCode) => {
     setCountryCode(nextCountryCode);
     emitChange(nextCountryCode, localNumber);
   };
@@ -121,18 +121,14 @@ function PhoneNumberInput({
             {defaultCountryCode}
           </span>
         ) : (
-          <select
+          <StyledSelect
             aria-label={`${label || name} country code`}
             value={effectiveCountryCode}
             onChange={handleCountryCodeChange}
-            className="w-28 shrink-0 border-r border-border bg-surface-raised px-3 py-2.5 text-sm text-text outline-none"
-          >
-            {COUNTRY_CODE_OPTIONS.map((option) => (
-              <option key={option.code} value={option.code}>
-                {option.code} {option.label}
-              </option>
-            ))}
-          </select>
+            className="w-28 shrink-0"
+            buttonClassName="h-full gap-1 rounded-none border-y-0 border-l-0 border-r-border bg-surface-raised px-2.5 focus:ring-inset"
+            disabled={props.disabled}
+            options={COUNTRY_CODE_OPTIONS.map((option) => ({ value: option.code, label: option.code + " " + option.label }))} />
         )}
         <input
           {...props}
@@ -142,7 +138,7 @@ function PhoneNumberInput({
           value={localNumber}
           onChange={handleLocalNumberChange}
           placeholder={placeholder}
-          className="min-w-0 flex-1 bg-transparent px-4 py-2.5 text-base text-text outline-none placeholder:text-text-muted disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+          className="min-w-0 flex-1 rounded-none border-0 bg-transparent px-4 py-2.5 text-base text-text outline-none placeholder:text-text-muted disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
         />
       </div>
       {errorMessage && <p className="mt-1 text-sm text-error">{errorMessage}</p>}

@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useCallback, useEffect, useState } from "react";
 import { Activity } from "lucide-react";
 import {
@@ -163,18 +164,11 @@ function SuperadminTenantUsagePage() {
          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
             <div>
                <h2 className="text-sm font-semibold text-text uppercase tracking-wider">Select Tenant</h2>
-               <select
-                 className="input-base mt-1.5 w-full min-w-0 py-2 text-sm font-medium sm:min-w-[260px]"
+               <StyledSelect aria-label="School"
+                 buttonClassName="mt-1.5 w-full min-w-0 py-2 text-sm font-medium sm:min-w-[260px]"
                  value={selectedTenantId}
-                 onChange={(event) => setSelectedTenantId(event.target.value)}
-               >
-                 <option value="">Select a tenant to view limits...</option>
-                 {tenants.map((tenant) => (
-                   <option key={tenant.id} value={tenant.id}>
-                     {tenant.school_name || tenant.email || tenant.id}
-                   </option>
-                 ))}
-               </select>
+                 onChange={(nextValue) => setSelectedTenantId(nextValue)}
+                 options={[{ value: "", label: "Select a tenant to view limits..." }, ...tenants.map((tenant) => ({ value: tenant.id, label: tenant.school_name || tenant.email || tenant.id }))]} />
             </div>
          </div>
          {tenantUsage && !isUsageLoading && (

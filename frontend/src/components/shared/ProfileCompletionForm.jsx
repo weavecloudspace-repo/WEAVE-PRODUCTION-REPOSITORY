@@ -1,3 +1,4 @@
+import StyledSelect from "../ui/StyledSelect";
 import { Camera, ImageOff } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../../hooks/useToast";
@@ -203,19 +204,12 @@ function EditableField({ field, value, error, onChange }) {
         <label className="mb-1.5 block text-sm font-medium text-text-soft">
           {field.label}
         </label>
-        <select
+        <StyledSelect aria-label={field.label}
           value={value ?? ""}
-          onChange={(event) => onChange(field.name, event.target.value)}
+          onChange={(nextValue) => onChange(field.name, nextValue)}
           className="input-base"
           required={field.required}
-        >
-          <option value="">Select an option</option>
-          {(field.options || []).map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          options={[{ value: "", label: "Select an option" }, ...(field.options || []).map((option) => ({ value: option.value, label: option.label }))]} />
         {error && (
           <p className="mt-1.5 text-xs font-medium text-error">{error}</p>
         )}
