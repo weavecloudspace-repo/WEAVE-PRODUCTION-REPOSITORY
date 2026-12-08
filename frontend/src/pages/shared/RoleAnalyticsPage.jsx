@@ -400,7 +400,7 @@ export default function RoleAnalyticsPage({ role = "admin" }) {
     || getTrendInsight(chartData(charts, copy.trendKey), copy.insightLabel);
 
   if (!analytics && !error) {
-    return <DashboardLayout role={role} title={copy.title} description={copy.description}><LoadingState label="Loading analytics..." /></DashboardLayout>;
+    return <DashboardLayout role={role} title={copy.title} description={copy.description}><LoadingState label="Loading analytics..." startup /></DashboardLayout>;
   }
 
   return (

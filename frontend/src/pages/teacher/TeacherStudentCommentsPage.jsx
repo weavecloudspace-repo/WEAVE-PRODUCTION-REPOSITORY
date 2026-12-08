@@ -348,7 +348,7 @@ function TeacherStudentCommentsPage() {
   if (loading) {
     return (
       <DashboardLayout role="teacher" title="Broadsheet">
-        <LoadingState label="Loading comment workspace..." />
+        <LoadingState label="Loading comment workspace..." startup />
       </DashboardLayout>
     );
   }

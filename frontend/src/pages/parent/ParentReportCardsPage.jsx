@@ -87,7 +87,7 @@ function ParentReportCardsPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="parent" title="Report Cards">
-        <LoadingState label="Loading report cards..." />
+        <LoadingState label="Loading report cards..." startup />
       </DashboardLayout>
     );
   }

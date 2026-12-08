@@ -134,7 +134,7 @@ function SuperadminDashboardPage() {
   if (isLoading && !analytics && !error) {
     return (
       <DashboardLayout role="superadmin" title="Dashboard">
-        <LoadingState label="Loading dashboard data..." />
+        <LoadingState label="Loading dashboard data..." startup />
       </DashboardLayout>
     );
   }

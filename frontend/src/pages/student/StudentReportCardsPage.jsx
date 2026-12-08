@@ -61,7 +61,7 @@ function StudentReportCardsPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="student" title="Report Cards">
-        <LoadingState label="Loading report cards..." />
+        <LoadingState label="Loading report cards..." startup />
       </DashboardLayout>
     );
   }

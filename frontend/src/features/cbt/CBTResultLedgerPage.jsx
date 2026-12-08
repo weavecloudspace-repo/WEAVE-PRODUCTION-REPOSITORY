@@ -660,7 +660,7 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
     : null;
 
   if (!initialLoadComplete) {
-    return <LoadingState label="Loading dashboard..." />;
+    return <LoadingState label="Loading dashboard..." startup />;
   }
 
   return (

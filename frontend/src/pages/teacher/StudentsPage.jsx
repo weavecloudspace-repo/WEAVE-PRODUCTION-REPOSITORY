@@ -194,7 +194,7 @@ function StudentsPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="teacher" title="Teaching Rosters">
-        <LoadingState label="Loading rosters..." />
+        <LoadingState label="Loading rosters..." startup />
       </DashboardLayout>
     );
   }

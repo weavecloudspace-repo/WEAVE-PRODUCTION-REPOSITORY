@@ -263,7 +263,7 @@ function StudentSlipsPage() {
   if (loading) {
     return (
       <DashboardLayout role="admin" title="Student Access Slips" description="Search and print credentials created by this bulk import.">
-        <LoadingState label="Loading student slips..." />
+        <LoadingState label="Loading student slips..." startup />
       </DashboardLayout>
     );
   }

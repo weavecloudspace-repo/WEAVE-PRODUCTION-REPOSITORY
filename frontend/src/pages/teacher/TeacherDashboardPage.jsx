@@ -119,7 +119,7 @@ function TeacherDashboardPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="teacher" title={`${firstName}'s Workspace`}>
-        <LoadingState label="Loading teacher dashboard..." />
+        <LoadingState label="Loading teacher dashboard..." startup />
       </DashboardLayout>
     );
   }

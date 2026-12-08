@@ -302,7 +302,7 @@ function StudentDashboardPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="student" title={`${firstName}'s Portal`}>
-        <LoadingState label="Loading student dashboard..." />
+        <LoadingState label="Loading student dashboard..." startup />
       </DashboardLayout>
     );
   }

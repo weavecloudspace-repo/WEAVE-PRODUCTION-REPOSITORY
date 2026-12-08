@@ -182,7 +182,7 @@ function StudentSubjectsPage() {
   if (isLoading)
     return (
       <DashboardLayout role="student" title="Subjects">
-        <LoadingState label="Loading subjects..." />
+        <LoadingState label="Loading subjects..." startup />
       </DashboardLayout>
     );
 

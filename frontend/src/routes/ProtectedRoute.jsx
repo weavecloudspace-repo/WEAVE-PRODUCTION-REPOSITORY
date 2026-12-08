@@ -26,7 +26,7 @@ const isRetryableBootstrapError = (error) => {
 function RestoringSessionScreen() {
   return (
     <main className="flex min-h-[100dvh] items-center justify-center bg-background px-6">
-      <LoadingState label="Loading dashboard..." />
+      <LoadingState label="Loading dashboard..." startup />
     </main>
   );
 }

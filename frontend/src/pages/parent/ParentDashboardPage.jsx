@@ -134,7 +134,7 @@ function ParentDashboardPage() {
   if (isLoading || childAcademicsLoading) {
     return (
       <DashboardLayout role="parent" title={`${firstName}'s Portal`}>
-        <LoadingState label="Loading parent dashboard..." />
+        <LoadingState label="Loading parent dashboard..." startup />
       </DashboardLayout>
     );
   }
