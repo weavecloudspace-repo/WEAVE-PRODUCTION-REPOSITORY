@@ -268,7 +268,7 @@ export default function AIUsagePage({ role }) {
         </div>
         {admin ? <>
           <label className="ai-usage-search"><Search size={16} aria-hidden="true" />
-            <input type="search" aria-label="Search staff AI credits" placeholder="Search staff by name or email"
+            <input type="search" data-field-inset aria-label="Search staff AI credits" placeholder="Search staff by name or email"
               value={staffSearch} onChange={(event) => { setStaffPage(0); setStaffSearch(event.target.value); }} />
           </label>
           <div className="ai-usage-table-wrap"><table className="ai-usage-table"><thead><tr>
@@ -319,7 +319,7 @@ export default function AIUsagePage({ role }) {
       <div className="ai-usage-panel-heading"><div><h2>Teacher credit requests</h2>
         <p>Review requests before transferring credits from your reserve.</p></div></div>
       <label className="ai-usage-search"><Search size={16} aria-hidden="true" />
-        <input type="search" aria-label="Search teacher credit requests" placeholder="Search requests by teacher or email"
+        <input type="search" data-field-inset aria-label="Search teacher credit requests" placeholder="Search requests by teacher or email"
           value={requestSearch} onChange={(event) => { setRequestPage(0); setRequestSearch(event.target.value); }} />
       </label>
       <div className="ai-usage-table-wrap"><table className="ai-usage-table"><thead>

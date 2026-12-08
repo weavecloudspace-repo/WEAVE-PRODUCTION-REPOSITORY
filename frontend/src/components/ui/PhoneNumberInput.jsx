@@ -134,6 +134,7 @@ function PhoneNumberInput({
           {...props}
           name={name}
           type="tel"
+          data-field-inset
           inputMode="numeric"
           value={localNumber}
           onChange={handleLocalNumberChange}

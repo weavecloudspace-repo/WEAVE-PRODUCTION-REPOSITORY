@@ -188,6 +188,7 @@ export default function TmaAIComposer({
       <div className="tma-ai-bottom">
         <form className="tma-ai-prompt" onSubmit={generate}>
           <textarea
+            data-field-inset
             ref={composer}
             aria-label="Describe questions to generate"
             placeholder="e.g. Questions on cell structures with everyday examples…"

@@ -130,11 +130,12 @@ function WorkspaceSearch({ role }) {
 
   return (
     <div className="relative hidden w-full max-w-lg md:block">
-      <div className="flex items-center gap-3 rounded-2xl border border-border bg-surface px-3.5 py-2.5 shadow-sm">
+      <div className="flex items-center gap-3 rounded-2xl border border-border bg-surface px-3.5 py-2.5 shadow-sm focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
         <Search className="h-4 w-4 shrink-0 text-text-faint" />
         <input
           ref={inputRef}
           type="search"
+          data-field-inset
           aria-label="Search workspace"
           placeholder={placeholderByRole[searchRole] || placeholderByRole.admin}
           value={query}

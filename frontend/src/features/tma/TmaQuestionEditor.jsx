@@ -174,6 +174,7 @@ export function TextField({
   );
   const textarea = (
     <textarea
+      data-field-inset
       ref={input}
       aria-label={label}
       rows={rows}
