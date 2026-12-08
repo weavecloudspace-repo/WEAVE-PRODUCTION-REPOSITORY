@@ -14,7 +14,7 @@ test("admin Broadsheet opens as a dedicated protected page and past readiness li
   assert.match(nav, /label: "Broadsheet", to: "\/admin\/academic\/results\/broadsheet"/);
   assert.match(routes, /results\/broadsheet" element=\{protectedWorkflow\(<AdminStudentBroadsheetPage/);
   assert.match(results, /label: "Student Broadsheet", to: "\/admin\/academic\/results\/broadsheet"/);
-  assert.match(legacy, /"ready"\)[\s\S]*?<Navigate to=\{`\/admin\/academic\/results\/broadsheet/);
+  assert.match(legacy, /"ready"\)[\s\S]*?<DashboardStartupNavigate to=\{`\/admin\/academic\/results\/broadsheet/);
 });
 
 test("both roles share the result drawer, but keep their separate result and passport routes", async () => {

@@ -44,6 +44,7 @@ function render({
     useState: () => [state[cursor++], () => {}],
     useRef: () => ({ current: null }),
     useEffect: () => {},
+    useDashboardStartupPending: () => false,
     Link,
     PageBackAction,
     Button: ({ children }) => React.createElement("button", null, children),
