@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { beginAcademicSubmission, endAcademicSubmission, finishAcademicCreation } from "./academicSubmission";
 import { CalendarDays } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -102,6 +103,8 @@ function AcademicPeriodsWorkspace({
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const [cancelClosureReason, setCancelClosureReason] = useState("");
   const [termPlanPrompt, setTermPlanPrompt] = useState(null);
+  const [initialPeriodPending, setInitialPeriodPending] = useState(true);
+  useDashboardStartupPending(initialPeriodPending, "Loading academic periods...");
 
   const load = useCallback(async () => {
     try {
@@ -144,6 +147,8 @@ function AcademicPeriodsWorkspace({
             : "Could not load academic terms.",
         ),
       );
+    } finally {
+      setInitialPeriodPending(false);
     }
   }, [isSessions, onContextChange, showError, guided, setupSessionName, setupRecordId]);
 

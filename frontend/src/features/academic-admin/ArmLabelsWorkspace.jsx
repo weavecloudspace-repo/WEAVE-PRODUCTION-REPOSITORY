@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { beginAcademicSubmission, endAcademicSubmission, finishAcademicCreation } from "./academicSubmission";
 import { Tags } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -28,6 +29,7 @@ function ArmLabelsWorkspace({ activeTab = "overview" }) {
   const [editing, setEditing] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading arm labels...");
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
 

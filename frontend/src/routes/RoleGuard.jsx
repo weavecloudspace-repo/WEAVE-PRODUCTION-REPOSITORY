@@ -1,4 +1,5 @@
-import { Navigate, Outlet } from "react-router-dom";
+import { Outlet } from "react-router-dom";
+import DashboardStartupNavigate from "../components/layout/DashboardStartupNavigate";
 import { authSession } from "../services/api";
 import { getStoredTokenPayload } from "../utils/auth";
 
@@ -16,7 +17,7 @@ function RoleGuard({ allowedRoles = [] }) {
   const normalizedRoles = allowedRoles.map((role) => role.toLowerCase());
 
   if (!payload) {
-    return <Navigate to="/login" replace />;
+    return <DashboardStartupNavigate to="/login" replace />;
   }
 
   if (!normalizedRoles.includes(userRole)) {
@@ -24,10 +25,10 @@ function RoleGuard({ allowedRoles = [] }) {
 
     if (!safeRedirect) {
       authSession.clear();
-      return <Navigate to="/login" replace />;
+      return <DashboardStartupNavigate to="/login" replace />;
     }
 
-    return <Navigate to={safeRedirect} replace />;
+    return <DashboardStartupNavigate to={safeRedirect} replace />;
   }
 
   return <Outlet />;

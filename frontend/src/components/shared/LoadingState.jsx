@@ -1,10 +1,8 @@
-import { useContext } from "react";
-
-import { DashboardStartupContext } from "../layout/dashboardStartupContext";
+import { useDashboardStartupPending } from "../layout/dashboardStartupContext";
 
 function LoadingState({ label = "Loading...", fullPage = false, startup = false }) {
-  const dashboardStarting = useContext(DashboardStartupContext);
-  if (startup && dashboardStarting) return <span hidden data-dashboard-startup-pending="" />;
+  const dashboardStarting = useDashboardStartupPending(startup);
+  if (startup && dashboardStarting) return null;
 
   return (
     <div

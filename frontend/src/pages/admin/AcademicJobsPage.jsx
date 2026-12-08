@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ArrowLeft, Layers, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -68,6 +69,7 @@ export default function AcademicJobsPage({ category, canRetry = retryAllowed }) 
   const [selected, setSelected] = useState(null);
   const [detailIssue, setDetailIssue] = useState(null);
   const [error, setError] = useState("");
+  useDashboardStartupPending(!list && !error, "Loading jobs...");
   const [retrying, setRetrying] = useState("");
   const [retryIssue, setRetryIssue] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);

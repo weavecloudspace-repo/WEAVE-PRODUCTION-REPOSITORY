@@ -50,7 +50,7 @@ export const membershipService = {
     );
   },
 
-  async listMemberships(role) {
+  async listMemberships(role, requestOptions) {
     const normalizedRole = normalizeRole(role);
     const endpoint = MEMBERSHIP_ENDPOINTS[normalizedRole];
     if (!endpoint) return { items: [], total: 0 };
@@ -62,7 +62,7 @@ export const membershipService = {
         membership,
       ]),
     );
-    const response = await api.get(endpoint);
+    const response = await api.get(endpoint, requestOptions);
     const items = asItems(response).map((membership) => {
       const membershipId = String(getMembershipId(membership) || "");
       return normalizeMembership(membership, storedById.get(membershipId));

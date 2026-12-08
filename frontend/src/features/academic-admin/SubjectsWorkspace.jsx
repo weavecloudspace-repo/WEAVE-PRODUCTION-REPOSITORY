@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { beginAcademicSubmission, endAcademicSubmission, finishAcademicCreation } from "./academicSubmission";
 import { BookOpen, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -65,6 +66,7 @@ function SubjectsWorkspace({ activeTab = "overview" }) {
   const [saving, setSaving] = useState("");
   const [confirmation, setConfirmation] = useState(null);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading subjects...");
 
   const load = useCallback(async () => {
     setLoading(true);

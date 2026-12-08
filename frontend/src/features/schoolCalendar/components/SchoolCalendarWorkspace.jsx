@@ -525,7 +525,7 @@ function SchoolCalendarWorkspace({
     ).then(() => setEditingDay(null));
   };
 
-  if (loading) return <LoadingState label="Loading school calendar..." />;
+  if (loading) return <LoadingState label="Loading school calendar..." startup />;
 
   const busy = Boolean(saving);
 

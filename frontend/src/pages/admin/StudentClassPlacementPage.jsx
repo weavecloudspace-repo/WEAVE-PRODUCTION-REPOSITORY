@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -69,6 +70,7 @@ function StudentClassPlacementPage() {
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading placement setup...");
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState("");
 

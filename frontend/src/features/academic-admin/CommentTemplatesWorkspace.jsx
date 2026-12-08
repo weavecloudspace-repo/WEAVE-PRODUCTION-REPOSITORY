@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { Archive, CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -24,6 +25,7 @@ function CommentTemplatesWorkspace({ activeTab }) {
   const { showSuccess, showError } = useToast();
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading comment templates...");
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState(null);
 

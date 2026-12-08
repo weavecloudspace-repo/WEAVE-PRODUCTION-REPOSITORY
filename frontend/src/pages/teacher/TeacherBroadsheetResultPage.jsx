@@ -15,7 +15,7 @@ import BroadsheetStudentPortrait from "./BroadsheetStudentPortrait";
 
 const termLabels = { first_term: "First term", second_term: "Second term", third_term: "Third term" };
 
-function BroadsheetResultContent({ role, studentId, classId, sessionId, termId }) {
+function BroadsheetResultContent({ role, studentId, classId, sessionId, termId, startup = false }) {
   const requestKey = JSON.stringify([role, studentId, classId, sessionId, termId]);
   const [loaded, setLoaded] = useState(null);
   const result = loaded?.key === requestKey ? loaded.value : null;
@@ -56,7 +56,7 @@ function BroadsheetResultContent({ role, studentId, classId, sessionId, termId }
 
   return (
       <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5">
-        {loading ? <LoadingState label="Loading student result..." /> : null}
+        {loading ? <LoadingState label="Loading student result..." startup={startup} /> : null}
         {error ? <div role="alert" className="rounded-xl border border-error/30 bg-error-soft p-4 text-error">{error}</div> : null}
         {result && !loading && !error ? (
           <>
@@ -128,6 +128,7 @@ export default function TeacherBroadsheetResultPage() {
   return (
     <DashboardLayout role="teacher" title="Student Result" actions={back}>
       <BroadsheetResultContent
+        startup
         role="teacher" studentId={studentId} classId={searchParams.get("class_id")}
         sessionId={searchParams.get("academic_session_id")} termId={searchParams.get("academic_term_id")}
       />

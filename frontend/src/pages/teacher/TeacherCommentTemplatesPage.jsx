@@ -184,7 +184,7 @@ function TeacherCommentTemplatesPage() {
         </label>
 
         {loading ? (
-          <LoadingState label="Loading personal comments..." />
+          <LoadingState label="Loading personal comments..." startup />
         ) : groups.length === 0 ? (
           <Card className="p-6">
             <EmptyState

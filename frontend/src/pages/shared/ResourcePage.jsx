@@ -413,7 +413,7 @@ function ResourcePage({ config }) {
   const isInitialLoading = isLoading && !hasLoadedOnce && !error;
 
   if (isInitialLoading) {
-    return <LoadingState label={`Loading ${config.pluralLabel.toLowerCase()}...`} fullPage />;
+    return <LoadingState label={`Loading ${config.pluralLabel.toLowerCase()}...`} fullPage startup />;
   }
 
   return (

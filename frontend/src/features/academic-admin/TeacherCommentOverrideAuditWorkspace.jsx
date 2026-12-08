@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { History, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -48,6 +49,7 @@ export default function TeacherCommentOverrideAuditWorkspace({ onContextChange }
   const [search, setSearch] = useState("");
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading override audit filters...");
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   useEffect(() => {

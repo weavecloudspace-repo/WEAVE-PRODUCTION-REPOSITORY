@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 
+import DashboardStartupNavigate from "../components/layout/DashboardStartupNavigate";
 import LoadingState from "../components/shared/LoadingState";
 import { authSession } from "../services/api";
 import { authService } from "../services/auth.service";
@@ -124,7 +125,7 @@ function ProtectedRoute() {
 
   if (!payload) {
     if (authSession.getToken() || authSession.getUser()) return <RestoringSessionScreen />;
-    return <Navigate to="/login" replace state={{ from: location }} />;
+    return <DashboardStartupNavigate to="/login" replace state={{ from: location }} />;
   }
 
   const user = authSession.getUser();
@@ -133,11 +134,11 @@ function ProtectedRoute() {
   const isPasswordResetRoute = location.pathname === "/student/change-password";
 
   if (isStudent && requiresPasswordReset && !isPasswordResetRoute) {
-    return <Navigate to="/student/change-password" replace />;
+    return <DashboardStartupNavigate to="/student/change-password" replace />;
   }
 
   if (isStudent && !requiresPasswordReset && isPasswordResetRoute) {
-    return <Navigate to="/student/dashboard" replace />;
+    return <DashboardStartupNavigate to="/student/dashboard" replace />;
   }
 
   return <Outlet />;

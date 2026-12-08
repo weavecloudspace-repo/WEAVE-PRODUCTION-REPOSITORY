@@ -1,6 +1,7 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import ClassSpecializationWorkspace from "./ClassSpecializationWorkspace";
 import { beginAcademicSubmission, endAcademicSubmission, finishAcademicCreation } from "./academicSubmission";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import Button from "../../components/ui/Button";
@@ -44,6 +45,8 @@ export default function DepartmentsWorkspace({ activeTab = "pool", setupTermId }
   const [saving, setSaving] = useState("");
   const [loadErrors, setLoadErrors] = useState({});
   const [loadStatus, setLoadStatus] = useState({ pool: true, base: true, availability: true });
+  const [settledAvailabilityLevels, setSettledAvailabilityLevels] = useState(null);
+  const availabilityVersion = useRef(0);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const closeEditor = () => {
@@ -101,12 +104,21 @@ export default function DepartmentsWorkspace({ activeTab = "pool", setupTermId }
     );
   }, [categories, levels]);
 
+  // The selected level list is committed before its availability effect starts.
+  // Track that input explicitly so startup cannot complete in that gap.
+  useDashboardStartupPending(
+    loadStatus.pool || loadStatus.base || loadStatus.availability ||
+      Boolean(eligibleLevels.length && settledAvailabilityLevels !== eligibleLevels),
+    "Loading departments and level availability...",
+  );
+
   const levelDepartments = useMemo(
     () => (levelId ? levelDepartmentsByLevel[String(levelId)] || [] : []),
     [levelDepartmentsByLevel, levelId],
   );
 
   const loadLevelDepartments = useCallback(async () => {
+    const version = ++availabilityVersion.current;
     setLoadErrors((current) => ({ ...current, availability: "" }));
     if (!eligibleLevels.length) {
       setLevelDepartmentsByLevel({});
@@ -116,13 +128,19 @@ export default function DepartmentsWorkspace({ activeTab = "pool", setupTermId }
     setLoadStatus((current) => ({ ...current, availability: true }));
     try {
       const rows = items(await departmentService.getLevelAvailability());
+      if (version !== availabilityVersion.current) return;
       const grouped = {};
       rows.forEach((row) => { (grouped[String(row.academic_level_id)] ||= []).push(row); });
       setLevelDepartmentsByLevel(grouped);
     } catch (error) {
-      setLoadErrors((current) => ({ ...current, availability: getErrorMessage(error, "Could not load level department availability.") }));
+      if (version === availabilityVersion.current) {
+        setLoadErrors((current) => ({ ...current, availability: getErrorMessage(error, "Could not load level department availability.") }));
+      }
     } finally {
-      setLoadStatus((current) => ({ ...current, availability: false }));
+      if (version === availabilityVersion.current) {
+        setSettledAvailabilityLevels(eligibleLevels);
+        setLoadStatus((current) => ({ ...current, availability: false }));
+      }
     }
   }, [eligibleLevels]);
 
@@ -139,6 +157,7 @@ export default function DepartmentsWorkspace({ activeTab = "pool", setupTermId }
 
   useEffect(() => {
     loadLevelDepartments();
+    return () => { availabilityVersion.current += 1; };
   }, [loadLevelDepartments]);
 
   useEffect(() => {

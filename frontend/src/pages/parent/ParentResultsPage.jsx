@@ -1,4 +1,5 @@
 import { averageResultMaximum, formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, FileText } from "lucide-react";
 import DashboardLayout from "../../components/layout/DashboardLayout";
@@ -33,6 +34,7 @@ function ParentResultsPage() {
   } = useParentChildren();
   const [childResults, setChildResults] = useState([]);
   const [isLoadingResults, setIsLoadingResults] = useState(false);
+  const [settledAcademicsChildId, setSettledAcademicsChildId] = useState("");
 
   const childAverage = averageScore(childResults);
   const subjectHighlights = bestAndWeakestSubject(childResults);
@@ -67,7 +69,10 @@ function ParentResultsPage() {
         setChildResults([]);
         setLoadError(getErrorMessage(error, "Failed to load child results."));
       } finally {
-        if (mounted) setIsLoadingResults(false);
+        if (mounted) {
+          setSettledAcademicsChildId(selectedChildId);
+          setIsLoadingResults(false);
+        }
       }
     }
 
@@ -77,6 +82,11 @@ function ParentResultsPage() {
       mounted = false;
     };
   }, [selectedChildId, setLoadError]);
+
+  useDashboardStartupPending(
+    isLoading || Boolean(selectedChildId && settledAcademicsChildId !== selectedChildId),
+    "Loading results...",
+  );
 
   if (isLoading) {
     return (

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import EmptyState from "../../components/shared/EmptyState";
 import LoadingState from "../../components/shared/LoadingState";
 import Badge from "../../components/ui/Badge";
@@ -105,6 +106,8 @@ function TeacherStudentCommentsPage() {
   const [termId, setTermId] = useState("");
   const [loading, setLoading] = useState(true);
   const [rosterLoading, setRosterLoading] = useState(false);
+  const [settledTermsSessionId, setSettledTermsSessionId] = useState("");
+  const [settledRosterKey, setSettledRosterKey] = useState("");
   const [editor, setEditor] = useState(null);
   const [readinessStudentId, setReadinessStudentId] = useState(null);
   const [resultStudentId, setResultStudentId] = useState(null);
@@ -113,18 +116,25 @@ function TeacherStudentCommentsPage() {
   const [studentStatus, setStudentStatus] = useState("all");
   const [studentSearch, setStudentSearch] = useState(() => state?.broadsheetSearch || "");
 
+  const startupRosterKey = classId && sessionId && termId && terms.some((item) => item.id === termId)
+    ? new URLSearchParams({ class_id: classId, academic_session_id: sessionId, academic_term_id: termId }).toString()
+    : "";
+  useDashboardStartupPending(
+    loading || Boolean(sessionId && settledTermsSessionId !== sessionId)
+      || Boolean(startupRosterKey && settledRosterKey !== startupRosterKey),
+    "Loading comment workspace...",
+  );
+
   useEffect(() => {
     let active = true;
     Promise.all([
       reportCommentService.getTeacherCommentScope(),
       academicService.listTeacherSessions({ limit: 100 }),
-      reportCommentService.listTeacherTemplates(),
     ])
-      .then(([scopeResponse, sessionResponse, templateResponse]) => {
+      .then(([scopeResponse, sessionResponse]) => {
         if (!active) return;
         setAssignmentScope(scopeResponse);
         setSessions(asItems(sessionResponse));
-        setTemplates(asItems(templateResponse).filter((item) => item.status === "active"));
         const requested = initialScope.current;
         const classes = scopeResponse?.classes || [];
         setClassId(
@@ -152,6 +162,19 @@ function TeacherStudentCommentsPage() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    // Suggestions are only needed when opening the editor and do not block the roster.
+    reportCommentService.listTeacherTemplates()
+      .then((response) => {
+        if (active) setTemplates(asItems(response).filter((item) => item.status === "active"));
+      })
+      .catch((requestError) => {
+        if (active) showError(parseApiError(requestError, "Failed to load comment templates.").message);
+      });
+    return () => { active = false; };
+  }, [showError]);
+
+  useEffect(() => {
     if (!sessionId) {
       setTerms([]);
       setTermId("");
@@ -171,7 +194,10 @@ function TeacherStudentCommentsPage() {
         );
       })
       .catch((requestError) => {
-        if (active) showError(parseApiError(requestError, "Failed to load academic terms.").message);
+        if (active) setError(parseApiError(requestError, "Failed to load academic terms.").message);
+      })
+      .finally(() => {
+        if (active) setSettledTermsSessionId(sessionId);
       });
     return () => {
       active = false;
@@ -191,6 +217,7 @@ function TeacherStudentCommentsPage() {
     const controller = new AbortController();
     rosterRequest.current = controller;
     const scope = { class_id: classId, academic_session_id: sessionId, academic_term_id: termId };
+    const requestKey = new URLSearchParams(scope).toString();
     if (!quiet) setRosterLoading(true);
     setError("");
     try {
@@ -198,14 +225,17 @@ function TeacherStudentCommentsPage() {
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        setRosterData({ key: new URLSearchParams(scope).toString(), rows: asItems(response) });
+        setRosterData({ key: requestKey, rows: asItems(response) });
       }
     } catch (requestError) {
       if (!controller.signal.aborted) {
         setError(parseApiError(requestError, "Failed to load student comment readiness.").message);
       }
     } finally {
-      if (!controller.signal.aborted) setRosterLoading(false);
+      if (!controller.signal.aborted) {
+        setSettledRosterKey(requestKey);
+        setRosterLoading(false);
+      }
     }
   }, [classId, sessionId, termId, terms]);
 

@@ -1223,7 +1223,7 @@ function MembershipDirectoryPage({ role }) {
       </div>
 
       {loading ? (
-        <LoadingState label={`Loading ${role} directory...`} />
+        <LoadingState label={`Loading ${role} directory...`} startup />
       ) : items.length === 0 ? (
         <Card className="p-6">
           <EmptyState

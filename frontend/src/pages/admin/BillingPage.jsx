@@ -152,7 +152,7 @@ function BillingPage() {
         ) : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
 
-        {loading ? <LoadingState label="Loading billing..." /> : null}
+        {loading ? <LoadingState label="Loading billing..." startup /> : null}
 
         {!loading ? (
           <>

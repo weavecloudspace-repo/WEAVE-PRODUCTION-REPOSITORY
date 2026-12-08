@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   ChevronLeft,
   ChevronRight,
@@ -65,6 +66,7 @@ function Review({ role, assignmentId, draftId }) {
   const [draft, setDraft] = useState(null);
   const [assignment, setAssignment] = useState(null);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading browser draft…");
   const [busy, setBusy] = useState(false);
   const [index, setIndex] = useState(0);
   const [editing, setEditing] = useState(false);
