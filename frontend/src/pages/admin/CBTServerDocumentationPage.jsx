@@ -239,7 +239,7 @@ export default function CBTServerDocumentationPage() {
           <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-text-muted" />
           <input ref={searchInput} value={query} onChange={(event) => setQuery(event.target.value)}
             type="search" aria-label="Search CBT documentation" placeholder="Search documentation, CLI commands, setup, pairing..."
-            className="input-base h-12 rounded-2xl pl-12 pr-16 text-sm shadow-sm" />
+            className="input-base h-12 rounded-2xl pl-12 pr-16 shadow-sm" />
           <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded-md border border-border bg-surface-muted px-2 py-1 text-[10px] font-semibold text-text-muted">Ctrl K</span>
         </div>
 

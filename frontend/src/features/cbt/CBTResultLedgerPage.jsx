@@ -808,7 +808,6 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
                         label="Find an exam"
                         id="cbt-ledger-exam-search"
                         type="search"
-                        className="min-h-11 text-sm"
                         placeholder="Subject, component, level or date"
                         maxLength={80}
                         disabled={(isSuperadmin && !tenantId) || filterOptionsLoading}
@@ -866,7 +865,6 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
                   <Input
                     label="Batch reference"
                     type="search"
-                    className="min-h-11 text-sm"
                     value={filters.ingestionReference}
                     onChange={(event) => updateFilter("ingestionReference")(event.target.value)}
                     placeholder="e.g. CBT-2026-000184"
@@ -874,14 +872,12 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
                   <Input
                     label="Imported from"
                     type="date"
-                    className="min-h-11 text-sm"
                     value={filters.createdFrom}
                     onChange={(event) => updateFilter("createdFrom")(event.target.value)}
                   />
                   <Input
                     label="Imported to"
                     type="date"
-                    className="min-h-11 text-sm"
                     value={filters.createdTo}
                     onChange={(event) => updateFilter("createdTo")(event.target.value)}
                   />

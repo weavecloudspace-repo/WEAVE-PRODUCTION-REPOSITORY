@@ -503,7 +503,7 @@ export default function CBTServersPage() {
                     value={searchTerm}
                     onChange={(event) => setSearchTerm(event.target.value)}
                     placeholder="Search servers..."
-                    className="min-h-11 pl-10 text-sm"
+                    className="pl-10"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3 sm:flex">
