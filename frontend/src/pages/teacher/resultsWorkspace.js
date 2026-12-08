@@ -22,7 +22,8 @@ export function currentAcademicContext(sessions, terms) {
   return { session, term };
 }
 
-export function buildManualScores(studentId, components, drafts, result = null) {
+export function editableResultComponents(components, result = null) {
+  if (result && result.status && result.status !== "draft") return [];
   const managed = tmaManagedComponentIds(result);
   return components.filter((component) => {
     if (managed.has(component.id)) return false;
@@ -30,7 +31,24 @@ export function buildManualScores(studentId, components, drafts, result = null) 
     if (!component.is_hybrid) return false;
     const part = (result?.components || []).find((item) => item.assessment_component_id === component.id);
     return hybridCbtState(part) === "split";
-  }).map((component) => {
+  });
+}
+
+function normalizedScore(value) {
+  return value === "" || value == null ? null : Number(value);
+}
+
+export function hasUnsavedResultScores(studentId, components, drafts, result = null) {
+  return editableResultComponents(components, result).some((component) => {
+    const part = (result?.components || []).find((item) => item.assessment_component_id === component.id);
+    const stored = component.is_hybrid ? part?.theory_score : part?.score;
+    const raw = drafts[`${studentId}:${component.id}`] ?? stored;
+    return normalizedScore(raw) !== normalizedScore(stored);
+  });
+}
+
+export function buildManualScores(studentId, components, drafts, result = null) {
+  return editableResultComponents(components, result).map((component) => {
     const raw = drafts[`${studentId}:${component.id}`];
     const score = raw === "" || raw == null ? null : Number(raw);
     const part = (result?.components || []).find((item) => item.assessment_component_id === component.id);

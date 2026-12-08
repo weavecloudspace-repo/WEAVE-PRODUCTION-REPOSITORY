@@ -14,7 +14,7 @@ import { academicService } from "../../services/academicService";
 import { getErrorMessage } from "../../services/api";
 import { isTmaManaged } from "../../utils/tmaManagedScores.js";
 import { hybridCbtState } from "../../utils/hybridCbtState.js";
-import { buildManualScores, currentAcademicContext, loadAllItems, resultReadiness } from "./resultsWorkspace";
+import { buildManualScores, currentAcademicContext, editableResultComponents, hasUnsavedResultScores, loadAllItems, resultReadiness } from "./resultsWorkspace";
 
 const assignmentLabel = (assignment) =>
   `${assignment.subject_name || "Subject"} · ${assignment.class_name || "Class"} ${assignment.class_arm || ""}`.trim();
@@ -150,10 +150,6 @@ function ResultsPage() {
     () => [...(scheme?.components || [])].sort((a, b) => a.position - b.position),
     [scheme],
   );
-  const manualComponents = useMemo(
-    () => components.filter((component) => component.is_examinable === false || component.is_hybrid === true),
-    [components],
-  );
   const selectedAssignment = assignments.find(
     (assignment) => assignment.id === selectedAssignmentId,
   );
@@ -164,6 +160,9 @@ function ResultsPage() {
   }, [students, search]);
   const pageSize = 25;
   const visibleStudents = filteredStudents.slice(page * pageSize, (page + 1) * pageSize);
+  const showActions = visibleStudents.some(
+    (student) => editableResultComponents(components, resultsByStudent[student.id]).length > 0,
+  );
 
   const changeAssignment = (id) => {
     if (id === selectedAssignmentId) return;
@@ -186,8 +185,8 @@ function ResultsPage() {
   };
 
   const saveStudent = async (student) => {
-    if (!selectedAssignment || !session?.id || !term?.id || !manualComponents.length || savingStudentId || rosterLoading) return;
-    if (resultsByStudent[student.id] && resultsByStudent[student.id].status !== "draft") return;
+    if (!selectedAssignment || !session?.id || !term?.id || savingStudentId || rosterLoading) return;
+    if (!hasUnsavedResultScores(student.id, components, draftScores, resultsByStudent[student.id])) return;
 
     setSavingStudentId(student.id);
     try {
@@ -314,20 +313,18 @@ function ResultsPage() {
         );
       },
     },
-    {
+    ...(showActions ? [{
       key: "actions",
       label: "Action",
       render: (student) => {
         const result = resultsByStudent[student.id];
-        const locked = Boolean(result && result.status !== "draft");
-        return locked || !manualComponents.length ? (
-          <span className="text-xs text-text-muted">{locked ? "Read only" : "CBT managed"}</span>
-        ) : (
+        if (!editableResultComponents(components, result).length) return null;
+        return (
           <Button
             size="sm"
             variant="outline"
             className="whitespace-nowrap"
-            disabled={Boolean(savingStudentId)}
+            disabled={Boolean(savingStudentId) || !hasUnsavedResultScores(student.id, components, draftScores, result)}
             aria-label={`Save scores for ${studentName(student)}`}
             onClick={() => saveStudent(student)}
           >
@@ -336,7 +333,7 @@ function ResultsPage() {
           </Button>
         );
       },
-    },
+    }] : []),
   ];
 
   if (loading) {
@@ -424,7 +421,7 @@ function ResultsPage() {
             <Table columns={columns} rows={visibleStudents} emptyText="No students match your search." />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-text-muted">
-                {manualComponents.length ? "Save each student's manual scores. CBT scores are read only." : "All scores are managed by CBT or an administrator."}
+                {showActions ? "Save changes to teacher-managed scores. Automatically graded scores are read only." : "No teacher-editable scores are available on this page."}
               </p>
               {filteredStudents.length > pageSize ? (
                 <div className="flex items-center gap-3">
