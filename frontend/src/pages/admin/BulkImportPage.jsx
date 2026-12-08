@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -1134,22 +1135,16 @@ function BulkImportPage() {
             aria-label="Search import filenames"
           />
         </label>
-        <select
+        <StyledSelect
           value={historyStatus}
-          onChange={(event) => {
-            const request = getStatusChangeHistoryRequest(event.target.value);
+          onChange={(nextValue) => {
+            const request = getStatusChangeHistoryRequest(nextValue);
             setHistoryStatus(request.status);
             setHistorySkip(request.skip);
           }}
           className="input-base"
           aria-label="Filter import status"
-        >
-          {historyStatusOptions.map((option) => (
-            <option key={option.value || "all"} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          options={historyStatusOptions.map((option) => ({ value: option.value, label: option.label }))} />
       </div>
       {historyLoading && (
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-surface-muted/40 p-3 text-sm text-text-muted">

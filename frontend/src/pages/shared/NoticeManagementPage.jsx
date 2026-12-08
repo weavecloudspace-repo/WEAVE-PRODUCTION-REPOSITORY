@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Archive, Megaphone, Send, XCircle } from "lucide-react";
 
@@ -254,89 +255,52 @@ export default function NoticeManagementPage({ mode = "tenant-admin" }) {
           </label>
           <label className="block text-sm font-semibold text-text-soft">
             <span className="mb-1.5 block">Audience</span>
-            <select
-              className="input-base"
+            <StyledSelect aria-label="Audience"
               value={form.audienceType}
-              onChange={(event) => changeAudience(event.target.value)}
-            >
-              {audienceOptions.map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
+              onChange={(nextValue) => changeAudience(nextValue)}
+              options={audienceOptions.map(([value, label]) => ({ value, label }))} />
           </label>
           {needsActor ? (
             <label className="block text-sm font-semibold text-text-soft">
               <span className="mb-1.5 block">Recipient</span>
-              <select
-                className="input-base"
+              <StyledSelect aria-label="Recipient"
                 value={form.actorId}
-                onChange={(event) => update("actorId", event.target.value)}
-              >
-                <option value="">Choose recipient</option>
-                {actorOptions.map((item) => (
-                  <option key={`${item.actor_type}:${item.actor_id}`} value={item.actor_id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(nextValue) => update("actorId", nextValue)}
+                options={[{ value: "", label: "Choose recipient" }, ...actorOptions.map((item) => ({ value: item.actor_id, label: item.label }))]} />
             </label>
           ) : null}
           {needsClass ? (
             <label className="block text-sm font-semibold text-text-soft">
               <span className="mb-1.5 block">Class</span>
-              <select
-                className="input-base"
+              <StyledSelect aria-label="Class"
                 value={form.classId}
-                onChange={(event) => update("classId", event.target.value)}
-              >
-                <option value="">Choose class</option>
-                {classes.map((item) => (
-                  <option key={item.id} value={item.id}>{classLabel(item)}</option>
-                ))}
-              </select>
+                onChange={(nextValue) => update("classId", nextValue)}
+                options={[{ value: "", label: "Choose class" }, ...classes.map((item) => ({ value: item.id, label: classLabel(item) }))]} />
             </label>
           ) : null}
           {needsTenant ? (
             <label className="block text-sm font-semibold text-text-soft">
               <span className="mb-1.5 block">School</span>
-              <select
-                className="input-base"
+              <StyledSelect aria-label="School"
                 value={form.tenantId}
-                onChange={(event) => update("tenantId", event.target.value)}
-              >
-                <option value="">Choose school</option>
-                {tenants.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.school_name || item.name || item.email}
-                  </option>
-                ))}
-              </select>
+                onChange={(nextValue) => update("tenantId", nextValue)}
+                options={[{ value: "", label: "Choose school" }, ...tenants.map((item) => ({ value: item.id, label: item.school_name || item.name || item.email }))]} />
             </label>
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm font-semibold text-text-soft">
               <span className="mb-1.5 block">Category</span>
-              <select
-                className="input-base"
+              <StyledSelect aria-label="Category"
                 value={form.category}
-                onChange={(event) => update("category", event.target.value)}
-              >
-                {["general", "academic", "attendance", "event", "finance", "emergency", "system"].map((item) => (
-                  <option key={item} value={item}>{item}</option>
-                ))}
-              </select>
+                onChange={(nextValue) => update("category", nextValue)}
+                options={["general", "academic", "attendance", "event", "finance", "emergency", "system"].map((item) => ({ value: item, label: item }))} />
             </label>
             <label className="block text-sm font-semibold text-text-soft">
               <span className="mb-1.5 block">Priority</span>
-              <select
-                className="input-base"
+              <StyledSelect aria-label="Priority"
                 value={form.priority}
-                onChange={(event) => update("priority", event.target.value)}
-              >
-                {["low", "normal", "high", "urgent"].map((item) => (
-                  <option key={item} value={item}>{item}</option>
-                ))}
-              </select>
+                onChange={(nextValue) => update("priority", nextValue)}
+                options={["low", "normal", "high", "urgent"].map((item) => ({ value: item, label: item }))} />
             </label>
           </div>
           <label className="flex items-center gap-2 text-sm font-semibold text-text-soft">

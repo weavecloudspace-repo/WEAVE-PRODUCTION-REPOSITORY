@@ -35,11 +35,11 @@ function useMobileViewport() {
     const query = window.matchMedia("(max-width: 767px)");
     const update = () => setMobile(query.matches);
     update();
-    query.addEventListener?.("change", update);
-    query.addListener?.(update);
+    if (query.addEventListener) query.addEventListener("change", update);
+    else query.addListener?.(update);
     return () => {
-      query.removeEventListener?.("change", update);
-      query.removeListener?.(update);
+      if (query.removeEventListener) query.removeEventListener("change", update);
+      else query.removeListener?.(update);
     };
   }, []);
 
@@ -47,6 +47,7 @@ function useMobileViewport() {
 }
 
 function SearchableSelect({
+  id: fieldId,
   label,
   ariaLabel,
   value = "",
@@ -57,6 +58,7 @@ function SearchableSelect({
   emptyMessage = "No matching options",
   disabled = false,
   required = false,
+  validateRequired = false,
   searchable = true,
   clearable = false,
   error,
@@ -72,6 +74,9 @@ function SearchableSelect({
   const panelRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const openingDirection = useRef(1);
+  const typed = useRef({ text: "", time: 0 });
   const mobile = useMobileViewport();
   const { host, isModalHost, placement } = useFloatingMenu({
     anchorRef: triggerRef, panelRef, open, matchAnchor: true, maxHeight: 320,
@@ -88,6 +93,15 @@ function SearchableSelect({
     return options.filter((option) => optionText(option).includes(normalizedQuery));
   }, [options, query]);
 
+  const missingValue = required && (!selected || selected.disabled || !normalizedValue);
+  const feedback = error || (invalid && missingValue ? "Please select an option." : null);
+  const accessibleName = ariaLabel || label || (!fieldId ? placeholder : undefined);
+  const enabledOptions = () => Array.from(panelRef.current?.querySelectorAll('[role="option"]:not(:disabled)') || []);
+
+  useEffect(() => {
+    if (disabled && open) setOpen(false);
+  }, [disabled, open]);
+
   useEffect(() => {
     if (!open) {
       setQuery("");
@@ -96,17 +110,12 @@ function SearchableSelect({
 
     if (!host) return undefined;
     const frame = window.requestAnimationFrame(() => {
-      const target = searchRef.current || panelRef.current?.querySelector('[role="option"]:not(:disabled)');
+      const list = Array.from(panelRef.current?.querySelectorAll('[role="option"]:not(:disabled)') || []);
+      const target = searchRef.current || list.find((option) => option.getAttribute("aria-selected") === "true")
+        || list.at(openingDirection.current < 0 ? -1 : 0) || panelRef.current;
       target?.focus({ preventScroll: true });
+      if (target?.getAttribute("role") === "option") target.scrollIntoView({ block: "nearest" });
     });
-    const closeOnEscape = (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus({ preventScroll: true });
-      }
-    };
     const closeOnOutsideClick = (event) => {
       if (mobile) return;
       const scrollContainer = containerRef.current?.closest("[data-modal-scroll-container]");
@@ -114,18 +123,61 @@ function SearchableSelect({
       if (!containerRef.current?.contains(event.target) && !panelRef.current?.contains(event.target)) setOpen(false);
     };
 
-    document.addEventListener("keydown", closeOnEscape);
     document.addEventListener("pointerdown", closeOnOutsideClick);
     return () => {
       window.cancelAnimationFrame(frame);
-      document.removeEventListener("keydown", closeOnEscape);
       document.removeEventListener("pointerdown", closeOnOutsideClick);
     };
   }, [host, mobile, open, searchable]);
 
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  const handlePanelKeys = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key === "Tab") {
+      // A portaled option is not beside its field in DOM order. Restore the
+      // trigger before the browser's native tab action advances to a field.
+      close();
+      return;
+    }
+    const options = enabledOptions();
+    if (!options.length) return;
+    const current = options.indexOf(document.activeElement);
+    let next;
+    if (event.key === "ArrowDown") next = options[Math.min(current + 1, options.length - 1)];
+    if (event.key === "ArrowUp") next = options[current < 0 ? options.length - 1 : Math.max(current - 1, 0)];
+    if (event.target !== searchRef.current) {
+      if (event.key === "Home") next = options[0];
+      if (event.key === "End") next = options.at(-1);
+      if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        const now = Date.now();
+        const key = event.key.toLocaleLowerCase();
+        const prefix = (now - typed.current.time > 600 ? "" : typed.current.text) + key;
+        typed.current = { text: prefix, time: now };
+        const items = [...options.slice(current + 1), ...options.slice(0, current + 1)];
+        const match = (text) => items.find((option) => option.textContent.trim().toLocaleLowerCase().startsWith(text));
+        next = match(prefix) || (prefix.length > 1 && prefix.split("").every((char) => char === key) ? match(key) : undefined);
+      }
+    }
+    if (next) {
+      event.preventDefault();
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest" });
+    }
+  };
+
   const selectOption = (option) => {
     if (option.disabled) return;
     onChange?.(String(option.value));
+    setInvalid(false);
     setOpen(false);
     setQuery("");
     triggerRef.current?.focus({ preventScroll: true });
@@ -135,9 +187,9 @@ function SearchableSelect({
     <div
       ref={panelRef}
       data-modal-popover="true"
-      id={`${id}-listbox`}
-      role="listbox"
-      aria-label={ariaLabel || label || placeholder}
+      data-select-panel={`${id}-listbox`}
+      tabIndex={-1}
+      onKeyDown={handlePanelKeys}
       onClick={(event) => event.stopPropagation()}
       style={mobile ? undefined : { ...placement, visibility: placement ? "visible" : "hidden" }}
       className={cn(
@@ -150,8 +202,8 @@ function SearchableSelect({
     >
       <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-3 md:hidden">
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-text">{label || placeholder}</p>
-          <p className="mt-0.5 text-xs text-text-muted">Search and choose one option</p>
+          <p className="truncate text-sm font-semibold text-text">{accessibleName || placeholder}</p>
+          <p className="mt-0.5 text-xs text-text-muted">{searchable ? "Search and choose one option" : "Choose one option"}</p>
         </div>
         <button
           type="button"
@@ -183,7 +235,7 @@ function SearchableSelect({
         </div>
       ) : null}
 
-      <div data-floating-options="true" className="min-h-0 max-h-[52dvh] overflow-y-auto overscroll-contain p-2 md:max-h-64">
+      <div id={`${id}-listbox`} data-floating-options="true" role="listbox" aria-label={accessibleName || placeholder} className="min-h-0 max-h-[52dvh] overflow-y-auto overscroll-contain p-2 md:max-h-64">
         {filteredOptions.length ? (
           filteredOptions.map((option) => {
             const isSelected = String(option.value) === normalizedValue;
@@ -192,11 +244,12 @@ function SearchableSelect({
                 key={String(option.value)}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={isSelected}
                 disabled={option.disabled}
                 onClick={() => selectOption(option)}
                 className={cn(
-                  "flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition",
+                  "flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:-outline-offset-2",
                   isSelected
                     ? "bg-primary-soft text-primary"
                     : "text-text-soft hover:bg-surface-muted hover:text-text",
@@ -218,7 +271,7 @@ function SearchableSelect({
             );
           })
         ) : (
-          <div className="px-3 py-8 text-center">
+          <div role="status" className="px-3 py-8 text-center">
             <Search className="mx-auto h-5 w-5 text-text-faint" />
             <p className="mt-2 text-sm font-medium text-text-muted">{emptyMessage}</p>
           </div>
@@ -247,12 +300,29 @@ function SearchableSelect({
           disabled={disabled}
           ref={triggerRef}
           role="combobox"
-          aria-label={ariaLabel || label}
+          id={fieldId || `${id}-trigger`}
+          aria-label={accessibleName}
           aria-expanded={open}
-          aria-controls={`${id}-listbox`}
+          aria-controls={open ? `${id}-listbox` : undefined}
+          aria-invalid={feedback ? true : undefined}
+          aria-describedby={feedback ? `${id}-error` : helperText ? `${id}-hint` : undefined}
           aria-haspopup="listbox"
           aria-required={required}
-          onClick={() => setOpen((current) => !current)}
+          onClick={() => {
+            openingDirection.current = 1;
+            setOpen((current) => !current);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && open) {
+              event.preventDefault();
+              event.stopPropagation();
+              close();
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              openingDirection.current = event.key === "ArrowDown" ? 1 : -1;
+              setOpen(true);
+            }
+          }}
         >
           <span className="min-w-0 flex-1 truncate">
             {selected?.label || placeholder}
@@ -273,11 +343,32 @@ function SearchableSelect({
         ) : null}
       </div>
 
-      {name ? <input type="hidden" name={name} value={normalizedValue} /> : null}
-      {helperText && !error ? (
-        <span className="mt-1 block text-xs text-text-muted">{helperText}</span>
+      {name && !disabled ? <input type="hidden" name={name} value={normalizedValue} /> : null}
+      {validateRequired && required ? (
+        <input
+          type="text"
+          tabIndex={-1}
+          aria-hidden="true"
+          data-select-validation="true"
+          className="sr-only"
+          required
+          disabled={disabled}
+          value={missingValue ? "" : normalizedValue}
+          onChange={() => {}}
+          onInvalid={(event) => {
+            event.preventDefault();
+            setInvalid(true);
+            const form = event.currentTarget.form;
+            if (!form || Array.from(form.elements).find((field) => field.willValidate && !field.validity.valid) === event.currentTarget) {
+              triggerRef.current?.focus();
+            }
+          }}
+        />
       ) : null}
-      {error ? <span className="mt-1 block text-xs text-error">{error}</span> : null}
+      {helperText && !feedback ? (
+        <span id={`${id}-hint`} className="mt-1 block text-xs text-text-muted">{helperText}</span>
+      ) : null}
+      {feedback ? <span id={`${id}-error`} role="alert" className="mt-1 block text-xs text-error">{feedback}</span> : null}
 
       {open && host
         ? createPortal(
@@ -286,6 +377,8 @@ function SearchableSelect({
                 <button
                   type="button"
                   aria-label="Close options"
+                  tabIndex={-1}
+                  onKeyDown={handlePanelKeys}
                   className={cn("inset-0 z-[110] bg-slate-950/45 backdrop-blur-[1px]", isModalHost ? "absolute" : "fixed")}
                   onClick={(event) => {
                     event.stopPropagation();

@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, BookOpen, CheckCircle2, Eye, EyeOff, Image, Pencil, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -42,14 +43,10 @@ export default function TmaQuestionList({
       </header>
       <label className="tma-mobile-question-picker">
         Jump to question
-        <select value={question?.id || ""} onChange={(event) => {
-          setSelectedId(event.target.value);
+        <StyledSelect aria-label="Question" value={question?.id || ""} onChange={(nextValue) => {
+          setSelectedId(nextValue);
           setStudentView(false);
-        }}>
-          {questions.map((item, i) => <option key={item.id} value={item.id}>
-            {i + 1}. {(item.question_text || "Image-based question").slice(0, 80)}
-          </option>)}
-        </select>
+        }} options={questions.map((item, i) => ({ value: item.id, label: i + 1 + ". " + (item.question_text || "Image-based question").slice(0, 80) }))} />
       </label>
       <div className="tma-audit-question-nav">
         {questions.map((item, i) => <button
