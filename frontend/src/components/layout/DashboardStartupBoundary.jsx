@@ -17,15 +17,20 @@ const DEFAULT_STARTUP_PRIMARY = "29 78 216";
 const OVERLAY_CLASS =
   "fixed inset-0 z-[2100] m-0 h-[100dvh] max-h-none w-full max-w-none overflow-hidden border-0 bg-background p-0 text-text";
 
-function readStartupPrimary(pathname) {
+function readStartupTenant(pathname) {
   try {
-    const tenantId = getStartupBrandingTenantId(pathname, authSession.getUser());
+    return getStartupBrandingTenantId(pathname, authSession.getUser());
+  } catch {
+    return "";
+  }
+}
+
+function readStartupPrimary(tenantId, dark) {
+  try {
     const branding = readCachedBranding(tenantId);
     if (!branding?.is_enabled || branding.is_default_theme) return DEFAULT_STARTUP_PRIMARY;
 
-    const tokens = document.documentElement.dataset.theme === "dark"
-      ? branding.dark_tokens
-      : branding.light_tokens;
+    const tokens = dark ? branding.dark_tokens : branding.light_tokens;
     return tokens["--color-primary"];
   } catch {
     return DEFAULT_STARTUP_PRIMARY;
@@ -107,13 +112,16 @@ export default function DashboardStartupBoundary({ children }) {
   }, [active, coordinator]);
 
   const context = useMemo(() => ({ coordinator, active }), [coordinator, active]);
+  const startupTenant = active ? readStartupTenant(pathname) : "";
+  const dark = active && document.documentElement.dataset.theme === "dark";
+  const primary = useMemo(() => readStartupPrimary(startupTenant, dark), [startupTenant, dark]);
 
   return (
     <DashboardStartupContext.Provider value={context}>
       <div className="contents" inert={active || undefined}>
         {children}
       </div>
-      {active && <DashboardStartupOverlay primary={readStartupPrimary(pathname)} timedOut={timedOut} />}
+      {active && <DashboardStartupOverlay primary={primary} timedOut={timedOut} />}
     </DashboardStartupContext.Provider>
   );
 }

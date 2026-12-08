@@ -20,10 +20,10 @@ export function getStartupBrandingTenantId(pathname, user) {
 export function createDashboardStartupCoordinator(active) {
   const claims = new Set();
   const listeners = new Set();
-  let snapshot = { active: Boolean(active), pendingCount: 0, timedOut: false };
+  let snapshot = { active: Boolean(active), timedOut: false };
 
   const publish = (nextActive, timedOut = nextActive && snapshot.timedOut) => {
-    snapshot = { active: nextActive, pendingCount: claims.size, timedOut };
+    snapshot = { active: nextActive, timedOut };
     listeners.forEach((listener) => listener());
   };
 
@@ -37,9 +37,9 @@ export function createDashboardStartupCoordinator(active) {
       if (!snapshot.active) return undefined;
       const claim = Symbol("dashboard-startup");
       claims.add(claim);
-      publish(true);
       return () => {
-        if (claims.delete(claim)) publish(true);
+        // Only the final release can make a commit ready to settle startup.
+        if (claims.delete(claim) && claims.size === 0) publish(true);
       };
     },
     deadlineExpired() {

@@ -26,20 +26,20 @@ test("auth and lazy/data claims hand off before the committed snapshot releases 
   auth();
   const routeChunk = startup.acquire();
   startup.commit();
-  assert.deepEqual(startup.getSnapshot(), { active: true, pendingCount: 1, timedOut: false });
+  assert.deepEqual(startup.getSnapshot(), { active: true, timedOut: false });
 
   routeChunk();
   const entitlement = startup.acquire();
   const initialData = startup.acquire();
   startup.commit();
-  assert.equal(startup.getSnapshot().pendingCount, 2);
+  assert.equal(startup.getSnapshot().active, true);
   entitlement();
   startup.commit();
   assert.equal(startup.getSnapshot().active, true);
 
   initialData();
   startup.commit();
-  assert.deepEqual(startup.getSnapshot(), { active: false, pendingCount: 0, timedOut: false });
+  assert.deepEqual(startup.getSnapshot(), { active: false, timedOut: false });
   assert.equal(startup.acquire(), undefined);
 });
 
@@ -50,7 +50,7 @@ test("StrictMode-style setup and cleanup replay cannot leak or release another c
   const replay = startup.acquire();
   first(); // A stale release cannot delete the newly mounted claim.
   startup.commit();
-  assert.deepEqual(startup.getSnapshot(), { active: true, pendingCount: 1, timedOut: false });
+  assert.deepEqual(startup.getSnapshot(), { active: true, timedOut: false });
   replay();
   replay();
   startup.commit();
@@ -67,7 +67,7 @@ test("route redirects keep startup held until the destination has rendered", () 
 
   redirect();
   startup.commit();
-  assert.deepEqual(startup.getSnapshot(), { active: false, pendingCount: 0, timedOut: false });
+  assert.deepEqual(startup.getSnapshot(), { active: false, timedOut: false });
 });
 
 test("a network deadline changes the overlay to recovery without releasing protected content", () => {
@@ -76,10 +76,10 @@ test("a network deadline changes the overlay to recovery without releasing prote
   const request = startup.acquire();
   startup.deadlineExpired();
   startup.commit();
-  assert.deepEqual(startup.getSnapshot(), { active: true, pendingCount: 1, timedOut: true });
+  assert.deepEqual(startup.getSnapshot(), { active: true, timedOut: true });
   request();
   startup.commit();
-  assert.deepEqual(startup.getSnapshot(), { active: false, pendingCount: 0, timedOut: false });
+  assert.deepEqual(startup.getSnapshot(), { active: false, timedOut: false });
 });
 
 test("fast terminal completion does not have a minimum duration or later timeout", () => {
@@ -94,7 +94,7 @@ test("fast terminal completion does not have a minimum duration or later timeout
 test("public entry cannot restart startup on later client-side navigation", () => {
   const startup = createDashboardStartupCoordinator(false);
   assert.equal(startup.acquire(), undefined);
-  assert.deepEqual(startup.getSnapshot(), { active: false, pendingCount: 0, timedOut: false });
+  assert.deepEqual(startup.getSnapshot(), { active: false, timedOut: false });
 });
 
 test("startup branding is scoped to the matching role and selected tenant", () => {
@@ -114,10 +114,15 @@ test("external-store notifications are cancellable and snapshot identities are s
   let notifications = 0;
   const unsubscribe = startup.subscribe(() => { notifications += 1; });
   const pending = startup.acquire();
+  const overlapping = startup.acquire();
+  assert.equal(startup.getSnapshot(), initial);
+  assert.equal(notifications, 0);
+  pending();
+  assert.equal(notifications, 0);
+  overlapping();
   assert.notEqual(startup.getSnapshot(), initial);
   assert.equal(notifications, 1);
   unsubscribe();
-  pending();
   startup.commit();
   assert.equal(notifications, 1);
 });
