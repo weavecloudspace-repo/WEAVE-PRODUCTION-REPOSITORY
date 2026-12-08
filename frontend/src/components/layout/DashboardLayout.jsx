@@ -910,7 +910,7 @@ export function DashboardShell({
       <TeacherClassDutyAccessProvider enabled={pageMeta.role === "teacher"}>
         <DashboardShellContext.Provider value={shellContext}>
           <DashboardShellFrame {...pageMeta}>
-            <Suspense fallback={<LoadingState label="Loading dashboard..." />}>
+            <Suspense fallback={<LoadingState label="Loading dashboard..." startup />}>
               <Outlet />
             </Suspense>
           </DashboardShellFrame>

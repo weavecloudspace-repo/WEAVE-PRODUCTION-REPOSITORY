@@ -430,7 +430,7 @@ export default function CBTServersPage() {
   };
 
   if (loading || featureGuard.pending) {
-    return <LoadingState label="Loading dashboard..." />;
+    return <LoadingState label="Loading dashboard..." startup />;
   }
 
   const usage = resourceGuard.usage;

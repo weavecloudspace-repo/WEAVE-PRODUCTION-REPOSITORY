@@ -143,7 +143,7 @@ function SuperadminTenantUsagePage() {
   if (isLoading && !tenants.length && !error) {
     return (
       <DashboardLayout role="superadmin" title="Tenant Usage Tracking">
-        <LoadingState label="Loading tenant data..." />
+        <LoadingState label="Loading tenant data..." startup />
       </DashboardLayout>
     );
   }

@@ -15,7 +15,7 @@ function BulkImportRouteGuard({ children = null }) {
   }
 
   if (bulkImportGuard.pending || isLoading || isRefreshing) {
-    return <LoadingState label="Checking plan access..." />;
+    return <LoadingState label="Checking plan access..." startup />;
   }
 
   return children || <BulkImportPage />;

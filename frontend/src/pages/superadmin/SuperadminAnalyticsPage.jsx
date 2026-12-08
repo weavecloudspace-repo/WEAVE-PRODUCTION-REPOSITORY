@@ -122,7 +122,7 @@ function SuperadminAnalyticsPage() {
   if (isLoading && !security && !error) {
     return (
       <DashboardLayout role="superadmin" title="Security Analytics">
-        <LoadingState label="Loading security analytics..." />
+        <LoadingState label="Loading security analytics..." startup />
       </DashboardLayout>
     );
   }

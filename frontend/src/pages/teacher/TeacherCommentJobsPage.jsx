@@ -17,7 +17,7 @@ export default function TeacherCommentJobsPage() {
 
   return (
     <DashboardLayout role="teacher" title="Comment Jobs">
-      {access.loading ? <LoadingState label="Checking job access…" /> : (
+      {access.loading ? <LoadingState label="Checking job access…" startup /> : (
         <div className="space-y-3 rounded-xl border border-border bg-surface p-4">
           <p className="text-sm text-text-muted">Comment jobs aren’t available for this account.</p>
           <Link to="/teacher/student-comments" className="text-sm font-semibold text-primary hover:underline">

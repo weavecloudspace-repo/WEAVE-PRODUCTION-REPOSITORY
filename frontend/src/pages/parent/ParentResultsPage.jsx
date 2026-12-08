@@ -81,7 +81,7 @@ function ParentResultsPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="parent" title="Results">
-        <LoadingState label="Loading results..." />
+        <LoadingState label="Loading results..." startup />
       </DashboardLayout>
     );
   }

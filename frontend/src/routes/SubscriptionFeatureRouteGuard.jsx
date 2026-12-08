@@ -16,7 +16,7 @@ function SubscriptionFeatureRouteGuard({
   }
 
   if (featureGuard.pending || isLoading || isRefreshing) {
-    return <LoadingState label="Checking plan access..." />;
+    return <LoadingState label="Checking plan access..." startup />;
   }
 
   return children;

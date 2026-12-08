@@ -106,7 +106,7 @@ function TeacherReportCardList({ onPreview }) {
       </Card>
 
       <Card className="overflow-hidden">
-        {!current && <LoadingState label="Loading report cards…" />}
+        {!current && <LoadingState label="Loading report cards…" startup />}
         {current?.error && <p role="alert" className="p-4 text-sm text-error">{current.error}</p>}
         {current?.data && items.length === 0 && (
           <div className="p-5">

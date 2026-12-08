@@ -56,7 +56,7 @@ function SuperadminTrafficMonitorPage() {
   if (isLoading && !securityData && !error) {
     return (
       <DashboardLayout role="superadmin" title="Traffic Monitor">
-        <LoadingState label="Loading traffic data..." />
+        <LoadingState label="Loading traffic data..." startup />
       </DashboardLayout>
     );
   }
