@@ -1,6 +1,8 @@
 
 import { useEffect, useState } from "react";
 
+import { isDashboardEntry } from "../layout/dashboardStartup";
+
 const MIN_STARTUP_DURATION_MS = 300;
 const MAX_STARTUP_DURATION_MS = 1200;
 const STARTUP_SEEN_KEY = "weave:pwa-startup-seen";
@@ -16,6 +18,8 @@ function isMobileStandaloneViewport() {
 
 function shouldShowStartup() {
   if (!isMobileStandaloneViewport()) return false;
+  // Protected dashboard entries already use the shared readiness overlay.
+  if (isDashboardEntry(window.location.pathname)) return false;
   return window.sessionStorage.getItem(STARTUP_SEEN_KEY) !== "true";
 }
 
