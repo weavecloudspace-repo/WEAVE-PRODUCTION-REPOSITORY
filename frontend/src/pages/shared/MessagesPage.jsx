@@ -857,7 +857,7 @@ export default function MessagesPage() {
           ) : null}
 
           <div className="weave-chat-directory min-h-0 flex-1 overflow-y-auto">
-            {loading ? <LoadingState label="Loading messages" /> : null}
+            {loading ? <LoadingState label="Loading messages" startup /> : null}
 
             {!loading && sidebarMode === "chats" ? (
               filteredConversations.length ? (

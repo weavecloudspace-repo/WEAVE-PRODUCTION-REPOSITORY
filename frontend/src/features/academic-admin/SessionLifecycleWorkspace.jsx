@@ -285,7 +285,7 @@ function SessionLifecycleWorkspace({ activeTab, onContextChange }) {
     }
   };
 
-  if (loading) return <LoadingState label="Loading academic sessions..." />;
+  if (loading) return <LoadingState label="Loading academic sessions..." startup />;
 
   const run = status?.progression_run;
   const blockers = audit?.blocker_messages || [];

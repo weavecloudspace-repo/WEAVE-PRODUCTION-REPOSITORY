@@ -125,7 +125,7 @@ function ProgressionWorkspace() {
     [orderedLevels, progressionByLevel],
   );
 
-  if (loading) return <LoadingState label="Loading automatic progression..." />;
+  if (loading) return <LoadingState label="Loading automatic progression..." startup />;
 
   return (
     <RecordList

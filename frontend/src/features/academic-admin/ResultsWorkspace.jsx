@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ArrowLeft, ClipboardList, LockKeyhole, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -144,6 +145,19 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const [saving, setSaving] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [settledResultsKey, setSettledResultsKey] = useState("");
+  const [settledStudentClass, setSettledStudentClass] = useState("");
+  const studentRequestVersion = useRef(0);
+  const resultsKey = filters.class_id && filters.academic_session_id && filters.academic_term_id
+    ? JSON.stringify([filters, resultPage, appliedResultSearch])
+    : "";
+  const browsingResults = activeTab !== "entry";
+  useDashboardStartupPending(
+    loading || (!error && (browsingResults
+      ? Boolean(resultsKey && settledResultsKey !== resultsKey)
+      : Boolean(filters.class_id && settledStudentClass !== filters.class_id))),
+    "Loading the results workspace...",
+  );
 
   const selectView = useCallback(
     (view) => {
@@ -273,6 +287,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   }, [activeTab, filters.academic_term_id, form.result_id, form.student_id]);
 
   const loadStudents = useCallback(async () => {
+    const requestVersion = ++studentRequestVersion.current;
     if (!filters.class_id) {
       setStudents([]);
       return;
@@ -283,10 +298,13 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         status: "active",
         limit: 100,
       });
-      setStudents(asItems(response));
+      if (requestVersion === studentRequestVersion.current) setStudents(asItems(response));
     } catch (requestError) {
+      if (requestVersion !== studentRequestVersion.current) return;
       setStudents([]);
       showError(getErrorMessage(requestError, "Could not load students for this class."));
+    } finally {
+      if (requestVersion === studentRequestVersion.current) setSettledStudentClass(filters.class_id);
     }
   }, [filters.class_id, showError]);
 
@@ -316,8 +334,10 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       setResults([]);
       setResultTotal(0);
       showError(getErrorMessage(requestError, "Could not load results."));
+    } finally {
+      if (requestVersion === resultsRequestVersion.current) setSettledResultsKey(resultsKey);
     }
-  }, [filters, resultPage, appliedResultSearch, showError]);
+  }, [filters, resultPage, appliedResultSearch, resultsKey, showError]);
 
   useEffect(() => {
     loadBase();
@@ -325,6 +345,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
 
   useEffect(() => {
     loadStudents();
+    return () => { studentRequestVersion.current += 1; };
   }, [loadStudents]);
 
   useEffect(() => {

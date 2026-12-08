@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   Archive,
   CheckCircle2,
@@ -113,6 +114,7 @@ function BulkAcademicActionsWorkspace({
   const [reason, setReason] = useState("");
   const [queueError, setQueueError] = useState("");
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading academic action options...");
   const [saving, setSaving] = useState(false);
   const { showError } = useToast();
 

@@ -474,7 +474,7 @@ function AdminAttendance({ rangeStart, rangeEnd }) {
     }
   };
 
-  if (loading) return <LoadingState label="Loading attendance operations..." />;
+  if (loading) return <LoadingState label="Loading attendance operations..." startup />;
 
   return (
     <section className="space-y-4">
@@ -818,7 +818,7 @@ function TeacherAttendance({ rangeStart, rangeEnd }) {
     }
   };
 
-  if (loading) return <LoadingState label="Loading teacher attendance..." />;
+  if (loading) return <LoadingState label="Loading teacher attendance..." startup />;
 
   return (
     <section className="space-y-4">
@@ -915,7 +915,7 @@ function StudentAttendance({ rangeStart, rangeEnd }) {
       .finally(() => setLoading(false));
   }, [rangeEnd, rangeStart]);
 
-  if (loading) return <LoadingState label="Loading attendance history..." />;
+  if (loading) return <LoadingState label="Loading attendance history..." startup />;
   return (
     <section className="space-y-4">
       <ErrorBanner message={error} />
@@ -959,7 +959,7 @@ function ParentAttendance({ rangeStart, rangeEnd }) {
       );
   }, [childId, rangeEnd, rangeStart]);
 
-  if (loading) return <LoadingState label="Loading family attendance..." />;
+  if (loading) return <LoadingState label="Loading family attendance..." startup />;
   return (
     <section className="space-y-4">
       <ErrorBanner message={error} />

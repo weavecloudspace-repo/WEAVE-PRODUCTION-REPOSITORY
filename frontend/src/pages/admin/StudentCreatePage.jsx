@@ -373,7 +373,7 @@ function StudentCreatePage() {
           ) : null}
 
           {loadingContext ? (
-            <LoadingState label="Checking school setup..." />
+            <LoadingState label="Checking school setup..." startup />
           ) : (
             <form onSubmit={submit} className="space-y-6">
               <section className="space-y-4">

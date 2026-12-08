@@ -329,7 +329,7 @@ function SchoolCalendarEventsWorkspace() {
     }
   };
 
-  if (loading) return <LoadingState label="Loading calendar events..." />;
+  if (loading) return <LoadingState label="Loading calendar events..." startup />;
 
   return (
     <section className="space-y-4">

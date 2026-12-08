@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { AlertTriangle, Building2, CheckCircle2, RefreshCcw, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -33,6 +34,7 @@ export default function InstitutionTypeSetting({ role }) {
   const [confirmReset, setConfirmReset] = useState(false);
 
   const isAdmin = String(role || "").toLowerCase() === "admin";
+  useDashboardStartupPending(Boolean(isAdmin && tenantId && loading), "Loading school structure...");
 
   useEffect(() => {
     if (!isAdmin || !tenantId) {

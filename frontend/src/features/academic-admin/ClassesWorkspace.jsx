@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import MultiSelect from "../../components/ui/MultiSelect";
 import { createClassArms } from "./classArmBatch";
 import {
@@ -69,6 +70,7 @@ function ClassesWorkspace({ activeTab = "overview" }) {
   const [activationTarget, setActivationTarget] = useState(null);
   const [activationDepartmentId, setActivationDepartmentId] = useState("");
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading classes...");
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
 

@@ -296,7 +296,7 @@ function MobileSubscriptionOptionsPage() {
         {error ? <Notice tone="error">{error}</Notice> : null}
         {loading ? (
           <div className="mt-8">
-            <LoadingState label="Loading term plan options..." />
+            <LoadingState label="Loading term plan options..." startup />
           </div>
         ) : null}
 

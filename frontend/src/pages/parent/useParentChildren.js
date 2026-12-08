@@ -22,6 +22,7 @@ export function useParentChildren() {
       return response?.items || [];
     });
 
+    if (requestOptions.signal?.aborted) return items;
     setChildren(items);
 
     const nextChildId = readSelectedChildId(items);

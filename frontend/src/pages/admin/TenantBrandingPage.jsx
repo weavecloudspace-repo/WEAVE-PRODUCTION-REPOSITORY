@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { Check, ExternalLink, Moon, Palette, Save, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -84,6 +85,9 @@ export default function TenantBrandingPage() {
   const [identityName, setIdentityName] = useState(schoolName || "School");
   const [enabled, setEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  useDashboardStartupPending(loading, "Loading school colours...");
   const [busy, setBusy] = useState("");
   const [resetOpen, setResetOpen] = useState(false);
   const [pendingPaletteKey, setPendingPaletteKey] = useState(null);
@@ -95,14 +99,23 @@ export default function TenantBrandingPage() {
 
   useEffect(() => {
     if (!eligible) { setLoading(false); return; }
+    let active = true;
+    setLoading(true);
+    setLoadError("");
     tenantBrandingService.getAdmin().then((response) => {
+      if (!active) return;
       const next = response.palette_key || DEFAULT_PALETTE;
       setPaletteKey(next);
       setBaseline(next);
       setIdentityName(response.school_name || schoolName || "School");
       setEnabled(Boolean(response.is_enabled));
-    }).catch((error) => showError(getErrorMessage(error, "Could not load school branding."))).finally(() => setLoading(false));
-  }, [eligible, schoolName, showError]);
+    }).catch((error) => {
+      if (active) setLoadError(getErrorMessage(error, "Could not load school branding."));
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [eligible, schoolName, loadAttempt]);
 
   useEffect(() => {
     const beforeUnload = (event) => { if (!dirty) return; event.preventDefault(); event.returnValue = ""; };
@@ -151,6 +164,12 @@ export default function TenantBrandingPage() {
 
   if (!eligible) return <Card className="mx-auto max-w-2xl p-6"><Palette className="h-8 w-8 text-primary" /><h1 className="mt-4 text-xl font-bold">School colours</h1><p className="mt-2 text-text-muted">School colours are available on Professional and Enterprise plans.</p><Link to="/admin/billing/plans" className="mt-5 inline-flex font-semibold text-primary">View plans</Link></Card>;
   if (loading) return <Card className="mx-auto max-w-2xl p-6 text-text-muted">Loading school colours…</Card>;
+  if (loadError) return (
+    <Card className="mx-auto max-w-2xl space-y-3 p-6">
+      <p className="text-sm text-error" role="alert">{loadError}</p>
+      <Button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry loading school colours</Button>
+    </Card>
+  );
 
   return (
     <div className="mx-auto w-full max-w-6xl pb-10">

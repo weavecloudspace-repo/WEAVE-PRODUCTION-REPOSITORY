@@ -1134,7 +1134,7 @@ function StudentDirectoryPage() {
   };
 
   if (loading && students.length === 0 && !error) {
-    return <LoadingState label="Loading students..." />;
+    return <LoadingState label="Loading students..." startup />;
   }
 
   const placedCount = students.filter((student) => student.class_id).length;

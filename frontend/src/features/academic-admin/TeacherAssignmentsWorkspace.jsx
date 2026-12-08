@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   beginAcademicSubmission,
   endAcademicSubmission,
@@ -162,6 +163,7 @@ function TeacherAssignmentsWorkspace({ activeTab }) {
   const [effectiveTo, setEffectiveTo] = useState(today());
   const [saving, setSaving] = useState("");
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading || (activeTab === "overview" && !error && assignmentLoading), "Loading teacher assignments...");
   const [error, setError] = useState("");
   const currentTermId = currentTerm?.id || "";
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import PageBackAction from "../../components/shared/PageBackAction";
@@ -26,6 +27,7 @@ function QuestionPreview({ role, assignmentId, questionId }) {
   const { showError } = useToast();
   const [questions, setQuestions] = useState(null);
   const [error, setError] = useState("");
+  useDashboardStartupPending(!questions && !error, "Loading question preview…");
   useEffect(() => { if (error) showError(error); }, [error, showError]);
   const [retry, setRetry] = useState(0);
   const heading = useRef(null);

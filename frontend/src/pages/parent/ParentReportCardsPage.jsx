@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { FileText } from "lucide-react";
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import Card from "../../components/ui/Card";
@@ -28,6 +29,7 @@ function ParentReportCardsPage() {
   const [reportCards, setReportCards] = useState([]);
   const preview = useReportCardPreview("parent");
   const [isLoadingCards, setIsLoadingCards] = useState(false);
+  const [settledAcademicsChildId, setSettledAcademicsChildId] = useState("");
   const [sessionFilter, setSessionFilter] = useState("");
   const [termFilter, setTermFilter] = useState("");
   const filteredReportCards = useMemo(
@@ -64,7 +66,10 @@ function ParentReportCardsPage() {
         setReportCards([]);
         setLoadError(getErrorMessage(error, "Failed to load report cards."));
       } finally {
-        if (mounted) setIsLoadingCards(false);
+        if (mounted) {
+          setSettledAcademicsChildId(selectedChildId);
+          setIsLoadingCards(false);
+        }
       }
     }
 
@@ -74,6 +79,11 @@ function ParentReportCardsPage() {
       mounted = false;
     };
   }, [selectedChildId, setLoadError]);
+
+  useDashboardStartupPending(
+    isLoading || Boolean(selectedChildId && settledAcademicsChildId !== selectedChildId),
+    "Loading report cards...",
+  );
 
   if (preview.cardId) {
     return (
