@@ -92,3 +92,31 @@ test("student score events evict persisted dashboard bundles on subject pages", 
     assert.equal((await loadDashboard()).mark, latestMark);
   }
 });
+
+test("job outcome bundles are reused in memory without persisting student information", async () => {
+  const { cache, sessionStorage, window } = await setup();
+  const options = { ttlMs: 30000, persist: false };
+  let calls = 0;
+  const load = async () => ({ calls: ++calls, student_name: "Synthetic Learner" });
+  const first = await cache.getCachedDashboardBundle("academic-job-outcomes:report:1", load, options);
+  assert.equal(await cache.getCachedDashboardBundle("academic-job-outcomes:report:1", load, options), first);
+  assert.equal(calls, 1);
+  assert.equal(sessionStorage.length, 0);
+  const updated = await cache.getCachedDashboardBundle("academic-job-outcomes:report:1", load, { ...options, force: true });
+  assert.equal(updated.calls, 2);
+  assert.equal(sessionStorage.length, 0);
+  window.dispatchEvent(new Event("weave:dashboard-cache-clear"));
+  assert.equal((await cache.getCachedDashboardBundle("academic-job-outcomes:report:1", load, options)).calls, 3);
+});
+
+test("a slow cached request cannot overwrite a newer forced refresh", async () => {
+  const { cache } = await setup();
+  let finish;
+  const options = { persist: false };
+  const old = cache.getCachedDashboardBundle("outcomes", () => new Promise(resolve => { finish = resolve; }), options);
+  await Promise.resolve();
+  await cache.getCachedDashboardBundle("outcomes", async () => "fresh", { ...options, force: true });
+  finish("old");
+  await old;
+  assert.equal(await cache.getCachedDashboardBundle("outcomes", () => assert.fail("Cached result expected"), options), "fresh");
+});

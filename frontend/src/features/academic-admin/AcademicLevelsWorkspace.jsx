@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   beginAcademicSubmission,
   endAcademicSubmission,
@@ -58,6 +59,7 @@ function AcademicLevelsWorkspace({ activeTab = "overview" }) {
   const [editingLevelForm, setEditingLevelForm] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading academic levels...");
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
 

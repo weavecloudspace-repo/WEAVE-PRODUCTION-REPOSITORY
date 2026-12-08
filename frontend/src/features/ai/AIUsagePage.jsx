@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ArrowLeft, ArrowRight, BarChart3, Check, CreditCard, History, RefreshCw, Search, Users, Wallet, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import Button from "../../components/ui/Button";
@@ -71,6 +72,7 @@ export default function AIUsagePage({ role }) {
   }, [requestSearch]);
   const [data, setData] = useState({});
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading AI usage…");
   const [busy, setBusy] = useState(false);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [action, setAction] = useState(null);

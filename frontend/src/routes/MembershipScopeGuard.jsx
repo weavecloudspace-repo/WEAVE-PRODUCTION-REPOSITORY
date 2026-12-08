@@ -1,5 +1,7 @@
-import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
+import DashboardStartupNavigate from "../components/layout/DashboardStartupNavigate";
 
+import LoadingState from "../components/shared/LoadingState";
 import { authSession } from "../services/api";
 import { getValidTokenPayload } from "../utils/auth";
 
@@ -19,8 +21,10 @@ function MembershipScopeGuard({ role }) {
   if (!payload) {
     // The protected parent owns restoration; never enter a scoped workspace
     // or redirect merely because an access token is waiting to be refreshed.
-    if (authSession.getToken() || authSession.getUser()) return null;
-    return <Navigate to="/login" replace state={{ from: location }} />;
+    if (authSession.getToken() || authSession.getUser()) {
+      return <LoadingState label="Restoring school access..." startup />;
+    }
+    return <DashboardStartupNavigate to="/login" replace state={{ from: location }} />;
   }
 
   if (
@@ -29,7 +33,7 @@ function MembershipScopeGuard({ role }) {
     !tenantId
   ) {
     return (
-      <Navigate
+      <DashboardStartupNavigate
         to={`/${normalizedRole}/schools`}
         replace
         state={{ from: location }}

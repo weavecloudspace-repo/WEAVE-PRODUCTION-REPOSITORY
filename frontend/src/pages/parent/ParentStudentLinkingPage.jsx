@@ -62,7 +62,7 @@ function ParentStudentLinkingPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="parent" title="Student Linking">
-        <LoadingState label="Loading student linking..." />
+        <LoadingState label="Loading student linking..." startup />
       </DashboardLayout>
     );
   }

@@ -156,7 +156,7 @@ function TeacherCommentTemplatesPage() {
   };
 
   return (
-    <DashboardLayout role="teacher" title="My Comment Templates">
+    <DashboardLayout role="teacher">
       <div className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -184,7 +184,7 @@ function TeacherCommentTemplatesPage() {
         </label>
 
         {loading ? (
-          <LoadingState label="Loading personal comments..." />
+          <LoadingState label="Loading personal comments..." startup />
         ) : groups.length === 0 ? (
           <Card className="p-6">
             <EmptyState
@@ -204,7 +204,7 @@ function TeacherCommentTemplatesPage() {
                         <Badge variant="default">{rangeLabel(range)}</Badge>
                         <span className="text-xs text-text-muted">{group.length} comment{group.length === 1 ? "" : "s"}</span>
                       </div>
-                      <p className="mt-1 text-xs text-text-muted">Both endpoints are included. Different ranges cannot overlap.</p>
+                      <p className="mt-1 text-xs text-text-muted">Both endpoints are included. For adjacent whole-number ranges, fractions below the next minimum use the lower range.</p>
                     </div>
                     {range.status !== "archived" ? (
                       <Button type="button" size="small" variant="outline" onClick={() => openCreate(range)} disabled={busy || !canCreate}>

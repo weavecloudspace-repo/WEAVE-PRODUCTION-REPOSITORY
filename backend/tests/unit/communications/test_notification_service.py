@@ -222,3 +222,66 @@ async def test_notification_creation_queues_exact_actor_realtime_signal(monkeypa
     assert queued[0]["actor_type"] == "tenant_admin"
     assert queued[0]["actor_id"] == recipient_id
     assert queued[0]["tenant_id"] == tenant_id
+
+
+@pytest.mark.asyncio
+async def test_batch_dismiss_emits_one_scoped_event_only_for_changed_ids(monkeypatch) -> None:
+    actor = SimpleNamespace(id=uuid.uuid4(), tenant_id=uuid.uuid4())
+    actor_type = CommunicationActorType.TENANT_ADMIN
+    ids = [uuid.uuid4(), uuid.uuid4(), uuid.uuid4()]
+    changed = ids[:2]
+    db = _db_stub()
+
+    async def dismiss_batch(_db, **kwargs):
+        assert kwargs["actor_type"] == actor_type
+        assert kwargs["actor_id"] == actor.id
+        assert kwargs["tenant_id"] == actor.tenant_id
+        assert kwargs["notification_ids"] == ids
+        return changed
+
+    monkeypatch.setattr(
+        "app.modules.communications.notification_service.CommunicationRepository.dismiss_notification_batch",
+        dismiss_batch,
+    )
+    monkeypatch.setattr(
+        "app.modules.communications.notification_service.actor_type_for", lambda _actor: actor_type
+    )
+    monkeypatch.setattr(
+        "app.modules.communications.notification_service.actor_tenant_id",
+        lambda _actor: actor.tenant_id,
+    )
+    await NotificationService.dismiss_batch(db, actor=actor, notification_ids=ids)
+    queued = db.info["weave_pending_realtime_messages"]
+    assert len(queued) == 1
+    assert queued[0].event.type == "notification.dismissed"
+    assert queued[0].event.data == {"notification_ids": [str(item) for item in changed]}
+
+    # Repeating a clear after the first one committed should not send another event.
+    changed.clear()
+    await NotificationService.dismiss_batch(db, actor=actor, notification_ids=ids)
+    assert len(queued) == 1
+
+
+@pytest.mark.asyncio
+async def test_read_does_not_restore_a_dismissed_notification(monkeypatch) -> None:
+    actor = SimpleNamespace(id=uuid.uuid4())
+    actor_type = CommunicationActorType.TENANT_ADMIN
+    delivery = NotificationDelivery(status=NotificationStatus.DISMISSED)
+
+    async def get_notification_for_actor(_db, **kwargs):
+        assert kwargs["for_update"] is True
+        return delivery
+
+    monkeypatch.setattr(
+        "app.modules.communications.notification_service.CommunicationRepository.get_notification_for_actor",
+        get_notification_for_actor,
+    )
+    monkeypatch.setattr(
+        "app.modules.communications.notification_service.actor_type_for", lambda _actor: actor_type
+    )
+    db = _db_stub()
+    result = await NotificationService.update_status(
+        db, actor=actor, notification_id=uuid.uuid4(), status=NotificationStatus.READ
+    )
+    assert result.status == NotificationStatus.DISMISSED
+    assert db.info == {}

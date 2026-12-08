@@ -363,7 +363,7 @@ export default function NoticeManagementPage({ mode = "tenant-admin" }) {
         </form>
 
         <div className="space-y-4">
-          {loading ? <LoadingState label="Loading notices" /> : null}
+          {loading ? <LoadingState label="Loading notices" startup /> : null}
           {!loading && error ? (
             <div className="rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-sm font-semibold text-error">{error}</div>
           ) : null}

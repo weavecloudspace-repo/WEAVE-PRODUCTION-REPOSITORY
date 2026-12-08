@@ -182,8 +182,10 @@ class RealtimeConnectionManager:
                 tenant_id=audience.tenant_id,
             )
 
-        elif audience.kind == "tenant":
+        elif audience.kind in {"tenant", "tenant_admins"}:
             connections = await self.get_tenant_connections(tenant_id=audience.tenant_id)
+            if audience.kind == "tenant_admins":
+                connections = [item for item in connections if item.actor_type == "tenant_admin"]
 
         else:
             connections = await self.get_all_connections()

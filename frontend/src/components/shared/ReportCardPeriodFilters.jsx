@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import SearchableSelect from "../ui/SearchableSelect";
 
 function uniqueOptions(cards, idKey, labelKey) {
   const seen = new Set();
@@ -42,39 +43,23 @@ function ReportCardPeriodFilters({
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <label className="block text-sm font-semibold text-text-soft">
-        <span className="mb-1.5 block">Academic session</span>
-        <select
-          className="input-base"
-          value={sessionId}
-          onChange={(event) => {
-            onSessionChange(event.target.value);
-            onTermChange("");
-          }}
-        >
-          <option value="">All sessions</option>
-          {sessions.map((session) => (
-            <option key={session.value} value={session.value}>
-              {session.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="block text-sm font-semibold text-text-soft">
-        <span className="mb-1.5 block">Academic term</span>
-        <select
-          className="input-base"
-          value={termId}
-          onChange={(event) => onTermChange(event.target.value)}
-        >
-          <option value="">All terms</option>
-          {terms.map((term) => (
-            <option key={term.value} value={term.value}>
-              {term.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SearchableSelect
+        label="Academic session"
+        value={sessionId}
+        onChange={(value) => {
+          onSessionChange(value);
+          onTermChange("");
+        }}
+        options={[{ value: "", label: "All sessions" }, ...sessions]}
+        searchPlaceholder="Search sessions"
+      />
+      <SearchableSelect
+        label="Academic term"
+        value={termId}
+        onChange={onTermChange}
+        options={[{ value: "", label: "All terms" }, ...terms]}
+        searchPlaceholder="Search terms"
+      />
     </div>
   );
 }

@@ -16,6 +16,7 @@ import EmptyState from "../../../components/shared/EmptyState";
 import LoadingState from "../../../components/shared/LoadingState";
 import Button from "../../../components/ui/Button";
 import Card from "../../../components/ui/Card";
+import SearchableSelect from "../../../components/ui/SearchableSelect";
 import Input from "../../../components/ui/Input";
 import Modal from "../../../components/ui/Modal";
 import Badge from "../../../components/ui/Badge";
@@ -473,7 +474,7 @@ function AdminAttendance({ rangeStart, rangeEnd }) {
     }
   };
 
-  if (loading) return <LoadingState label="Loading attendance operations..." />;
+  if (loading) return <LoadingState label="Loading attendance operations..." startup />;
 
   return (
     <section className="space-y-4">
@@ -817,27 +818,21 @@ function TeacherAttendance({ rangeStart, rangeEnd }) {
     }
   };
 
-  if (loading) return <LoadingState label="Loading teacher attendance..." />;
+  if (loading) return <LoadingState label="Loading teacher attendance..." startup />;
 
   return (
     <section className="space-y-4">
       <ErrorBanner message={error} />
       <Card className="p-4">
         <div className="grid gap-3 md:grid-cols-[1fr_auto_auto_auto] md:items-end">
-          <label className="text-sm font-medium text-text-soft">
-            Class
-            <select
-              className="input-base mt-1.5"
-              value={classId}
-              onChange={(event) => setClassId(event.target.value)}
-            >
-              {classes.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {className(item)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchableSelect
+            label="Class"
+            value={classId}
+            placeholder="Select a class"
+            searchPlaceholder="Search classes"
+            onChange={setClassId}
+            options={classes.map((item) => ({ value: item.id, label: className(item) }))}
+          />
           <Button onClick={openSheet} disabled={Boolean(busy) || !classId}>
             <ClipboardCheck size={16} />
             {busy === "open" ? "Opening..." : "Open today"}
@@ -920,7 +915,7 @@ function StudentAttendance({ rangeStart, rangeEnd }) {
       .finally(() => setLoading(false));
   }, [rangeEnd, rangeStart]);
 
-  if (loading) return <LoadingState label="Loading attendance history..." />;
+  if (loading) return <LoadingState label="Loading attendance history..." startup />;
   return (
     <section className="space-y-4">
       <ErrorBanner message={error} />
@@ -964,28 +959,22 @@ function ParentAttendance({ rangeStart, rangeEnd }) {
       );
   }, [childId, rangeEnd, rangeStart]);
 
-  if (loading) return <LoadingState label="Loading family attendance..." />;
+  if (loading) return <LoadingState label="Loading family attendance..." startup />;
   return (
     <section className="space-y-4">
       <ErrorBanner message={error} />
       <Card className="p-4">
-        <label className="text-sm font-medium text-text-soft">
-          Student
-          <select
-            className="input-base mt-1.5"
-            value={childId}
-            onChange={(event) => setChildId(event.target.value)}
-          >
-            {children.map((child) => (
-              <option
-                key={child.student_id || child.id}
-                value={child.student_id || child.id}
-              >
-                {studentLabel(child)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SearchableSelect
+          label="Student"
+          value={childId}
+          placeholder="Select a student"
+          searchable={false}
+          onChange={setChildId}
+          options={children.map((child) => ({
+            value: child.student_id || child.id,
+            label: studentLabel(child),
+          }))}
+        />
       </Card>
       <RecordsTable records={records} />
     </section>

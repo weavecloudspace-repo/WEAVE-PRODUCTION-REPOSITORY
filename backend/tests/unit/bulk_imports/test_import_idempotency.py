@@ -110,3 +110,25 @@ async def test_confirmed_import_history_cannot_be_deleted(monkeypatch) -> None:
     assert "cannot be deleted" in str(exc_info.value.detail)
     delete_job.assert_not_awaited()
     db.commit.assert_not_awaited()
+
+
+async def test_active_import_job_query_excludes_upload_previews() -> None:
+    from sqlalchemy.dialects.postgresql import dialect
+
+    db = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])),
+                SimpleNamespace(scalar_one=lambda: 0),
+            ]
+        )
+    )
+    tenant_id = uuid4()
+    await ImportJobRepository.list_jobs(db, tenant_id=tenant_id, active=True)
+
+    for call in db.execute.await_args_list:
+        statement = call.args[0].compile(dialect=dialect())
+        assert "import_jobs.tenant_id" in str(statement)
+        assert "import_jobs.confirmed_fingerprint IS NOT NULL" in str(statement)
+        assert tenant_id in statement.params.values()
+        assert [ImportJobStatus.PENDING, ImportJobStatus.PROCESSING] in statement.params.values()

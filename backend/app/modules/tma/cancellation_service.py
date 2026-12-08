@@ -45,6 +45,7 @@ from app.modules.tma.repository import (
     TMAQuestionRepository,
     TMARevisionRepository,
 )
+from app.shared.score_ranges import score_matches_range
 
 logger = logging.getLogger(__name__)
 
@@ -410,11 +411,14 @@ class TMACancellationService:
                 .scalars()
                 .all()
             )
+            active_minima = {scale.min_score for scale in scales}
             for result in complete_results:
                 matches = [
                     scale
                     for scale in scales
-                    if scale.min_score <= result.total_score <= scale.max_score
+                    if score_matches_range(
+                        result.total_score, scale.min_score, scale.max_score, active_minima
+                    )
                 ]
                 if len(matches) > 1:
                     raise ConflictException(

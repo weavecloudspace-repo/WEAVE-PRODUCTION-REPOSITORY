@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { BarChart3, Bell, FileText, GraduationCap, Link2, Users } from "lucide-react";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
@@ -22,6 +23,7 @@ import {
   bestAndWeakestSubject,
   cleanText,
 } from "../../utils/academicDashboard";
+import { averageResultMaximum, formatNormalizedScore, formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
 import { displayName } from "../../utils/user";
 import { normalizeParentChildRecord } from "./parentPageUtils";
 import useParentChildren from "./useParentChildren";
@@ -43,6 +45,7 @@ function ParentDashboardPage() {
   const [childResults, setChildResults] = useState([]);
   const [childReportCards, setChildReportCards] = useState([]);
   const [childAcademicsLoading, setChildAcademicsLoading] = useState(false);
+  const [settledAcademicsChildId, setSettledAcademicsChildId] = useState("");
 
   const childAverage = averageScore(childResults);
   const subjectHighlights = bestAndWeakestSubject(childResults);
@@ -115,7 +118,10 @@ function ParentDashboardPage() {
         setChildReportCards([]);
         setLoadError(getErrorMessage(error, "Failed to load child academic summary."));
       } finally {
-        if (mounted && !controller.signal.aborted) setChildAcademicsLoading(false);
+        if (mounted && !controller.signal.aborted) {
+          setSettledAcademicsChildId(selectedChildId);
+          setChildAcademicsLoading(false);
+        }
       }
     }
 
@@ -130,10 +136,15 @@ function ParentDashboardPage() {
     };
   }, [selectedChildId, setLoadError]);
 
+  useDashboardStartupPending(
+    isLoading || Boolean(selectedChildId && settledAcademicsChildId !== selectedChildId),
+    "Loading parent dashboard...",
+  );
+
   if (isLoading || childAcademicsLoading) {
     return (
       <DashboardLayout role="parent" title={`${firstName}'s Portal`}>
-        <LoadingState label="Loading parent dashboard..." />
+        <LoadingState label="Loading parent dashboard..." startup />
       </DashboardLayout>
     );
   }
@@ -151,9 +162,9 @@ function ParentDashboardPage() {
   const unreadNotices = parentStats.unread_count ?? 0;
   const hasChildResults = childResults.length > 0;
   const latestAverageValue = latestReportCard
-    ? cleanText(latestReportCard.average_score)
+    ? formatNormalizedScore(latestReportCard.average_score, "-")
     : hasChildResults
-      ? cleanText(childAverage, "-")
+      ? formatScoreWithMaximum(childAverage, averageResultMaximum(childResults), "-")
       : "-";
 
   const attentionItems = [

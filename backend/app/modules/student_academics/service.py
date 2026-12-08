@@ -114,6 +114,7 @@ from app.modules.teachers.models import (
 from app.modules.teachers.repository import TeacherMembershipRepository
 from app.modules.tenant_admins.models import TenantAdmin
 from app.modules.tma.academic_guard import TMAAcademicGuard
+from app.shared.score_ranges import score_matches_range
 
 
 class StudentAcademicService:
@@ -1137,17 +1138,6 @@ class StudentAcademicService:
                 raise ConflictException("Grading scale ranges cannot overlap.")
 
     @staticmethod
-    async def _reconcile_active_grading_map(
-        db: AsyncSession, tenant_id: uuid.UUID, scale: GradingScale
-    ) -> None:
-        from app.modules.report_cards.comment_service import ReportCommentService
-
-        await ReportCommentService.reconcile_grading_range(
-            db, tenant_id=tenant_id, minimum=scale.min_score, maximum=scale.max_score
-        )
-        ReportReadinessCache.defer_tenant_invalidation(db, tenant_id)
-
-    @staticmethod
     async def create_grading_scale(
         db: AsyncSession, tenant_id: uuid.UUID, payload: GradingScaleCreate
     ) -> GradingScale:
@@ -1164,8 +1154,6 @@ class StudentAcademicService:
         row = await StudentAcademicRepository.create_grading_scale(
             db, GradingScale(tenant_id=tenant_id, **payload.model_dump())
         )
-        if row.is_active:
-            await StudentAcademicService._reconcile_active_grading_map(db, tenant_id, row)
         await db.commit()
         await db.refresh(row)
         return row
@@ -1219,7 +1207,6 @@ class StudentAcademicService:
         )
         row.is_active = True
         row = await StudentAcademicRepository.save_grading_scale(db, row)
-        await StudentAcademicService._reconcile_active_grading_map(db, tenant_id, row)
         await db.commit()
         await db.refresh(row)
         return row
@@ -1236,7 +1223,6 @@ class StudentAcademicService:
             return row
         row.is_active = False
         row = await StudentAcademicRepository.save_grading_scale(db, row)
-        await StudentAcademicService._reconcile_active_grading_map(db, tenant_id, row)
         await db.commit()
         await db.refresh(row)
         return row
@@ -1259,12 +1245,19 @@ class StudentAcademicService:
         missing: list[str] = []
         overlaps: list[str] = []
         current = Decimal("0.00")
+        cent = Decimal("0.01")
+        active_minima = {scale.min_score for scale in sorted_scales}
         for scale in sorted_scales:
             if scale.min_score > current:
-                missing.append(f"{current}-{scale.min_score - Decimal('0.01')}")
+                missing.append(f"{current}-{scale.min_score - cent}")
             elif scale.min_score < current:
                 overlaps.append(f"{scale.min_score}-{current}")
-            current = max(current, scale.max_score + Decimal("0.01"))
+            first_after_band = scale.max_score + cent
+            if score_matches_range(
+                first_after_band, scale.min_score, scale.max_score, active_minima
+            ):
+                first_after_band = scale.max_score + Decimal("1.00")
+            current = max(current, first_after_band)
         if current <= Decimal("100.00"):
             missing.append(f"{current}-100.00")
         ready = not missing and not overlaps

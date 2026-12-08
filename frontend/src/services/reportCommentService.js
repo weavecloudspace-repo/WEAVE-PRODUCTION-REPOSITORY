@@ -16,7 +16,8 @@ const queryString = (params = {}) => {
 };
 
 export const reportCommentService = {
-  getTeacherCommentSummary: () => api.get("/teachers/me/student-comments/summary"),
+  getTeacherCommentSummary: (options) => api.get("/teachers/me/student-comments/summary", options),
+  getTeacherCommentScope: () => api.get("/teachers/me/student-comments/summary?scope_only=true"),
   listTeacherGradingScales: () => api.get("/teachers/academics/grading-scales"),
   listTeacherTemplates: (params) =>
     api.get(`/teachers/me/comment-templates${queryString(params)}`),
@@ -63,6 +64,15 @@ export const reportCommentService = {
   listTeacherCommentOverrides: (params) =>
     api.get(
       `/tenant-admin/academic/report-cards/teacher-comment-overrides${queryString(params)}`,
+    ),
+  getActiveTeacherCommentOverride: (params, options) =>
+    api.get(
+      `/tenant-admin/academic/report-cards/teacher-comment-overrides/active${queryString(params)}`,
+      { ...options, cache: "no-store" },
+    ),
+  withdrawTeacherCommentOverride: (overrideId) =>
+    api.delete(
+      `/tenant-admin/academic/report-cards/teacher-comment-overrides/${encodeURIComponent(overrideId)}`,
     ),
   overrideTeacherComment: (payload) =>
     api.post(

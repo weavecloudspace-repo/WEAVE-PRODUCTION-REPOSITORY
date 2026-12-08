@@ -342,7 +342,7 @@ function ResultsPage() {
   if (loading) {
     return (
       <DashboardLayout role="teacher" title="Results">
-        <LoadingState label="Loading grading workspace..." />
+        <LoadingState label="Loading grading workspace..." startup />
       </DashboardLayout>
     );
   }

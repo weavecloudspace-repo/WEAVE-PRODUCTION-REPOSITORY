@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import TypeVar
 
-from sqlalchemy import select, tuple_, update
+from sqlalchemy import ColumnElement, select, tuple_, update
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
@@ -29,6 +29,11 @@ from app.modules.report_cards.comment_models import (
     TeacherCommentOverride,
     TeacherCommentSource,
     TeacherCommentStatus,
+)
+from app.modules.report_cards.comment_range_policy import (
+    active_minima,
+    matching_templates,
+    template_score_match,
 )
 from app.modules.report_cards.comment_schemas import (
     CommentTemplateCreate,
@@ -53,7 +58,6 @@ from app.modules.student_academics.models import (
     AcademicSessionStatus,
     AcademicTerm,
     AcademicTermStatus,
-    GradingScale,
 )
 from app.modules.students.models import Student, StudentEnrollment
 from app.modules.students.repository import StudentEnrollmentRepository
@@ -68,17 +72,13 @@ _Template = TypeVar("_Template", CommentTemplate, CommentTemplateResponse)
 class TeacherCommentReadState:
     enrollment: StudentEnrollment
     snapshot: StudentResultReadiness
-    grade: str | None
     comment: StudentTermTeacherComment | None
     student: Student | None = None
+    has_admin_override: bool = False
 
     @property
     def ready(self) -> bool:
-        return (
-            self.snapshot.complete
-            and self.snapshot.performance_percentage is not None
-            and self.grade is not None
-        )
+        return self.snapshot.ready
 
     @property
     def stale_submission(self) -> bool:
@@ -88,7 +88,6 @@ class TeacherCommentReadState:
             and (
                 not self.ready
                 or self.snapshot.performance_percentage != self.comment.average_snapshot
-                or self.grade != self.comment.grade_snapshot
             )
         )
 
@@ -518,8 +517,7 @@ class ReportCommentService:
                     .where(
                         CommentTemplate.tenant_id == tenant_id,
                         CommentTemplate.status == CommentTemplateStatus.ACTIVE,
-                        CommentTemplate.minimum_score <= score,
-                        CommentTemplate.maximum_score >= score,
+                        template_score_match(score),
                         *ReportCommentService._owner_filters(owner_type, owner_id),
                     )
                     .order_by(CommentTemplate.is_default.desc(), CommentTemplate.created_at.asc())
@@ -573,7 +571,7 @@ class ReportCommentService:
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
         use_cache: bool = True,
-    ) -> tuple[bool, Decimal | None, GradingScale | None]:
+    ) -> tuple[bool, Decimal | None]:
         snapshot = await ReportReadinessService.resolve_result_readiness(
             db,
             tenant_id=tenant_id,
@@ -582,16 +580,7 @@ class ReportCommentService:
             academic_term_id=academic_term_id,
             use_cache=use_cache,
         )
-        if not snapshot.complete or snapshot.performance_percentage is None:
-            return False, snapshot.performance_percentage, None
-        grading_scale = await ReportReadinessService.grading_scale_for_snapshot(
-            db,
-            tenant_id=tenant_id,
-            snapshot=snapshot,
-        )
-        if grading_scale is None:
-            return False, snapshot.performance_percentage, None
-        return True, snapshot.performance_percentage, grading_scale
+        return snapshot.ready, snapshot.performance_percentage
 
     @staticmethod
     async def _current_comment_context(
@@ -638,11 +627,14 @@ class ReportCommentService:
         )
         if template.status != CommentTemplateStatus.ACTIVE:
             raise BadRequestException("Inactive or archived templates cannot be used.")
-        if not (
-            Decimal(template.minimum_score)
-            <= performance_percentage
-            <= Decimal(template.maximum_score)
-        ):
+        matches = await ReportCommentService.templates_for_performance(
+            db,
+            tenant_id=teacher.tenant_id,
+            owner_type=CommentTemplateOwnerType.TEACHER,
+            owner_id=teacher.id,
+            performance_percentage=performance_percentage,
+        )
+        if template_id not in {item.id for item in matches}:
             raise BadRequestException(
                 "The selected saved comment does not match this student's overall performance range."
             )
@@ -676,11 +668,7 @@ class ReportCommentService:
         if classroom.teacher_membership_id != teacher.id:
             raise ForbiddenException("Only the student's explicit class teacher can comment.")
 
-        (
-            ready,
-            performance_percentage,
-            grading_scale,
-        ) = await ReportCommentService._academic_readiness(
+        ready, performance_percentage = await ReportCommentService._academic_readiness(
             db,
             tenant_id=teacher.tenant_id,
             student_id=student_id,
@@ -688,7 +676,7 @@ class ReportCommentService:
             academic_term_id=payload.academic_term_id,
             use_cache=False,
         )
-        if not ready or performance_percentage is None or grading_scale is None:
+        if not ready or performance_percentage is None:
             if enforce_public_readiness:
                 raise BadRequestException(
                     "Class-teacher comment work begins after all expected results are finalized and locked."
@@ -698,9 +686,6 @@ class ReportCommentService:
                     "Teacher comments cannot be submitted until all expected results are locked."
                 )
             performance_percentage = performance_percentage or Decimal("0")
-            grade_snapshot = grading_scale.grade if grading_scale else "Pending"
-        else:
-            grade_snapshot = grading_scale.grade
 
         if payload.source_template_id is not None and enforce_public_readiness:
             matches = await ReportCommentService.templates_for_performance(
@@ -743,13 +728,11 @@ class ReportCommentService:
                 academic_term_id=payload.academic_term_id,
                 teacher_membership_id=teacher.id,
                 average_snapshot=performance_percentage,
-                grade_snapshot=grade_snapshot,
                 comment_text=payload.comment_text,
                 source_template_id=payload.source_template_id,
             )
         else:
             comment.average_snapshot = performance_percentage
-            comment.grade_snapshot = grade_snapshot
             comment.comment_text = payload.comment_text
             comment.source_template_id = payload.source_template_id
         comment.status = TeacherCommentStatus.SUBMITTED if submit else TeacherCommentStatus.DRAFT
@@ -785,8 +768,27 @@ class ReportCommentService:
         if not class_ids:
             return []
         tenant_id = teacher.tenant_id
+        # Match the same enrollment, class and academic period as the report's
+        # effective override. The teacher sees only whether it exists, not audit text.
+        has_admin_override = (
+            select(TeacherCommentOverride.id)
+            .where(
+                TeacherCommentOverride.tenant_id == tenant_id,
+                TeacherCommentOverride.student_id == StudentEnrollment.student_id,
+                TeacherCommentOverride.student_enrollment_id == StudentEnrollment.id,
+                TeacherCommentOverride.class_id == StudentEnrollment.class_id,
+                TeacherCommentOverride.academic_session_id == academic_session_id,
+                TeacherCommentOverride.academic_term_id == academic_term_id,
+                TeacherCommentOverride.withdrawn_at.is_(None),
+            )
+            .correlate(StudentEnrollment)
+            .exists()
+            .label("has_admin_override")
+        )
         statement = (
-            select(StudentEnrollment, Student) if include_student else select(StudentEnrollment)
+            select(StudentEnrollment, Student, has_admin_override)
+            if include_student
+            else select(StudentEnrollment, has_admin_override)
         )
         rows = (
             await db.execute(
@@ -818,7 +820,7 @@ class ReportCommentService:
                 raise MultipleResultsFound("Multiple authoritative enrollments for a student.")
             enrollments[enrollment.student_id] = enrollment
 
-        snapshots, scales = await resolve_result_readiness_batch(
+        snapshots = await resolve_result_readiness_batch(
             db,
             tenant_id=tenant_id,
             student_ids=set(enrollments),
@@ -826,7 +828,6 @@ class ReportCommentService:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
-        grades = {scale.id: scale.grade for scale in scales}
         comments = (
             await db.execute(
                 select(StudentTermTeacherComment).where(
@@ -851,20 +852,13 @@ class ReportCommentService:
         for row in rows:
             enrollment = row[0]
             snapshot = snapshots[enrollment.student_id]
-            grade = (
-                grades.get(snapshot.grading_scale_id)
-                if snapshot.complete
-                and snapshot.performance_percentage is not None
-                and snapshot.grading_scale_id
-                else None
-            )
             comment = comments_by_enrollment.get(enrollment.id)
             state = TeacherCommentReadState(
                 enrollment=enrollment,
                 snapshot=snapshot,
-                grade=grade,
                 comment=comment,
                 student=row[1] if include_student else None,
+                has_admin_override=bool(row.has_admin_override),
             )
             if state.stale_submission:
                 stale.append(len(states))
@@ -928,7 +922,7 @@ class ReportCommentService:
                 and current.id == enrollment_id
                 and current.class_id == class_id
             ]
-            fresh, fresh_scales = await resolve_result_readiness_batch(
+            fresh = await resolve_result_readiness_batch(
                 db,
                 tenant_id=tenant_id,
                 student_ids={states[index].enrollment.student_id for index in same_context},
@@ -937,21 +931,11 @@ class ReportCommentService:
                 academic_term_id=academic_term_id,
                 use_cache=False,
             )
-            fresh_grades = {scale.id: scale.grade for scale in fresh_scales}
             confirmed = []
             for index in same_context:
                 state = states[index]
                 snapshot = fresh[state.enrollment.student_id]
-                grade = (
-                    fresh_grades.get(snapshot.grading_scale_id)
-                    if (
-                        snapshot.complete
-                        and snapshot.performance_percentage is not None
-                        and snapshot.grading_scale_id
-                    )
-                    else None
-                )
-                revised = replace(state, snapshot=snapshot, grade=grade)
+                revised = replace(state, snapshot=snapshot)
                 states[index] = revised
                 if revised.stale_submission and revised.comment is not None:
                     confirmed.append(revised.comment)
@@ -1034,10 +1018,9 @@ class ReportCommentService:
                 .scalars()
                 .all()
             )
+            minima = active_minima(templates)
             for score in scores:
-                matches = [
-                    row for row in templates if row.minimum_score <= score <= row.maximum_score
-                ]
+                matches = matching_templates(templates, score, minima)
                 if len({(row.minimum_score, row.maximum_score) for row in matches}) > 1:
                     raise ConflictException(
                         "Overlapping active performance comment ranges exist. Resolve the range configuration."
@@ -1062,12 +1045,15 @@ class ReportCommentService:
                     admission_number=student.admission_number,
                     academic_ready=state.ready,
                     readiness_label="READY FOR COMMENT" if state.ready else "WAITING FOR RESULTS",
+                    expected_count=state.snapshot.expected_count,
+                    locked_count=state.snapshot.locked_count,
+                    missing_subject_names=list(state.snapshot.missing_subject_names),
                     average=score,
-                    overall_grade=state.grade,
                     comment=TeacherCommentResponse.model_validate(state.comment)
                     if state.comment
                     else None,
                     comment_status=state.status,
+                    has_admin_override=state.has_admin_override,
                     suggested_template=suggestions.get(score) if score is not None else None,
                 )
             )
@@ -1079,51 +1065,6 @@ class ReportCommentService:
         )
 
     @staticmethod
-    async def reconcile_grading_range(
-        db: AsyncSession, *, tenant_id: uuid.UUID, minimum: Decimal, maximum: Decimal
-    ) -> None:
-        """Invalidate submitted evidence only where the active grade no longer matches."""
-        comment = StudentTermTeacherComment
-        still_matches = (
-            select(GradingScale.id)
-            .where(
-                GradingScale.tenant_id == tenant_id,
-                GradingScale.is_active.is_(True),
-                GradingScale.min_score <= comment.average_snapshot,
-                GradingScale.max_score >= comment.average_snapshot,
-                GradingScale.grade == comment.grade_snapshot,
-            )
-            .exists()
-        )
-        active_period = (
-            select(AcademicTerm.id)
-            .join(AcademicSession, AcademicSession.id == AcademicTerm.academic_session_id)
-            .where(
-                AcademicTerm.tenant_id == tenant_id,
-                AcademicTerm.id == comment.academic_term_id,
-                AcademicTerm.academic_session_id == comment.academic_session_id,
-                AcademicTerm.is_current.is_(True),
-                AcademicTerm.status == AcademicTermStatus.OPEN,
-                AcademicSession.tenant_id == tenant_id,
-                AcademicSession.is_current.is_(True),
-                AcademicSession.status == AcademicSessionStatus.OPEN,
-            )
-            .exists()
-        )
-        await db.execute(
-            update(comment)
-            .where(
-                comment.tenant_id == tenant_id,
-                comment.status == TeacherCommentStatus.SUBMITTED,
-                comment.average_snapshot.between(minimum, maximum),
-                active_period,
-                ~still_matches,
-            )
-            .values(status=TeacherCommentStatus.NEEDS_REVIEW)
-            .execution_options(synchronize_session="fetch")
-        )
-
-    @staticmethod
     async def invalidate_for_result_change(
         db: AsyncSession,
         *,
@@ -1132,12 +1073,7 @@ class ReportCommentService:
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
     ) -> None:
-        await ReportReadinessCache.invalidate_context(
-            tenant_id=tenant_id,
-            student_id=student_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
+        """Invalidate stored comments; the score writer owns cache invalidation."""
         comments = list(
             (
                 await db.execute(
@@ -1224,6 +1160,132 @@ class ReportCommentService:
         return TeacherCommentOverrideResponse.model_validate(override)
 
     @staticmethod
+    def _active_override_scope(
+        *,
+        tenant_id: uuid.UUID,
+        student_id: uuid.UUID,
+        enrollment_id: uuid.UUID,
+        class_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> tuple[ColumnElement[bool], ...]:
+        return (
+            TeacherCommentOverride.tenant_id == tenant_id,
+            TeacherCommentOverride.student_id == student_id,
+            TeacherCommentOverride.student_enrollment_id == enrollment_id,
+            TeacherCommentOverride.class_id == class_id,
+            TeacherCommentOverride.academic_session_id == academic_session_id,
+            TeacherCommentOverride.academic_term_id == academic_term_id,
+            TeacherCommentOverride.withdrawn_at.is_(None),
+        )
+
+    @staticmethod
+    async def _latest_active_override(
+        db: AsyncSession,
+        *,
+        tenant_id: uuid.UUID,
+        student_id: uuid.UUID,
+        enrollment_id: uuid.UUID,
+        class_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> TeacherCommentOverride | None:
+        scope = ReportCommentService._active_override_scope(
+            tenant_id=tenant_id,
+            student_id=student_id,
+            enrollment_id=enrollment_id,
+            class_id=class_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        return (
+            await db.execute(
+                select(TeacherCommentOverride)
+                .where(*scope)
+                .order_by(
+                    TeacherCommentOverride.created_at.desc(), TeacherCommentOverride.id.desc()
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
+    async def get_active_override(
+        db: AsyncSession,
+        *,
+        admin: TenantAdmin,
+        student_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+    ) -> TeacherCommentOverrideResponse | None:
+        enrollment, classroom = await ReportCommentService._current_comment_context(
+            db,
+            tenant_id=admin.tenant_id,
+            student_id=student_id,
+            academic_session_id=academic_session_id,
+        )
+        override = await ReportCommentService._latest_active_override(
+            db,
+            tenant_id=admin.tenant_id,
+            student_id=student_id,
+            enrollment_id=enrollment.id,
+            class_id=classroom.id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        return TeacherCommentOverrideResponse.model_validate(override) if override else None
+
+    @staticmethod
+    async def withdraw_override(
+        db: AsyncSession, *, admin: TenantAdmin, override_id: uuid.UUID
+    ) -> None:
+        await acquire_academic_lifecycle_lock(db, tenant_id=admin.tenant_id)
+        target = (
+            await db.execute(
+                select(TeacherCommentOverride).where(
+                    TeacherCommentOverride.id == override_id,
+                    TeacherCommentOverride.tenant_id == admin.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if target is None:
+            raise NotFoundException("Teacher comment override not found.")
+        if target.withdrawn_at is not None:
+            return
+        enrollment, classroom = await ReportCommentService._current_comment_context(
+            db,
+            tenant_id=admin.tenant_id,
+            student_id=target.student_id,
+            academic_session_id=target.academic_session_id,
+        )
+        context = {
+            "tenant_id": admin.tenant_id,
+            "student_id": target.student_id,
+            "enrollment_id": enrollment.id,
+            "class_id": classroom.id,
+            "academic_session_id": target.academic_session_id,
+            "academic_term_id": target.academic_term_id,
+        }
+        current = await ReportCommentService._latest_active_override(db, **context)
+        if current is None or current.id != override_id:
+            raise ConflictException("The active override changed. Reopen it and try again.")
+        # Withdraw the effective replacement for this scope. A superseded override
+        # must not silently become effective again.
+        await db.execute(
+            update(TeacherCommentOverride)
+            .where(*ReportCommentService._active_override_scope(**context))
+            .values(withdrawn_at=datetime.now(timezone.utc), withdrawn_by_admin_id=admin.id)
+        )
+        await ReportCardRepository.mark_outdated_for_student_period(
+            db,
+            admin.tenant_id,
+            target.student_id,
+            target.academic_session_id,
+            target.academic_term_id,
+        )
+        await db.commit()
+
+    @staticmethod
     async def effective_teacher_comment(
         db: AsyncSession,
         *,
@@ -1238,21 +1300,15 @@ class ReportCommentService:
             student_id=student_id,
             academic_session_id=academic_session_id,
         )
-        override = (
-            await db.execute(
-                select(TeacherCommentOverride)
-                .where(
-                    TeacherCommentOverride.tenant_id == tenant_id,
-                    TeacherCommentOverride.student_id == student_id,
-                    TeacherCommentOverride.student_enrollment_id == enrollment.id,
-                    TeacherCommentOverride.class_id == classroom.id,
-                    TeacherCommentOverride.academic_session_id == academic_session_id,
-                    TeacherCommentOverride.academic_term_id == academic_term_id,
-                )
-                .order_by(TeacherCommentOverride.created_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        override = await ReportCommentService._latest_active_override(
+            db,
+            tenant_id=tenant_id,
+            student_id=student_id,
+            enrollment_id=enrollment.id,
+            class_id=classroom.id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
         if override is not None:
             return (
                 override.comment_text,
@@ -1288,11 +1344,7 @@ class ReportCommentService:
             raise BadRequestException(
                 "Teacher comment is missing or needs review; an explicit admin override is required."
             )
-        (
-            ready,
-            performance_percentage,
-            grading_scale,
-        ) = await ReportCommentService._academic_readiness(
+        ready, performance_percentage = await ReportCommentService._academic_readiness(
             db,
             tenant_id=tenant_id,
             student_id=student_id,
@@ -1300,12 +1352,7 @@ class ReportCommentService:
             academic_term_id=academic_term_id,
             use_cache=False,
         )
-        if (
-            not ready
-            or performance_percentage != comment.average_snapshot
-            or grading_scale is None
-            or grading_scale.grade != comment.grade_snapshot
-        ):
+        if not ready or performance_percentage != comment.average_snapshot:
             comment.status = TeacherCommentStatus.NEEDS_REVIEW
             db.add(comment)
             await db.flush()

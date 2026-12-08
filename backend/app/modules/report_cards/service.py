@@ -34,8 +34,12 @@ from app.modules.report_cards.models import (
     ReportCardSubjectLine,
 )
 from app.modules.report_cards.performance_service import calculate_report_performance
-from app.modules.report_cards.principal_comment_policy import require_admin_template_for_performance
+from app.modules.report_cards.principal_comment_policy import (
+    refresh_principal_comment_for_performance,
+    require_admin_template_for_performance,
+)
 from app.modules.report_cards.overview_batch import ReportOverviewBatch
+from app.modules.report_cards.publication_guard import require_finalized_class_positions
 from app.modules.report_cards.repository import (
     ReportCardMetadata,
     ReportCardRepository,
@@ -58,6 +62,7 @@ from app.modules.student_academics.curriculum_models import ClassTermDepartmentA
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
 from app.modules.student_academics.models import AcademicResultStatus
 from app.modules.student_academics.repository import StudentAcademicRepository
+from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.students.models import Student
 from app.modules.students.repository import (
     StudentEnrollmentRepository,
@@ -90,13 +95,10 @@ class ReportCardService:
         student_id: uuid.UUID,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
+        *,
+        queue_readiness_invalidation: bool = True,
     ) -> None:
-        await ReportReadinessCache.invalidate_context(
-            tenant_id=tenant_id,
-            student_id=student_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
+        """Update report evidence inside the transaction, not its Redis snapshot."""
         await ReportCommentService.invalidate_for_result_change(
             db,
             tenant_id=tenant_id,
@@ -111,6 +113,14 @@ class ReportCardService:
             academic_session_id,
             academic_term_id,
         )
+        if queue_readiness_invalidation:
+            ReportReadinessCache.defer_context_invalidation(
+                db,
+                tenant_id=tenant_id,
+                student_id=student_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+            )
 
     @staticmethod
     async def mark_outdated_for_placement_change(
@@ -426,6 +436,8 @@ class ReportCardService:
         principal_template_id: uuid.UUID | None,
         apply_default_principal_template: bool,
         replaces: ReportCard | None = None,
+        expected_class_id: uuid.UUID | None = None,
+        preserve_replaced_principal_comment: bool = False,
     ) -> ReportCard:
         placement = await ReportCardService._placement_snapshot(
             db,
@@ -434,6 +446,10 @@ class ReportCardService:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
+        if expected_class_id is not None and placement["class_id"] != expected_class_id:
+            raise BadRequestException(
+                "Student no longer belongs to the selected class for this session."
+            )
         _, ready_results, _ = await ReportCardService._ready_results(
             db,
             tenant_id=actor.tenant_id,
@@ -467,14 +483,29 @@ class ReportCardService:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
-        principal_text, principal_source_template_id = await ReportCardService._principal_comment(
-            db,
-            actor=actor,
-            performance_percentage=performance.percentage,
-            principal_comment=principal_comment,
-            principal_template_id=principal_template_id,
-            apply_default=apply_default_principal_template,
-        )
+        if preserve_replaced_principal_comment and replaces is not None:
+            (
+                principal_text,
+                principal_source_template_id,
+            ) = await refresh_principal_comment_for_performance(
+                db,
+                admin=actor,
+                saved_text=replaces.principal_comment,
+                source_template_id=replaces.principal_comment_source_template_id,
+                performance_percentage=performance.percentage,
+            )
+        else:
+            (
+                principal_text,
+                principal_source_template_id,
+            ) = await ReportCardService._principal_comment(
+                db,
+                actor=actor,
+                performance_percentage=performance.percentage,
+                principal_comment=principal_comment,
+                principal_template_id=principal_template_id,
+                apply_default=apply_default_principal_template,
+            )
 
         version = await ReportCardRepository.next_version(
             db,
@@ -612,6 +643,8 @@ class ReportCardService:
             [(card.student_id, card.average_score) for card in cards]
         )
         for card in cards:
+            if card.status != ReportCardStatus.DRAFT:
+                continue
             card.position = ranks.get(card.student_id)
             card.position_out_of = len(cards)
             await ReportCardRepository.save(db, card)
@@ -622,6 +655,8 @@ class ReportCardService:
         actor: TenantAdmin,
         payload: ReportCardGenerateRequest,
     ) -> ReportCardResponse | ReportCardBulkGenerateResponse:
+        # Mounted alongside read-only routes, so this mutation owns its guard.
+        await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
         if payload.class_id is None:
             assert payload.student_id is not None
             return await ReportCardService.generate_for_student(
@@ -635,8 +670,9 @@ class ReportCardService:
                 apply_default_principal_template=payload.apply_default_principal_template,
             )
 
-        # Freeze the population once, then process bounded batches. This avoids
-        # offset drift while keeping each transaction small for large schools.
+        # The legacy synchronous path publishes a coherent class snapshot in
+        # one transaction. Large batches can instead use the background jobs.
+        await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student_ids = list(
             (
                 await db.execute(
@@ -669,6 +705,7 @@ class ReportCardService:
                             apply_default_principal_template=payload.apply_default_principal_template,
                             commit=False,
                             apply_positions=False,
+                            expected_class_id=payload.class_id,
                         )
                     # Only record success after the savepoint itself released.
                     # A failure during savepoint release must not leave a phantom ID
@@ -676,7 +713,6 @@ class ReportCardService:
                     generated_ids.append(response.id)
                 except BadRequestException as exc:
                     skipped.append({"student_id": str(student_id), "reason": str(exc)})
-            await db.commit()
 
         await ReportCardService._apply_class_positions(
             db,
@@ -705,7 +741,68 @@ class ReportCardService:
         apply_default_principal_template: bool = False,
         commit: bool = True,
         apply_positions: bool = True,
+        expected_class_id: uuid.UUID | None = None,
     ) -> ReportCardResponse:
+        card, _ = await ReportCardService._prepare_student_draft(
+            db,
+            actor,
+            student_id=student_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            principal_comment=principal_comment,
+            principal_template_id=principal_template_id,
+            apply_default_principal_template=apply_default_principal_template,
+            expected_class_id=expected_class_id,
+        )
+        if apply_positions and card.class_id is not None:
+            await ReportCardService._apply_class_positions(
+                db,
+                actor.tenant_id,
+                card.class_id,
+                academic_session_id,
+                academic_term_id,
+            )
+        if commit:
+            await db.commit()
+        return await ReportCardService.get(db, actor, card.id)
+
+    @staticmethod
+    async def generate_or_refresh_for_student(
+        db: AsyncSession,
+        actor: TenantAdmin,
+        *,
+        student_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+        expected_class_id: uuid.UUID,
+        apply_default_principal_template: bool = False,
+    ) -> tuple[ReportCard, bool]:
+        """Build one bulk draft inside the worker's savepoint; do not commit here."""
+        return await ReportCardService._prepare_student_draft(
+            db,
+            actor,
+            student_id=student_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+            apply_default_principal_template=apply_default_principal_template,
+            expected_class_id=expected_class_id,
+            refresh_outdated_draft=True,
+        )
+
+    @staticmethod
+    async def _prepare_student_draft(
+        db: AsyncSession,
+        actor: TenantAdmin,
+        *,
+        student_id: uuid.UUID,
+        academic_session_id: uuid.UUID,
+        academic_term_id: uuid.UUID,
+        principal_comment: str | None = None,
+        principal_template_id: uuid.UUID | None = None,
+        apply_default_principal_template: bool = False,
+        expected_class_id: uuid.UUID | None = None,
+        refresh_outdated_draft: bool = False,
+    ) -> tuple[ReportCard, bool]:
         await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
         student = await StudentRepository.get_student_by_id(
             db=db,
@@ -715,15 +812,38 @@ class ReportCardService:
         if student is None:
             raise NotFoundException("Student not found.")
 
+        if expected_class_id is not None and (
+            student.is_archived or student.class_id != expected_class_id
+        ):
+            raise BadRequestException("Student no longer matches this job scope.")
+
         existing_draft = await ReportCardRepository.get_current_draft(
             db,
             actor.tenant_id,
             student_id,
             academic_session_id,
             academic_term_id,
+            lock=refresh_outdated_draft,
         )
         if existing_draft is not None:
-            raise BadRequestException("A current report draft already exists for this student.")
+            if not refresh_outdated_draft or not existing_draft.is_outdated:
+                raise BadRequestException("A current report draft already exists for this student.")
+            if existing_draft.class_id != expected_class_id:
+                raise BadRequestException("The outdated draft is outside the selected class.")
+            card = await ReportCardService._create_card_from_results(
+                db,
+                actor=actor,
+                student=student,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+                principal_comment=None,
+                principal_template_id=None,
+                apply_default_principal_template=False,
+                replaces=existing_draft,
+                expected_class_id=expected_class_id,
+                preserve_replaced_principal_comment=True,
+            )
+            return card, True
 
         published = await ReportCardRepository.get_current_published(
             db,
@@ -745,18 +865,14 @@ class ReportCardService:
             principal_template_id=principal_template_id,
             apply_default_principal_template=apply_default_principal_template,
             replaces=published,
+            expected_class_id=expected_class_id,
+            preserve_replaced_principal_comment=(
+                refresh_outdated_draft
+                and published is not None
+                and published.principal_comment is not None
+            ),
         )
-        if apply_positions and card.class_id is not None:
-            await ReportCardService._apply_class_positions(
-                db,
-                actor.tenant_id,
-                card.class_id,
-                academic_session_id,
-                academic_term_id,
-            )
-        if commit:
-            await db.commit()
-        return await ReportCardService.get(db, actor, card.id)
+        return card, False
 
     @staticmethod
     async def regenerate(
@@ -797,10 +913,11 @@ class ReportCardService:
             student=student,
             academic_session_id=existing.academic_session_id,
             academic_term_id=existing.academic_term_id,
-            principal_comment=existing.principal_comment,
+            principal_comment=None,
             principal_template_id=None,
             apply_default_principal_template=False,
             replaces=existing,
+            preserve_replaced_principal_comment=True,
         )
         if card.class_id is not None:
             await ReportCardService._apply_class_positions(
@@ -859,6 +976,7 @@ class ReportCardService:
             tenant_id=actor.tenant_id,
             class_id=class_id,
             search=search,
+            search_full_name=True,
             offset=page_offset,
             limit=page_limit,
         )
@@ -902,6 +1020,7 @@ class ReportCardService:
         search: str | None,
         offset: int,
         limit: int,
+        readiness_status: str | None = None,
     ) -> AdminBroadsheetResponse:
         await TeacherBroadsheetService._period(
             db,
@@ -928,19 +1047,52 @@ class ReportCardService:
 
             roster_query = roster_query.where(*(match(part) for part in search.split()))
         roster = roster_query.subquery()
-        total = (await db.execute(select(func.count()).select_from(roster))).scalar_one()
-        page = (
-            select(roster)
-            .order_by(roster.c.last_name, roster.c.first_name, roster.c.student_id)
-            .offset(offset)
-            .limit(limit)
-            .cte("admin_broadsheet_page")
-        )
-        roster_rows = (
-            await db.execute(
-                select(page).order_by(page.c.last_name, page.c.first_name, page.c.student_id)
+        roster_total = (await db.execute(select(func.count()).select_from(roster))).scalar_one()
+        total = roster_total
+        ordering = (roster.c.last_name, roster.c.first_name, roster.c.student_id)
+        if readiness_status is None:
+            page = (
+                select(roster)
+                .order_by(*ordering)
+                .offset(offset)
+                .limit(limit)
+                .cte("admin_broadsheet_page")
             )
-        ).all()
+            roster_rows = (
+                await db.execute(
+                    select(page).order_by(page.c.last_name, page.c.first_name, page.c.student_id)
+                )
+            ).all()
+            overview = None
+        else:
+            # Readiness uses academic and comment evidence, so filter the scoped
+            # roster in batches before paging. Only page rows get portrait URLs.
+            roster_rows = []
+            overview = []
+            total = 0
+            batch_size = 200
+            for start in range(0, roster_total, batch_size):
+                batch = (
+                    await db.execute(
+                        select(roster).order_by(*ordering).offset(start).limit(batch_size)
+                    )
+                ).all()
+                batch_overview = await ReportCardService._overview_rows(
+                    db,
+                    actor,
+                    students=batch,
+                    class_id=class_id,
+                    academic_session_id=academic_session_id,
+                    academic_term_id=academic_term_id,
+                )
+                for row, readiness in zip(batch, batch_overview, strict=True):
+                    if readiness.report_readiness != readiness_status:
+                        continue
+                    if offset <= total < offset + limit:
+                        roster_rows.append(row)
+                        overview.append(readiness)
+                    total += 1
+
         if not roster_rows:
             return AdminBroadsheetResponse(items=[], total=total)
 
@@ -972,14 +1124,15 @@ class ReportCardService:
                 )
             )
 
-        overview = await ReportCardService._overview_rows(
-            db,
-            actor,
-            students=roster_rows,
-            class_id=class_id,
-            academic_session_id=academic_session_id,
-            academic_term_id=academic_term_id,
-        )
+        if overview is None:
+            overview = await ReportCardService._overview_rows(
+                db,
+                actor,
+                students=roster_rows,
+                class_id=class_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+            )
         return AdminBroadsheetResponse(
             items=[
                 AdminBroadsheetRow(
@@ -1062,8 +1215,8 @@ class ReportCardService:
                     submitted_count=readiness.locked_count,
                     expected_count=readiness.expected_count,
                     teacher_comment_status=teacher_status,
+                    admin_commented=entry.admin_commented,
                     performance_percentage=readiness.performance_percentage,
-                    overall_grade=readiness.overall_grade,
                     principal_comment_status=(
                         "available" if entry.principal_available else "manual"
                     ),
@@ -1102,6 +1255,7 @@ class ReportCardService:
             raise BadRequestException(
                 "Outdated report cards must be regenerated before publication."
             )
+        await require_finalized_class_positions(db, card)
 
         expected, ready_results, _ = await ReportCardService._ready_results(
             db,

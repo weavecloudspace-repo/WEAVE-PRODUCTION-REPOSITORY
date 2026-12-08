@@ -208,9 +208,9 @@ function SubscriptionOptionsPage() {
         <div className="flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-text">
-                {term ? termLabel(term) : "Term plan"}
-              </h2>
+              {term ? (
+                <h2 className="text-lg font-semibold text-text">{termLabel(term)}</h2>
+              ) : null}
               {planOptions?.current_plan ? (
                 <Badge variant="success">
                   {formatPlanName(planOptions.current_plan)} ?{" "}

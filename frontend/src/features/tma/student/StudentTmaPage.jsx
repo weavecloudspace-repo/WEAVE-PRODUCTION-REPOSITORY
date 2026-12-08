@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useDashboardStartupPending } from "../../../components/layout/dashboardStartupContext";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import DashboardLayout from "../../../components/layout/DashboardLayout";
 import { academicService } from "../../../services/academicService";
@@ -32,6 +33,7 @@ export default function StudentTmaPage() {
     error: null,
   });
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading your assignment…");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState(false);

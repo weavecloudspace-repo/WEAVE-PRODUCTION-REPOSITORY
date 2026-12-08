@@ -1,7 +1,9 @@
 import { Suspense, useEffect, useRef } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import SubscriptionProvider from "../features/subscriptions/SubscriptionProvider";
+import DashboardStartupBoundary from "../components/layout/DashboardStartupBoundary";
+import DashboardStartupNavigate from "../components/layout/DashboardStartupNavigate";
 import LoadingState from "../components/shared/LoadingState";
 import { APP_NAVIGATE_EVENT, NAVIGATION_ABORT_EVENT } from "../services/api";
 import { loadRuntimeConfig } from "../services/runtimeConfigService";
@@ -65,23 +67,25 @@ function AppRoutes() {
       <SubscriptionProvider>
         <RouteChangeAbortBridge />
         <ScrollToTopOnRouteChange />
-        <Suspense fallback={<LoadingState label="Loading workspace..." />}>
-          <Routes>
-            {publicRoutes}
+        <DashboardStartupBoundary>
+          <Suspense fallback={<LoadingState label="Loading workspace..." startup />}>
+            <Routes>
+              {publicRoutes}
 
-          <Route element={<ProtectedRoute />}>
-            <Route path="/profile" element={<ProfileSettingsPage />} />
-            <Route path="/legal" element={<LegalPage />} />
-            {adminRoutes}
-            {teacherRoutes}
-            {studentRoutes}
-            {parentRoutes}
-            {superadminRoutes}
-          </Route>
+              <Route element={<ProtectedRoute />}>
+                <Route path="/profile" element={<ProfileSettingsPage />} />
+                <Route path="/legal" element={<LegalPage />} />
+                {adminRoutes}
+                {teacherRoutes}
+                {studentRoutes}
+                {parentRoutes}
+                {superadminRoutes}
+              </Route>
 
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
+              <Route path="*" element={<DashboardStartupNavigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </DashboardStartupBoundary>
       </SubscriptionProvider>
     </BrowserRouter>
   );

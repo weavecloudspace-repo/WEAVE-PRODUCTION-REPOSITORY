@@ -1,3 +1,5 @@
+import { averageResultMaximum, formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, FileText } from "lucide-react";
 import DashboardLayout from "../../components/layout/DashboardLayout";
@@ -32,6 +34,7 @@ function ParentResultsPage() {
   } = useParentChildren();
   const [childResults, setChildResults] = useState([]);
   const [isLoadingResults, setIsLoadingResults] = useState(false);
+  const [settledAcademicsChildId, setSettledAcademicsChildId] = useState("");
 
   const childAverage = averageScore(childResults);
   const subjectHighlights = bestAndWeakestSubject(childResults);
@@ -66,7 +69,10 @@ function ParentResultsPage() {
         setChildResults([]);
         setLoadError(getErrorMessage(error, "Failed to load child results."));
       } finally {
-        if (mounted) setIsLoadingResults(false);
+        if (mounted) {
+          setSettledAcademicsChildId(selectedChildId);
+          setIsLoadingResults(false);
+        }
       }
     }
 
@@ -77,10 +83,15 @@ function ParentResultsPage() {
     };
   }, [selectedChildId, setLoadError]);
 
+  useDashboardStartupPending(
+    isLoading || Boolean(selectedChildId && settledAcademicsChildId !== selectedChildId),
+    "Loading results...",
+  );
+
   if (isLoading) {
     return (
       <DashboardLayout role="parent" title="Results">
-        <LoadingState label="Loading results..." />
+        <LoadingState label="Loading results..." startup />
       </DashboardLayout>
     );
   }
@@ -112,7 +123,7 @@ function ParentResultsPage() {
           <section className="stat-grid stat-grid-four">
             <StatCard
               label="Average Score"
-              value={childAverage}
+              value={childResults.length ? formatScoreWithMaximum(childAverage, averageResultMaximum(childResults)) : "—"}
               description="selected child"
               icon={BarChart3}
               tone={childResults.length > 0 ? "success" : "warning"}
@@ -207,7 +218,7 @@ function ParentResultsPage() {
                     </>
                   )}
                   trailingColumns={[
-                    { label: "Total", render: (result) => cleanText(result.total_score) },
+                    { label: "Total", render: (result) => formatScoreWithMaximum(result.total_score, result.maximum_score) },
                     { label: "Grade", render: (result) => <Badge variant="success">{cleanText(result.grade)}</Badge> },
                   ]}
                 />

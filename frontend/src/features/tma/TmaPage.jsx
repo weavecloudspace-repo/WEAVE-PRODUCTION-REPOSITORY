@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Plus,
@@ -267,6 +268,7 @@ export default function TmaPage({ role }) {
   const [assignment, setAssignment] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading assignments…");
   const [listLoading, setListLoading] = useState(false);
   const [submissionLoading, setSubmissionLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);

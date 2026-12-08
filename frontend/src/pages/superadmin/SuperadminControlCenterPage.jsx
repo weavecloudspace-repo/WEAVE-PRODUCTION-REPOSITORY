@@ -149,7 +149,7 @@ function SuperadminControlCenterPage() {
   if (isLoading && !platformControl) {
     return (
       <DashboardLayout role="superadmin" title="Control Center">
-        <LoadingState label="Loading control center..." />
+        <LoadingState label="Loading control center..." startup />
       </DashboardLayout>
     );
   }

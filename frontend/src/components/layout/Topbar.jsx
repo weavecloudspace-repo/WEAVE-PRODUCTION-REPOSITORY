@@ -11,10 +11,15 @@ import {
   Sun,
   Trash2,
   UserRound,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { useTeacherCommentJobAccess } from "../../features/academic-jobs/useTeacherCommentJobAccess";
+import { useTeacherClassDutyAccess } from "../../features/teachers/TeacherClassDutyAccessContext";
+import TopbarJobs from "../../features/academic-jobs/TopbarJobs";
 import { formatCurrentPlanName } from "../../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../../features/subscriptions/useSubscription";
 import { authSession } from "../../services/api";
@@ -31,7 +36,16 @@ import {
   getSavedAccessibilityPreferences,
   saveAccessibilityPreferences,
 } from "../../utils/accessibilityPreferences";
+import {
+  DASHBOARD_SOUND_KEY,
+  dashboardSoundsEnabled,
+  playDashboardSound,
+  setDashboardSoundsEnabled,
+  shouldSoundForNotification,
+  unlockDashboardSounds,
+} from "../../utils/dashboardSounds";
 import { cn } from "../../utils/cn";
+import { notificationInboxHref } from "../../utils/notificationDeepLink";
 import {
   getUserAvatarSrc,
   displayName as resolveDisplayName,
@@ -70,27 +84,6 @@ const schoolSwitchPaths = {
   parent: "/parent/schools",
 };
 
-const notificationPanelClearedKey = (user) =>
-  `weave:notification-panel-cleared:${user?.tenant_id || user?.id || "global"}`;
-
-const readPanelClearedIds = (user) => {
-  try {
-    const value = JSON.parse(
-      window.sessionStorage.getItem(notificationPanelClearedKey(user)) || "[]",
-    );
-    return new Set(Array.isArray(value) ? value.map(String) : []);
-  } catch {
-    return new Set();
-  }
-};
-
-const savePanelClearedIds = (user, ids) => {
-  window.sessionStorage.setItem(
-    notificationPanelClearedKey(user),
-    JSON.stringify([...ids]),
-  );
-};
-
 export default function Topbar({
   role,
   onOpenMobileNav,
@@ -103,12 +96,21 @@ export default function Topbar({
   const isAccountScope =
     ["parent_account", "teacher_account"].includes(actorType) &&
     !user?.tenant_id;
-  const { isTenantAdmin, planCode } = useSubscription();
+  const { isTenantAdmin, planCode, entitlements } = useSubscription();
+  const { hasClassTeacherDuties } = useTeacherClassDutyAccess();
+  const teacherJobs = useTeacherCommentJobAccess(role === "teacher" && !isAccountScope && hasClassTeacherDuties);
+  const jobsAllowed = role === "admin"
+    ? Boolean(entitlements?.features?.bulk_academic_operations)
+    : role === "teacher" && teacherJobs.can_view;
+  const importsAllowed = role === "admin" && planCode !== "free_trial" && Boolean(entitlements?.features?.bulk_import);
+  const [soundsEnabled, setSoundsEnabled] = useState(() => dashboardSoundsEnabled());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [clearingNotifications, setClearingNotifications] = useState(false);
+  const [clearNotificationsError, setClearNotificationsError] = useState("");
   const [notificationsError, setNotificationsError] = useState("");
   const [notificationRefreshKey, setNotificationRefreshKey] = useState(0);
   const [failedSchoolLogoUrl, setFailedSchoolLogoUrl] = useState("");
@@ -117,6 +119,7 @@ export default function Topbar({
       ? "light"
       : document.documentElement.dataset.theme || "light",
   );
+  const actorKey = `${user.tenant_id || "account"}:${user.id || "user"}`;
   const userName = getUserLabel(user);
   const avatarSrc = getUserAvatarSrc(user);
   const canSearchWorkspace = !isAccountScope && workspaceSearchRoles.has(role);
@@ -153,14 +156,10 @@ export default function Topbar({
       setNotificationsLoading(true);
       setNotificationsError("");
       try {
-        const response = await notificationService.list({ limit: 100 });
+        const response = await notificationService.list({ limit: 5 });
         if (!mounted) return;
-        const clearedIds = readPanelClearedIds(user);
-        const items = (response?.items || []).filter(
-          (item) => !clearedIds.has(String(item.id)),
-        );
-        setNotifications(items.slice(0, 5));
-        setUnreadCount(items.filter((item) => item.status === "unread").length);
+        setNotifications(response?.items || []);
+        setUnreadCount(response?.unread_count ?? 0);
       } catch {
         if (!mounted) return;
         setNotifications([]);
@@ -176,7 +175,7 @@ export default function Topbar({
     return () => {
       mounted = false;
     };
-  }, [isAccountScope, isSuperadmin, notificationRefreshKey, role]);
+  }, [actorKey, isAccountScope, isSuperadmin, notificationRefreshKey, role]);
 
   useEffect(() => {
     if (isAccountScope) return undefined;
@@ -202,8 +201,12 @@ export default function Topbar({
 
     const refreshNotifications = () =>
       setNotificationRefreshKey((value) => value + 1);
+    const seen = new Set();
     const unsubscribers = NOTIFICATION_REALTIME_EVENTS.map((eventType) =>
-      realtimeClient.subscribe(eventType, refreshNotifications),
+      realtimeClient.subscribe(eventType, (message) => {
+        refreshNotifications();
+        if (shouldSoundForNotification(message, importsAllowed, seen)) playDashboardSound("notice");
+      }),
     );
     unsubscribers.push(
       realtimeClient.subscribeConnection((state) => {
@@ -212,7 +215,31 @@ export default function Topbar({
     );
 
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [actorKey, importsAllowed, isAccountScope]);
+
+  useEffect(() => {
+    if (isAccountScope) return undefined;
+    const syncSoundPreference = (event) => {
+      if (event.key === DASHBOARD_SOUND_KEY || event.key === null) {
+        setSoundsEnabled(dashboardSoundsEnabled());
+      }
+    };
+    window.addEventListener("pointerup", unlockDashboardSounds, { capture: true, passive: true });
+    window.addEventListener("keydown", unlockDashboardSounds, true);
+    window.addEventListener("storage", syncSoundPreference);
+    return () => {
+      window.removeEventListener("pointerup", unlockDashboardSounds, true);
+      window.removeEventListener("keydown", unlockDashboardSounds, true);
+      window.removeEventListener("storage", syncSoundPreference);
+    };
   }, [isAccountScope]);
+
+  const toggleSounds = (event) => {
+    const enabled = !soundsEnabled;
+    setDashboardSoundsEnabled(enabled);
+    setSoundsEnabled(enabled);
+    if (enabled) unlockDashboardSounds(event.nativeEvent);
+  };
 
   useEffect(() => {
     const syncThemeHint = () => {
@@ -260,12 +287,21 @@ export default function Topbar({
     }
   };
 
-  const clearAllNotifications = () => {
-    const clearedIds = readPanelClearedIds(user);
-    notifications.forEach((item) => clearedIds.add(String(item.id)));
-    savePanelClearedIds(user, clearedIds);
-    setNotifications([]);
-    setUnreadCount(0);
+  const clearAllNotifications = async () => {
+    if (clearingNotifications || notificationsLoading || !notifications.length) return;
+    const ids = notifications.map(({ id }) => id);
+    setClearingNotifications(true);
+    setClearNotificationsError("");
+    try {
+      await notificationService.dismissBatch(ids);
+      const dismissed = new Set(ids);
+      setNotifications((current) => current.filter(({ id }) => !dismissed.has(id)));
+      emitNotificationsChanged();
+    } catch {
+      setClearNotificationsError("Could not clear notifications. Try again.");
+    } finally {
+      setClearingNotifications(false);
+    }
   };
 
   return (
@@ -342,6 +378,14 @@ export default function Topbar({
         )}
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {jobsAllowed || importsAllowed ? (
+            <TopbarJobs
+              key={`${user.tenant_id || "school"}:${user.id || "admin"}`}
+              role={role}
+              academic={jobsAllowed}
+              imports={importsAllowed}
+            />
+          ) : null}
           {!isAccountScope ? (
             <Dropdown
               align="right"
@@ -369,13 +413,25 @@ export default function Topbar({
                     Notifications
                   </p>
                   <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      aria-label="Dashboard sounds"
+                      aria-pressed={soundsEnabled}
+                      title={soundsEnabled ? "Mute dashboard sounds" : "Enable dashboard sounds"}
+                      onClick={toggleSounds}
+                      className="grid h-8 w-8 place-items-center rounded-md text-text-muted hover:bg-surface-muted hover:text-text"
+                    >
+                      {soundsEnabled ? <Volume2 aria-hidden="true" className="h-4 w-4" /> : <VolumeX aria-hidden="true" className="h-4 w-4" />}
+                    </button>
                     {notifications.length > 0 ? (
                       <button
                         type="button"
                         className="text-xs font-semibold text-text-muted transition hover:text-text"
                         onClick={clearAllNotifications}
+                        disabled={clearingNotifications || notificationsLoading}
+                        title="Clear notifications shown here"
                       >
-                        Clear all
+                        {clearingNotifications ? "Clearing…" : "Clear all"}
                       </button>
                     ) : null}
                     <Link
@@ -387,6 +443,9 @@ export default function Topbar({
                     </Link>
                   </div>
                 </div>
+                {clearNotificationsError && (
+                  <p role="alert" className="text-xs text-error">{clearNotificationsError}</p>
+                )}
                 {notificationsLoading ? (
                   <p className="rounded-xl border border-border px-3 py-4 text-sm text-text-muted">
                     Loading notifications...
@@ -406,31 +465,26 @@ export default function Topbar({
                   </div>
                 ) : notifications.length > 0 ? (
                   notifications.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-border bg-surface px-3 py-2"
-                    >
-                      <div className="flex items-start gap-2">
-                        <p className="min-w-0 flex-1 line-clamp-1 text-sm font-semibold text-text">
-                          {item.title}
-                        </p>
-                        {item.status !== "unread" ? (
-                          <button
-                            type="button"
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-faint transition hover:bg-error-soft hover:text-error"
-                            aria-label="Delete notification"
-                            onClick={() => deleteReadNotification(item.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-xs text-text-muted">
-                        {item.preview}
-                      </p>
-                      <p className="mt-1 text-[11px] text-text-faint">
-                        {notificationTimestamp(item.delivered_at)}
-                      </p>
+                    <div key={item.id} className="flex items-start gap-1 rounded-xl border border-border bg-surface">
+                      <Link
+                        to={notificationInboxHref(notificationPath, item.id)}
+                        onClick={() => setNotificationsOpen(false)}
+                        className="block min-h-11 min-w-0 flex-1 rounded-xl px-3 py-2 transition hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <p className="line-clamp-1 text-sm font-semibold text-text">{item.title}</p>
+                        <p className="mt-1 line-clamp-2 text-xs text-text-muted">{item.preview}</p>
+                        <p className="mt-1 text-[11px] text-text-faint">{notificationTimestamp(item.delivered_at)}</p>
+                      </Link>
+                      {item.status !== "unread" ? (
+                        <button
+                          type="button"
+                          className="m-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-text-faint transition hover:bg-error-soft hover:text-error sm:h-8 sm:w-8"
+                          aria-label="Delete notification"
+                          onClick={() => deleteReadNotification(item.id)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      ) : null}
                     </div>
                   ))
                 ) : (

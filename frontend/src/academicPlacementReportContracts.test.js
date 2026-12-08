@@ -91,19 +91,22 @@ test("report-card workspace uses authoritative readiness and audited teacher ove
   assert.doesNotMatch(workspace, /generate_for_class/);
 });
 
-test("class report generation uses the admins performance-range defaults", () => {
-  const workspace = readSource(
-    "features",
-    "academic-admin",
-    "ReportCardsWorkspace.jsx",
-  );
-
-  assert.match(workspace, /generationTarget === "class"/);
+test("class report generation lives in Bulk Operations and uses the principal defaults", () => {
+  const bulk = readSource("features", "academic-admin", "BulkAcademicActionsWorkspace.jsx");
+  assert.match(bulk, /Generate class report cards/);
+  assert.match(bulk, /enqueue\("report.generate", \{[\s\S]*?apply_default_principal_template: true/);
+  const workspace = readSource("features", "academic-admin", "ReportCardsWorkspace.jsx");
+  assert.doesNotMatch(workspace, /Generation target|Entire class|enqueue\("report.generate"/);
+  assert.match(workspace, /<ReportCardStudentSearch/);
   assert.match(workspace, /payload\.apply_default_principal_template = true/);
-  assert.match(
-    workspace,
-    /Each student receives your default active principal comment for the inclusive performance range/,
-  );
+});
+
+test("report-card autocomplete delegates to the existing class-and-period scoped overview", () => {
+  const picker = readSource("features", "academic-admin", "ReportCardStudentSearch.jsx");
+  assert.match(picker, /getClassOverview\(\{\s*class_id: classId,\s*academic_session_id: sessionId,\s*academic_term_id: termId,\s*search,\s*limit: LIMIT,/u);
+  assert.match(picker, /controller\.abort\(\)/);
+  assert.match(picker, /Name or admission number/);
+  assert.match(picker, /role="combobox"/);
 });
 
 test("individual principal comment choices are scoped to calculated performance", () => {
@@ -145,7 +148,7 @@ test("teacher Broadsheet exposes read-only results and comments but no score-ent
   assert.match(broadsheet, /Review comment/);
   assert.match(broadsheet, /Write comment/);
   assert.match(nav, /My Comment Templates/);
-  assert.match(guide, /Complete class-teacher comments/);
+  assert.match(guide, /Review results and comments in Broadsheet/);
   assert.doesNotMatch(routes, /score-entry/);
   assert.doesNotMatch(nav, /Score Entry/);
   assert.doesNotMatch(guide, /entering attendance or scores/);
@@ -182,7 +185,7 @@ test("teacher student-comment picker is scoped to calculated performance", () =>
   );
 
   assert.match(source, /listTeacherTemplates/);
-  assert.match(source, /overall_grade/);
+  assert.doesNotMatch(source, /overall_grade|Overall grade/);
   assert.match(source, /minimum_score/);
   assert.match(source, /maximum_score/);
   assert.match(source, /Default suggestion/);
@@ -215,4 +218,32 @@ test("reassignment requires configuration, preview and reason in order", () => {
   assert.match(directory, /onChange=\{\(event\) => updateReassignmentReason\(event\.target\.value\)\}/);
   assert.match(directory, /carry_finalized_results: Boolean\(placementState\.carryFinalizedResults\)/);
   assert.match(modal, /backdrop-blur-sm/);
+});
+
+test("teacher Broadsheet keeps subjects in View Result, not in the student roster", () => {
+  const roster = readSource("pages", "teacher", "TeacherStudentCommentsPage.jsx");
+  const result = readSource("pages", "teacher", "TeacherBroadsheetResultPage.jsx");
+  assert.doesNotMatch(roster, /subjectColumns|subject_name|curriculum_subject_id|Loading subject marks/);
+  assert.match(roster, /<BroadsheetResultDrawer/);
+  assert.match(roster, /student_photo_urls/);
+  assert.match(roster, /onClick=\{\(\) => openEditor\(row\)\}/);
+  assert.match(result, /getTeacherBroadsheetStudent/);
+  assert.match(result, /result\.results/);
+});
+
+test("admin can open and withdraw an override without a teacher-comment status gate", () => {
+  const broadsheet = readSource("pages", "admin", "AdminStudentBroadsheetPage.jsx");
+  const modal = readSource("features", "academic-admin", "TeacherCommentOverrideModal.jsx");
+  const audit = readSource("features", "academic-admin", "TeacherCommentOverrideAuditWorkspace.jsx");
+  assert.match(broadsheet, /\]\s*:\s*\[\]\),\s*\{\s*label: "Override comment"/u);
+  assert.match(broadsheet, /getActiveTeacherCommentOverride/);
+  assert.match(broadsheet, /withdrawTeacherCommentOverride\(override\.active\.id\)/u);
+  assert.match(modal, /aria-label="Withdraw override"/);
+  assert.match(modal, /confirmWithdrawal/);
+  assert.match(audit, /item\.withdrawn_at[^\n]+Withdrawn/u);
+});
+
+test("admin Broadsheet shows a personal comment badge only when the server marks the row", () => {
+  const broadsheet = readSource("pages", "admin", "AdminStudentBroadsheetPage.jsx");
+  assert.match(broadsheet, /row\.admin_commented \? <Badge variant="info">You commented<\/Badge> : null/u);
 });

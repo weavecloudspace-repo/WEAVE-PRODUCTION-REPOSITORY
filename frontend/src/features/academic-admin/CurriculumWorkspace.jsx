@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CurriculumCopyPanel from "./CurriculumCopyPanel";
 import ElectiveGroupManager from "./ElectiveGroupManager";
@@ -72,6 +73,9 @@ export default function CurriculumWorkspace({ activeTab = "subjects" }) {
   const [reviewing, setReviewing] = useState(false);
   const [addDepartmentIds, setAddDepartmentIds] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [basePending, setBasePending] = useState(true);
+  const [settledLevelId, setSettledLevelId] = useState("");
+  useDashboardStartupPending(basePending || Boolean(levelId && settledLevelId !== levelId), "Loading the curriculum...");
   const [loadError, setLoadError] = useState("");
   const [elective, setElective] = useState(false);
   const [addElectiveGroupId, setAddElectiveGroupId] = useState("");
@@ -110,6 +114,8 @@ export default function CurriculumWorkspace({ activeTab = "subjects" }) {
       setLevelId((current) => current || levelRows[0]?.id || "");
     } catch (error) {
       showError(getErrorMessage(error, "Could not load curriculum setup."));
+    } finally {
+      setBasePending(false);
     }
   }, [showError]);
 
@@ -147,7 +153,10 @@ export default function CurriculumWorkspace({ activeTab = "subjects" }) {
         getErrorMessage(error, "Could not load this level curriculum."),
       );
     } finally {
-      if (request === levelRequest.current) setLoading(false);
+      if (request === levelRequest.current) {
+        setLoading(false);
+        setSettledLevelId(levelId);
+      }
     }
   }, [levelId]);
 

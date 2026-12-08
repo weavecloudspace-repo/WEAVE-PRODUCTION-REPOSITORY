@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { FileText, MessageSquareWarning, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -24,6 +25,13 @@ import { BroadsheetRosterIdentity } from "../teacher/BroadsheetStudentPortrait";
 import { BroadsheetResultDrawer } from "../teacher/TeacherBroadsheetResultPage";
 
 const PAGE_SIZE = 30;
+const READINESS_OPTIONS = [
+  { value: "", label: "All statuses" },
+  { value: "ready", label: "Ready" },
+  { value: "waiting_for_results", label: "Waiting for results" },
+  { value: "override_required", label: "Teacher comment needs attention" },
+];
+const READINESS_VALUES = new Set(READINESS_OPTIONS.map(({ value }) => value));
 const classLabel = (row) => row.display_name || [row.academic_level_name, row.arm_label].filter(Boolean).join(" ");
 const termLabel = (row) => row.display_name || row.name?.replaceAll("_", " ");
 const teacherCommentLabel = {
@@ -78,6 +86,8 @@ export default function AdminStudentBroadsheetPage() {
 
   const classId = params.get("class_id") || "";
   const levelId = params.get("academic_level_id") || "";
+  const statusParam = params.get("readiness_status") || "";
+  const readinessStatus = READINESS_VALUES.has(statusParam) ? statusParam : "";
   const { session, term } = resolveAcademicResultPeriod(base?.sessions || [], base?.terms || [], {
     academic_session_id: params.get("academic_session_id"),
     academic_term_id: params.get("academic_term_id"),
@@ -86,8 +96,8 @@ export default function AdminStudentBroadsheetPage() {
   const termId = term?.id || "";
   const request = useMemo(() => ({
     class_id: classId, academic_level_id: levelId, academic_session_id: sessionId, academic_term_id: termId,
-    search, offset: page * PAGE_SIZE, limit: PAGE_SIZE,
-  }), [classId, levelId, sessionId, termId, search, page]);
+    search, readiness_status: readinessStatus, offset: page * PAGE_SIZE, limit: PAGE_SIZE,
+  }), [classId, levelId, sessionId, termId, search, readinessStatus, page]);
   const requestKey = JSON.stringify([request, loadVersion]);
   useEffect(() => {
     if (!sessionId || !termId) return undefined;
@@ -101,6 +111,7 @@ export default function AdminStudentBroadsheetPage() {
   }, [request, requestKey, sessionId, termId]);
 
   const current = data?.key === requestKey ? data : null;
+  useDashboardStartupPending(!baseError && (!base || Boolean(sessionId && termId && !current)), "Loading the student Broadsheet...");
   const rows = current?.value?.items || [];
   const total = current?.value?.total || 0;
   const readyOnPage = rows.filter((row) => row.report_readiness === "ready").length;
@@ -117,11 +128,57 @@ export default function AdminStudentBroadsheetPage() {
   const clear = () => {
     setQuery("");
     setSearch("");
-    selections({ class_id: "", academic_level_id: "", search: "" });
+    selections({ class_id: "", academic_level_id: "", search: "", readiness_status: "" });
   };
+  const overrideStudentId = override?.student.student_id;
+  const overrideSessionId = override?.sessionId;
+  const overrideTermId = override?.termId;
+  useEffect(() => {
+    if (!overrideStudentId || !overrideSessionId || !overrideTermId) return undefined;
+    const controller = new AbortController();
+    reportCommentService.getActiveTeacherCommentOverride({
+      student_id: overrideStudentId,
+      academic_session_id: overrideSessionId,
+      academic_term_id: overrideTermId,
+    }, { signal: controller.signal })
+      .then((active) => {
+        if (!controller.signal.aborted) {
+          setOverride((current) => current ? { ...current, active, loading: false } : null);
+        }
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          setOverride((current) => current ? {
+            ...current,
+            loading: false,
+            loadError: getErrorMessage(error, "Could not check the current override. Close and reopen to retry."),
+          } : null);
+        }
+      });
+    return () => controller.abort();
+  }, [overrideStudentId, overrideSessionId, overrideTermId]);
+
+  const withdrawOverride = async () => {
+    if (!override?.active?.id || !override.confirmWithdrawal) return;
+    setSaving(true);
+    try {
+      await reportCommentService.withdrawTeacherCommentOverride(override.active.id);
+      setOverride(null);
+      setLoadVersion((n) => n + 1);
+      showSuccess("Override withdrawn. Report cards will use the valid teacher submission, if available.");
+    } catch (error) {
+      showError(getErrorMessage(error, "Could not withdraw the teacher comment override."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const submitOverride = async (event) => {
     event.preventDefault();
-    if (!override?.comment_text.trim() || !override?.reason.trim()) return;
+    if (
+      !override || override.loading || override.loadError || override.confirmWithdrawal
+      || !override.comment_text.trim() || override.reason.trim().length < 3
+    ) return;
     setSaving(true);
     try {
       await reportCommentService.overrideTeacherComment({
@@ -152,24 +209,28 @@ export default function AdminStudentBroadsheetPage() {
           </div>
         </header>
         {baseError ? <p className="rounded-xl border border-error/30 bg-error-soft p-4 text-error" role="alert">{baseError}</p> : null}
-        <section aria-label="Broadsheet filters" className="rounded-2xl border border-border bg-surface p-4 sm:p-6">
-          <div className="grid min-w-0 grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-6">
+        <section aria-label="Broadsheet filters" className="rounded-lg border border-border bg-surface p-4 sm:p-6">
+          <div className="grid min-w-0 grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4 2xl:grid-cols-7">
             <div className="col-span-2">
-              <Input label="Search student" placeholder="Name or admission number" value={query} maxLength={120}
+              <Input label="Search student" className="rounded-lg" placeholder="Name or admission number" value={query} maxLength={120}
                 onChange={(event) => setQuery(event.target.value)} />
             </div>
-            <SelectControl label="Level" value={levelId} placeholder="All levels" clearable
+            <SelectControl label="Level" buttonClassName="rounded-lg" value={levelId} placeholder="All levels" clearable
               options={[...levels].map(([value, label]) => ({ value, label }))}
               onChange={(value) => selections({ academic_level_id: value, class_id: "" })} />
-            <SelectControl label="Class" value={classId} placeholder="All classes" clearable
+            <SelectControl label="Class" buttonClassName="rounded-lg" value={classId} placeholder="All classes" clearable
               options={classOptions.map((item) => ({ value: item.id, label: classLabel(item) }))}
               onChange={(value) => selections({ class_id: value })} />
-            <SelectControl label="Session" value={sessionId} required
+            <SelectControl label="Session" buttonClassName="rounded-lg" value={sessionId} required
               options={(base?.sessions || []).map((item) => ({ value: item.id, label: item.name }))}
               onChange={(value) => selections({ academic_session_id: value, academic_term_id: termForSession(base?.terms || [], value)?.id || "" })} />
-            <SelectControl label="Term" value={termId} required
+            <SelectControl label="Term" buttonClassName="rounded-lg" value={termId} required
               options={termsForSession(base?.terms || [], sessionId).map((item) => ({ value: item.id, label: termLabel(item) }))}
               onChange={(value) => selections({ academic_term_id: value })} />
+            <SelectControl label="Readiness status" buttonClassName="rounded-lg" value={readinessStatus}
+              placeholder="All statuses" searchable={false} clearable
+              options={READINESS_OPTIONS.filter(({ value }) => value)}
+              onChange={(value) => selections({ readiness_status: value })} />
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <Button variant="outline" type="button" onClick={clear} className="min-h-11"><RotateCcw className="h-4 w-4" /> Clear filters</Button>
@@ -180,7 +241,7 @@ export default function AdminStudentBroadsheetPage() {
           </div>
         </section>
 
-        <section aria-label="Student readiness" className="overflow-hidden rounded-2xl border border-border bg-surface">
+        <section aria-label="Student readiness" className="overflow-hidden rounded-lg border border-border bg-surface">
           <div className="border-b border-border px-4 py-4 sm:px-6">
             <h2 className="font-semibold text-text">Student readiness</h2>
             {current?.value ? <p className="mt-1 text-sm text-text-muted">{total} students match. On this page: {readyOnPage} ready · {rows.length - readyOnPage} need attention.</p> : null}
@@ -202,10 +263,10 @@ export default function AdminStudentBroadsheetPage() {
                     ...(!ready ? [{
                       label: "View conflicts", icon: TriangleAlert, warning: true, run: () => setConflict(row),
                     }] : []),
-                    ...(["missing", "needs_review"].includes(row.teacher_comment_status) ? [{
+                    {
                       label: "Override comment", icon: MessageSquareWarning,
-                      run: () => setOverride({ student: row, sessionId, termId, comment_text: "", reason: "" }),
-                    }] : []),
+                      run: () => setOverride({ student: row, sessionId, termId, comment_text: "", reason: "", loading: true }),
+                    },
                   ];
                   return (
                     <li key={row.student_id} className={`${rosterGrid} space-y-2 px-4 py-3.5 sm:space-y-0 sm:px-6`}>
@@ -213,7 +274,10 @@ export default function AdminStudentBroadsheetPage() {
                         meta={row.admission_number} url={row.passport_photo_url} studentId={row.student_id} {...scope} />
                       <p className="text-sm font-medium text-text-soft">{row.class_name}</p>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:block">
-                        <Badge variant={ready ? "success" : "warning"}>{ready ? "Ready" : "Needs attention"}</Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={ready ? "success" : "warning"}>{ready ? "Ready" : "Needs attention"}</Badge>
+                          {row.admin_commented ? <Badge variant="info">You commented</Badge> : null}
+                        </div>
                         <p className="text-xs text-text-muted sm:mt-1">{row.submitted_count}/{row.expected_count} locked · {teacherCommentLabel[row.teacher_comment_status] || "Check comment"}</p>
                         <p className="text-xs text-text-muted sm:mt-1">{row.principal_comment_status === "available" ? "Principal template matches" : "No matching principal template"}</p>
                       </div>
@@ -245,7 +309,7 @@ export default function AdminStudentBroadsheetPage() {
       <BroadsheetResultDrawer role="admin" {...result} onClose={() => setResult(null)} />
       <StudentReadinessConflictsModal row={conflict} onClose={() => setConflict(null)} />
       <TeacherCommentOverrideModal state={override} saving={saving} onChange={setOverride}
-        onClose={() => setOverride(null)} onSubmit={submitOverride} />
+        onClose={() => setOverride(null)} onSubmit={submitOverride} onWithdraw={withdrawOverride} />
     </DashboardLayout>
   );
 }

@@ -200,7 +200,7 @@ function ParentLinkManagementPage() {
 
           <div className="mobile-scroll-list mt-4 space-y-2 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1">
             {loadingMemberships ? (
-              <LoadingState label="Loading parents..." />
+              <LoadingState label="Loading parents..." startup />
             ) : memberships.length === 0 ? (
               <EmptyState title="No parent memberships" description="Accepted parent invitations appear here." />
             ) : (

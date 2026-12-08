@@ -255,10 +255,7 @@ export default function CBTServersPage() {
   };
 
   useEffect(() => {
-    if (featureGuard.pending) {
-      setLoading(false);
-      return;
-    }
+    if (featureGuard.pending) return;
     loadServers();
   }, [featureGuard.allowed, featureGuard.pending]);
 
@@ -432,20 +429,8 @@ export default function CBTServersPage() {
     }
   };
 
-  if (loading) {
-    return (
-      <DashboardLayout role="admin" title="CBT Servers">
-        <LoadingState label="Loading CBT servers..." />
-      </DashboardLayout>
-    );
-  }
-
-  if (featureGuard.pending) {
-    return (
-      <DashboardLayout role="admin" title="CBT Servers">
-        <LoadingState label="Confirming CBT access..." />
-      </DashboardLayout>
-    );
+  if (loading || featureGuard.pending) {
+    return <LoadingState label="Loading dashboard..." startup />;
   }
 
   const usage = resourceGuard.usage;

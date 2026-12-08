@@ -1,8 +1,9 @@
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import { ArrowLeft, ListTodo, RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import Badge from "../../components/ui/Badge";
+import { useSubscription } from "../subscriptions/useSubscription";
 import { cn } from "../../utils/cn";
 import AcademicOrbitNavigator from "./AcademicOrbitNavigator";
 import {
@@ -46,6 +47,8 @@ function AcademicWorkflowShell({
   availableWorkflows,
 }) {
   const config = academicWorkflowConfig[workflow];
+  const { entitlements } = useSubscription();
+  const showJobs = ["results", "report-cards"].includes(workflow) && Boolean(entitlements?.features?.bulk_academic_operations);
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = normalizeTab(
     workflow,
@@ -91,6 +94,15 @@ function AcademicWorkflowShell({
               helper={currentTerm?.display_name || currentTerm?.name || ""}
             />
           </div>
+          {showJobs ? (
+            <Link
+              to={`/admin/academic/${workflow}/jobs`}
+              className="inline-flex min-h-9 items-center gap-2 self-start rounded-lg border border-border px-3 text-sm font-semibold text-text hover:bg-surface-muted"
+            >
+              <ListTodo aria-hidden="true" className="h-4 w-4" />
+              {workflow === "results" ? "Result Jobs" : "Report Card Jobs"}
+            </Link>
+          ) : null}
           {loading ? (
             <Badge variant="default">
               <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" />

@@ -27,6 +27,7 @@ import { getErrorMessage, isAbortError } from "../../services/api";
 import { dashboardService } from "../../services/dashboard.service";
 import { parentService } from "../../services/parentService";
 import { reportCardService } from "../../services/reportCardService";
+import { formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
 import { averageScore, formatChartLabel } from "../../utils/academicDashboard";
 import { displayName } from "../../utils/user";
 import { normalizeParentChildRecord } from "../parent/parentPageUtils";
@@ -193,7 +194,7 @@ const roleCopy = {
     insightLabel: "Your average score",
     trendKey: "performance_trend",
     metricCards: [
-      { key: "current_average", label: "Current average", suffix: "%", icon: TrendingUp, tone: "success", description: "Finalized result average" },
+      { key: "current_average", label: "Current average", maximumKey: "current_average_maximum", icon: TrendingUp, tone: "success", description: "Finalized result average" },
       { key: "published_results", label: "Finalized results", icon: CheckCircle2, tone: "primary", description: "Results available to you" },
       { key: "pending_results", label: "Pending results", icon: FileText, tone: "warning", description: "Results not finalized yet" },
       { key: "result_completion_percent", label: "Result availability", suffix: "%", icon: PieChart, tone: "accent", description: "Finalized result rows" },
@@ -399,7 +400,7 @@ export default function RoleAnalyticsPage({ role = "admin" }) {
     || getTrendInsight(chartData(charts, copy.trendKey), copy.insightLabel);
 
   if (!analytics && !error) {
-    return <DashboardLayout role={role} title={copy.title} description={copy.description}><LoadingState label="Loading analytics..." /></DashboardLayout>;
+    return <DashboardLayout role={role} title={copy.title} description={copy.description}><LoadingState label="Loading analytics..." startup /></DashboardLayout>;
   }
 
   return (
@@ -414,7 +415,9 @@ export default function RoleAnalyticsPage({ role = "admin" }) {
               <DashboardMetricCard
                 key={metric.key}
                 label={metric.label}
-                value={formatMetric(stats[metric.key], metric.suffix)}
+                value={metric.maximumKey
+                  ? formatScoreWithMaximum(stats.published_results === 0 ? null : stats[metric.key], stats[metric.maximumKey], "-")
+                  : formatMetric(stats[metric.key], metric.suffix)}
                 description={metric.description}
                 icon={metric.icon}
                 tone={metric.tone}

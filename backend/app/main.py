@@ -24,6 +24,8 @@ from app.core.middleware.request_timing import RequestTimingMiddleware
 from app.core.middleware.security_headers import SecurityHeadersMiddleware
 from app.core.middleware.trusted_proxy import TrustedProxyHeadersMiddleware
 from app.core.runtime_config import router as runtime_config_router
+from app.modules.academic_jobs.router import router as academic_jobs_router
+from app.modules.academic_jobs.teacher_router import router as teacher_comment_jobs_router
 from app.modules.attendance.router import (
     parent_router as parent_attendance_router,
     student_router as student_attendance_router,
@@ -61,6 +63,8 @@ from app.modules.communications.router import (
     tenant_admin_notice_router,
 )
 from app.modules.email_outbox.router import router as email_outbox_router
+from app.modules.job_outcomes.router import router as job_outcomes_router
+from app.modules.job_outcomes.router import teacher_router as teacher_job_outcomes_router
 from app.modules.legal_compliance.router import router as legal_compliance_router
 from app.modules.media.router import router as media_router
 from app.modules.metrics.events import register_metrics_cache_invalidation_events
@@ -82,6 +86,7 @@ from app.modules.report_cards.router import (
     student_router as student_report_card_router,
     tenant_admin_router as tenant_admin_report_card_router,
 )
+from app.modules.report_cards.teacher_router import router as teacher_report_card_router
 from app.modules.school_calendar.admin_router import router as school_calendar_admin_router
 from app.modules.school_calendar.shared_router import router as school_calendar_shared_router
 from app.modules.search.router import router as tenant_search_router
@@ -353,6 +358,10 @@ def create_app() -> FastAPI:
         prefix=API_V1_PREFIX,
         dependencies=admin_write_guard,
     )
+    app.include_router(academic_jobs_router, prefix=API_V1_PREFIX)
+    app.include_router(teacher_comment_jobs_router, prefix=API_V1_PREFIX)
+    app.include_router(job_outcomes_router, prefix=API_V1_PREFIX)
+    app.include_router(teacher_job_outcomes_router, prefix=API_V1_PREFIX)
     app.include_router(fixed_report_card_router, prefix=API_V1_PREFIX)
     app.include_router(
         bulk_report_card_router,
@@ -365,6 +374,7 @@ def create_app() -> FastAPI:
         dependencies=admin_write_guard,
     )
     app.include_router(student_report_card_router, prefix=API_V1_PREFIX)
+    app.include_router(teacher_report_card_router, prefix=API_V1_PREFIX)
     app.include_router(parent_report_card_router, prefix=API_V1_PREFIX)
     app.include_router(tenant_search_router, prefix=API_V1_PREFIX)
     app.include_router(payments_router, prefix=API_V1_PREFIX)

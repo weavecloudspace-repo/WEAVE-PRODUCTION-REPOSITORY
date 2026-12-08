@@ -1,5 +1,9 @@
+import DashboardStartupNavigate from "../../components/layout/DashboardStartupNavigate";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
+import LoadingState from "../../components/shared/LoadingState";
+import Button from "../../components/ui/Button";
+import { getErrorMessage } from "../../services/api";
 import AcademicLevelsWorkspace from "../../features/academic-admin/AcademicLevelsWorkspace";
 import AcademicPeriodsWorkspace from "../../features/academic-admin/AcademicPeriodsWorkspace";
 import AcademicWorkflowShell from "../../features/academic-admin/AcademicWorkflowShell";
@@ -52,11 +56,13 @@ export default function AcademicWorkflowPage() {
   });
   const [categoryOptions, setCategoryOptions] = useState([]);
   const [capabilitiesReady, setCapabilitiesReady] = useState(false);
+  const [capabilityError, setCapabilityError] = useState("");
   const [loadingContext, setLoadingContext] = useState(true);
 
   const loadContext = useCallback(async () => {
     setLoadingContext(true);
     setCapabilitiesReady(false);
+    setCapabilityError("");
     try {
       const [sessionResult, termResult, categoryResult] = await Promise.allSettled([
         academicService.listSessions({ limit: 100 }),
@@ -76,6 +82,9 @@ export default function AcademicWorkflowPage() {
         currentTerm: terms.find((x) => x.is_current) || null,
       });
       setCategoryOptions(categories);
+      if (categoryResult.status === "rejected") {
+        setCapabilityError(getErrorMessage(categoryResult.reason, "Could not check whether departments are available."));
+      }
     } finally {
       setCapabilitiesReady(true);
       setLoadingContext(false);
@@ -106,22 +115,31 @@ export default function AcademicWorkflowPage() {
     period.delete("view");
     period.delete("tab");
     period.delete("preview");
-    return <Navigate to={`/admin/academic/results/broadsheet?${period}`} replace />;
+    return <DashboardStartupNavigate to={`/admin/academic/results/broadsheet?${period}`} replace />;
   }
 
   if (!academicWorkflowConfig[workflow]) {
-    return <Navigate to="/admin/academic" replace />;
+    return <DashboardStartupNavigate to="/admin/academic" replace />;
   }
 
   if (workflow === "departments" && !capabilitiesReady) {
-    return null;
+    return <LoadingState label="Checking department availability..." startup />;
+  }
+
+  if (workflow === "departments" && capabilityError) {
+    return (
+      <section className="space-y-3 p-6">
+        <p role="alert" className="text-sm text-error">{capabilityError}</p>
+        <Button type="button" onClick={loadContext}>Retry checking availability</Button>
+      </section>
+    );
   }
 
   if (
     workflow === "departments" &&
     !availableWorkflows.includes("departments")
   ) {
-    return <Navigate to="/admin/academic" replace />;
+    return <DashboardStartupNavigate to="/admin/academic" replace />;
   }
 
   const renderWorkspace = (activeTab) => {
@@ -227,7 +245,7 @@ export default function AcademicWorkflowPage() {
         />
       );
     }
-    return <Navigate to="/admin/academic" replace />;
+    return <DashboardStartupNavigate to="/admin/academic" replace />;
   };
 
   return (

@@ -40,10 +40,11 @@ const withQuery = (path, params = {}) => {
 export const notificationService = {
   list: (params) => api.get(withQuery("/notifications", params)),
   unreadCount: () => api.get("/notifications/unread-count"),
-  get: (id) => api.get(`/notifications/${id}`),
-  markRead: (id) => api.post(`/notifications/${id}/read`, {}),
+  get: (id, options) => api.get(`/notifications/${encodeURIComponent(id)}`, options),
+  markRead: (id, options) => api.post(`/notifications/${encodeURIComponent(id)}/read`, {}, options),
   acknowledge: (id) => api.post(`/notifications/${id}/acknowledge`, {}),
   dismiss: (id) => api.delete(`/notifications/${id}`),
+  dismissBatch: (ids) => api.post("/notifications/dismiss-batch", { ids }),
 };
 
 export const inboxService = {

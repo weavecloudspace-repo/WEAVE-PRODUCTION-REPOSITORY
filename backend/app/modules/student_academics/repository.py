@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, literal, or_, select
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
@@ -31,6 +32,7 @@ from app.modules.student_academics.models import (
 from app.modules.students.models import Student, StudentEnrollment
 from app.modules.subjects.models import Subject
 from app.modules.teachers.models import TeacherAccount, TeacherMembership
+from app.shared.score_ranges import score_range_match_expression
 
 FINALIZED_RESULT_STATUSES = (AcademicResultStatus.LOCKED,)
 
@@ -545,13 +547,40 @@ class StudentAcademicRepository:
     async def find_grade_for_score(
         db: AsyncSession, tenant_id: uuid.UUID, score: Decimal
     ) -> GradingScale | None:
+        """Resolve a subject grade without rounding or changing the persisted score."""
+        next_scale = aliased(GradingScale)
+        active_scope = (
+            next_scale.tenant_id == GradingScale.tenant_id,
+            next_scale.is_active.is_(True),
+        )
+        next_whole_mark = GradingScale.max_score + 1
+        adjacent_start = (
+            select(next_scale.id)
+            .where(*active_scope, next_scale.min_score == next_whole_mark)
+            .correlate(GradingScale)
+            .exists()
+        )
+        intervening_start = (
+            select(next_scale.id)
+            .where(
+                *active_scope,
+                next_scale.min_score > GradingScale.max_score,
+                next_scale.min_score < next_whole_mark,
+            )
+            .correlate(GradingScale)
+            .exists()
+        )
         return (
             await db.execute(
                 select(GradingScale).where(
                     GradingScale.tenant_id == tenant_id,
                     GradingScale.is_active.is_(True),
-                    GradingScale.min_score <= score,
-                    GradingScale.max_score >= score,
+                    score_range_match_expression(
+                        literal(score),
+                        GradingScale.min_score,
+                        GradingScale.max_score,
+                        and_(adjacent_start, ~intervening_start),
+                    ),
                 )
             )
         ).scalar_one_or_none()

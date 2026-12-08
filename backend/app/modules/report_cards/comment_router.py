@@ -168,8 +168,11 @@ async def delete_teacher_comment_template(
 async def teacher_comment_summary(
     db: DbSession,
     current_teacher: CurrentTeacher,
+    scope_only: bool = False,
 ) -> TeacherCommentDashboardSummary:
-    return await TeacherCommentSummaryService.build(db, teacher=current_teacher)
+    return await TeacherCommentSummaryService.build(
+        db, teacher=current_teacher, scope_only=scope_only
+    )
 
 
 @teacher_comment_router.get("", response_model=TeacherStudentCommentListResponse)
@@ -319,3 +322,30 @@ async def override_teacher_comment(
     current_admin: CurrentTenantAdmin,
 ) -> TeacherCommentOverrideResponse:
     return await ReportCommentService.create_override(db, admin=current_admin, payload=payload)
+
+
+@admin_override_router.get("/active", response_model=TeacherCommentOverrideResponse | None)
+async def get_active_teacher_comment_override(
+    db: DbSession,
+    current_admin: CurrentTenantAdmin,
+    student_id: UUID = Query(...),
+    academic_session_id: UUID = Query(...),
+    academic_term_id: UUID = Query(...),
+) -> TeacherCommentOverrideResponse | None:
+    return await ReportCommentService.get_active_override(
+        db,
+        admin=current_admin,
+        student_id=student_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+    )
+
+
+@admin_override_router.delete("/{override_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def withdraw_teacher_comment_override(
+    override_id: UUID,
+    db: DbSession,
+    current_admin: CurrentTenantAdmin,
+) -> Response:
+    await ReportCommentService.withdraw_override(db, admin=current_admin, override_id=override_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

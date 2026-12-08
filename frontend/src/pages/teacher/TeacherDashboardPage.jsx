@@ -119,7 +119,7 @@ function TeacherDashboardPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="teacher" title={`${firstName}'s Workspace`}>
-        <LoadingState label="Loading teacher dashboard..." />
+        <LoadingState label="Loading teacher dashboard..." startup />
       </DashboardLayout>
     );
   }
@@ -138,8 +138,8 @@ function TeacherDashboardPage() {
     requiringComments > 0
       ? {
           key: "comments-required",
-          title: "Students ready for comments",
-          description: `${requiringComments} student${requiringComments === 1 ? " is" : "s are"} academically ready and still need a submitted class-teacher comment.`,
+          title: "Comments to submit",
+          description: `${requiringComments} student${requiringComments === 1 ? " has" : "s have"} locked results and still need a class-teacher submission.`,
           icon: MessageSquareText,
           tone: "primary",
           to: "/teacher/student-comments",
@@ -200,9 +200,9 @@ function TeacherDashboardPage() {
               to={hasClassTeacherClasses ? "/teacher/classes" : undefined}
             />
             <DashboardMetricCard
-              label="Require comments"
+              label="Comments to submit"
               value={requiringComments}
-              description="Academically ready students"
+              description="Students with locked results"
               icon={MessageSquareText}
               tone={requiringComments > 0 ? "warning" : "success"}
               to={hasClassTeacherClasses ? "/teacher/student-comments" : undefined}
@@ -306,7 +306,7 @@ function TeacherDashboardPage() {
                 <InfoTile label="Subject classes" value={subjectClasses.length} />
                 {hasClassTeacherClasses ? (
                   <>
-                    <InfoTile label="Needs review" value={needsReview} />
+                    <InfoTile label="Of those, need review" value={needsReview} />
                     <InfoTile label="Comment completion" value={`${completion.toFixed(0)}%`} />
                   </>
                 ) : null}
@@ -319,7 +319,7 @@ function TeacherDashboardPage() {
                 description="Class-teacher report-comment work that needs action."
                 items={attentionItems}
                 emptyTitle="No report comment needs attention"
-                emptyDescription="No ready student is waiting for a class-teacher comment right now."
+                emptyDescription="No class-teacher comments to submit for locked results."
               />
             ) : null}
           </section>

@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { GraduationCap, ShieldCheck, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -31,6 +32,7 @@ function GradingScalesWorkspace({ activeTab }) {
   const [editingId, setEditingId] = useState("");
   const [pendingAction, setPendingAction] = useState(null);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading grading scales...");
   const [saving, setSaving] = useState("");
   const { showSuccess, showError, showWarning } = useToast();
 
@@ -250,7 +252,7 @@ function GradingScalesWorkspace({ activeTab }) {
       {activeTab === "overview" ? (
         <WorkspacePanel
           title="Grading readiness"
-          description="Active grading rules must cover the full 0–100 range without gaps or overlaps."
+          description="Active grading rules must cover 0–100. Adjacent whole-number bands split at the next band’s minimum (49.81 stays below 50). Other gaps must be configured explicitly."
         >
           <div className={`rounded-xl border px-4 py-3 text-sm ${readiness?.is_ready ? "border-success/30 bg-success/5 text-success" : "border-warning/30 bg-warning/5 text-warning"}`}>
             <div className="flex items-center gap-2 font-semibold">

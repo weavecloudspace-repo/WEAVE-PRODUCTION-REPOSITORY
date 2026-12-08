@@ -11,6 +11,7 @@ const TmaAIReviewPage = lazy(() => import("../features/tma/TmaAIReviewPage"));
 const AcademicHubOverviewPage = lazy(
   () => import("../pages/admin/AcademicHubOverviewPage"),
 );
+const AcademicJobsPage = lazy(() => import("../pages/admin/AcademicJobsPage"));
 const AdminStudentBroadsheetPage = lazy(() => import("../pages/admin/AdminStudentBroadsheetPage"));
 const AcademicWorkflowPage = lazy(
   () => import("../pages/admin/AcademicWorkflowPage"),
@@ -137,6 +138,8 @@ export const adminRoutes = (
         }
       />
       <Route path="/admin/academic" element={<AcademicHubOverviewPage />} />
+      <Route path="/admin/academic/results/jobs" element={protectedWorkflow(<AcademicJobsPage key="result-jobs" category="results" />)} />
+      <Route path="/admin/academic/report-cards/jobs" element={protectedWorkflow(<AcademicJobsPage key="report-card-jobs" category="reports" />)} />
       <Route path="/admin/academic/results/broadsheet" element={protectedWorkflow(<AdminStudentBroadsheetPage />)} />
       <Route path="/admin/academic/:workflow" element={protectedWorkflow(<AcademicWorkflowPage />)} />
       <Route path="/admin/billing" element={<BillingPage />} />

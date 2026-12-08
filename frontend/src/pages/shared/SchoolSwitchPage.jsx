@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import EmptyState from "../../components/shared/EmptyState";
 import LoadingState from "../../components/shared/LoadingState";
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
@@ -61,6 +62,7 @@ function SchoolSwitchPage({ role }) {
     membershipService.getStoredMemberships()
   );
   const [isLoading, setIsLoading] = useState(true);
+  useDashboardStartupPending(isLoading, "Loading school workspaces...");
   const [loadError, setLoadError] = useState(null);
   const [selectingId, setSelectingId] = useState(null);
   const currentMembershipId = useMemo(() => {
@@ -68,24 +70,27 @@ function SchoolSwitchPage({ role }) {
     return actorType === normalizedRole ? String(storedUser?.id || "") : "";
   }, [normalizedRole, storedUser?.actor_type, storedUser?.id]);
 
-  const loadMemberships = useCallback(async () => {
+  const loadMemberships = useCallback(async (signal) => {
     setIsLoading(true);
     setLoadError(null);
 
     try {
-      const response = await membershipService.listMemberships(normalizedRole);
-      setMemberships(response.items || []);
+      const response = await membershipService.listMemberships(normalizedRole, { signal });
+      if (!signal.aborted) setMemberships(response.items || []);
     } catch (error) {
+      if (signal.aborted) return;
       setLoadError(
         getErrorMessage(error, "Could not load your school memberships.")
       );
     } finally {
-      setIsLoading(false);
+      if (!signal.aborted) setIsLoading(false);
     }
   }, [normalizedRole]);
 
   useEffect(() => {
-    loadMemberships();
+    const controller = new AbortController();
+    void loadMemberships(controller.signal);
+    return () => controller.abort();
   }, [loadMemberships]);
 
   const handleSelect = async (membership) => {

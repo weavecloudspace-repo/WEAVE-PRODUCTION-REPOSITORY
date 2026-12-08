@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { Archive, CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -24,6 +25,7 @@ function CommentTemplatesWorkspace({ activeTab }) {
   const { showSuccess, showError } = useToast();
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading comment templates...");
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState(null);
 
@@ -182,7 +184,7 @@ function CommentTemplatesWorkspace({ activeTab }) {
                         <span className="text-xs text-text-muted">{group.length} comment{group.length === 1 ? "" : "s"}</span>
                       </div>
                       <p className="mt-1 text-xs text-text-muted">
-                        Scores at both boundaries belong to this range. Other configured ranges cannot overlap it.
+                        Both endpoints are included. For adjacent whole-number ranges, fractions below the next minimum use the lower range.
                       </p>
                     </div>
                     {range.status !== "archived" ? (

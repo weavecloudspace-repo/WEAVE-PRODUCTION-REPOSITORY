@@ -10,6 +10,7 @@ export const TEACHER_CLASS_DUTIES_GUIDE_KEY =
 export const TEACHER_CLASS_DUTY_ROUTES = [
   "/teacher/classes",
   "/teacher/student-comments",
+  "/teacher/report-cards",
   "/teacher/comment-templates",
 ];
 

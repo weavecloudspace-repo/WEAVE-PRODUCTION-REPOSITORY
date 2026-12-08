@@ -38,7 +38,6 @@ from app.modules.bulk_imports.normalizers import (
     BulkImportNormalizer,
     SUPPORTED_IMPORT_RESOURCE_TYPES,
 )
-from app.modules.bulk_imports.notification_service import BulkImportCommunicationService
 from app.modules.bulk_imports.parsers import BulkImportParser, ParsedImportFile
 from app.modules.bulk_imports.repository import (
     ImportJobRepository,
@@ -1113,7 +1112,7 @@ class BulkImportService:
         job_id: UUID,
         notify_on_completion: bool = True,
     ) -> ImportJobDetailResponse:
-        """Confirm a staged dry-run import and create records from staged rows."""
+        """Confirm a staged dry-run import; the legacy notification flag is ignored."""
 
         await SubscriptionFeatureService.ensure_feature_enabled(
             db=db,
@@ -1250,22 +1249,6 @@ class BulkImportService:
             ),
         )
 
-        if notify_on_completion:
-            if final_status == ImportJobStatus.FAILED:
-                await BulkImportCommunicationService.create_failure_notification(
-                    db=db,
-                    tenant_id=actor.tenant_id,
-                    recipient_admin_id=actor.id,
-                    import_job=import_job,
-                )
-            else:
-                await BulkImportCommunicationService.create_completion_notification(
-                    db=db,
-                    tenant_id=actor.tenant_id,
-                    recipient_admin_id=actor.id,
-                    import_job=import_job,
-                )
-
         if successful_rows > 0:
             await SubscriptionFeatureService.invalidate_tenant_subscription_state(actor.tenant_id)
 
@@ -1293,6 +1276,7 @@ class BulkImportService:
         resource_type: ImportResourceType | None = None,
         status: ImportJobStatus | None = None,
         search: str | None = None,
+        active: bool = False,
     ) -> ImportJobListResponse:
         """List tenant import jobs."""
 
@@ -1304,12 +1288,16 @@ class BulkImportService:
             resource_type=resource_type,
             status=status,
             search=search,
+            active=active,
         )
 
-        return ImportJobListResponse(
-            items=[ImportJobSummaryResponse.model_validate(job) for job in jobs],
-            total=total,
-        )
+        items = [ImportJobSummaryResponse.model_validate(job) for job in jobs]
+        if active:
+            for job, item in zip(jobs, items, strict=True):
+                item.background_started = bool(
+                    (job.metadata_json or {}).get("background_import_started_at")
+                )
+        return ImportJobListResponse(items=items, total=total)
 
     @staticmethod
     async def get_job(

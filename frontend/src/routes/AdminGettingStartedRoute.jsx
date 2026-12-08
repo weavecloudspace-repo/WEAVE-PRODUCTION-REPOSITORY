@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../components/layout/dashboardStartupContext";
 import { useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { adminSchoolYearCompletion } from "../features/guides/adminSchoolYearCompletion";
@@ -12,6 +13,7 @@ import { getErrorMessage } from "../services/api";
 
 export default function AdminGettingStartedRoute() {
   const setup = useAdminSetupReadiness();
+  useDashboardStartupPending(setup.loading && !setup.data && !setup.error, "Loading school setup...");
   const completion = useMemo(
     () => adminSchoolYearCompletion(setup.data),
     [setup.data],

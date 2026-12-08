@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ArrowLeft, ClipboardList, LockKeyhole, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -8,8 +9,7 @@ import {
   termForSession,
   termsForSession,
 } from "./academicResultPeriods.js";
-import AssessmentResultTable from "../../components/shared/AssessmentResultTable";
-import { formatAssessmentCell } from "../../utils/assessmentMatrix";
+import { buildAssessmentMatrix, formatAssessmentCell } from "../../utils/assessmentMatrix";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
@@ -145,6 +145,19 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const [saving, setSaving] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [settledResultsKey, setSettledResultsKey] = useState("");
+  const [settledStudentClass, setSettledStudentClass] = useState("");
+  const studentRequestVersion = useRef(0);
+  const resultsKey = filters.class_id && filters.academic_session_id && filters.academic_term_id
+    ? JSON.stringify([filters, resultPage, appliedResultSearch])
+    : "";
+  const browsingResults = activeTab !== "entry";
+  useDashboardStartupPending(
+    loading || (!error && (browsingResults
+      ? Boolean(resultsKey && settledResultsKey !== resultsKey)
+      : Boolean(filters.class_id && settledStudentClass !== filters.class_id))),
+    "Loading the results workspace...",
+  );
 
   const selectView = useCallback(
     (view) => {
@@ -274,6 +287,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   }, [activeTab, filters.academic_term_id, form.result_id, form.student_id]);
 
   const loadStudents = useCallback(async () => {
+    const requestVersion = ++studentRequestVersion.current;
     if (!filters.class_id) {
       setStudents([]);
       return;
@@ -284,10 +298,13 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         status: "active",
         limit: 100,
       });
-      setStudents(asItems(response));
+      if (requestVersion === studentRequestVersion.current) setStudents(asItems(response));
     } catch (requestError) {
+      if (requestVersion !== studentRequestVersion.current) return;
       setStudents([]);
       showError(getErrorMessage(requestError, "Could not load students for this class."));
+    } finally {
+      if (requestVersion === studentRequestVersion.current) setSettledStudentClass(filters.class_id);
     }
   }, [filters.class_id, showError]);
 
@@ -317,8 +334,10 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       setResults([]);
       setResultTotal(0);
       showError(getErrorMessage(requestError, "Could not load results."));
+    } finally {
+      if (requestVersion === resultsRequestVersion.current) setSettledResultsKey(resultsKey);
     }
-  }, [filters, resultPage, appliedResultSearch, showError]);
+  }, [filters, resultPage, appliedResultSearch, resultsKey, showError]);
 
   useEffect(() => {
     loadBase();
@@ -326,6 +345,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
 
   useEffect(() => {
     loadStudents();
+    return () => { studentRequestVersion.current += 1; };
   }, [loadStudents]);
 
   useEffect(() => {
@@ -993,27 +1013,38 @@ function renderInspectorAssessment(cell) {
   const showHybridParts = component.is_hybrid && component.cbt_score != null;
   return (
     <>
-      <span className="whitespace-nowrap font-semibold">{formatAssessmentCell(cell)}</span>
+      <span className="font-semibold">{formatAssessmentCell(cell)}</span>
       {showHybridParts ? (
         <>
-          <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+          <span className="mt-1 block text-xs text-text-muted">
             CBT: {formatAssessmentCell({ score: component.cbt_score, maximum: component.cbt_maximum_score })}
           </span>
           {component.theory_maximum_score > 0 ? (
-            <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">
+            <span className="mt-1 block text-xs text-text-muted">
               Theory: {formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })}
             </span>
           ) : null}
         </>
       ) : null}
       {isTmaManaged(component) ? (
-        <span className="mt-1 block whitespace-nowrap text-xs text-text-muted">Graded by TMA</span>
+        <span className="mt-1 block text-xs text-text-muted">Graded by TMA</span>
       ) : null}
     </>
   );
 }
 
+function InspectorScoreRow({ label, children }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 px-3 py-2.5 sm:px-4">
+      <dt className="min-w-0 break-words font-medium text-text-muted">{label}</dt>
+      <dd className="min-w-0 break-words text-right tabular-nums text-text">{children}</dd>
+    </div>
+  );
+}
+
 function ResultInspector({ item, actions }) {
+  const { columns, rows } = buildAssessmentMatrix([item]);
+
   return (
     <div className="overflow-hidden rounded-xl border border-border/70 bg-surface">
       <div className="border-b border-border/70 p-4">
@@ -1028,18 +1059,19 @@ function ResultInspector({ item, actions }) {
       <div className="divide-y divide-border/70">
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Scores</p>
-          <div className="mt-3 min-w-0 overflow-hidden rounded-lg border border-border/70">
-            <AssessmentResultTable
-              lines={[item]}
-              caption="Result scores by assessment"
-              subject={(result) => result.subject_name || result.subject_code || "Subject"}
-              renderCell={renderInspectorAssessment}
-              trailingColumns={[
-                { label: "Total", render: (result) => result.total_score ?? "—" },
-                { label: "Grade", render: (result) => result.grade || "Pending" },
-              ]}
-            />
-          </div>
+          <dl className="mt-3 min-w-0 divide-y divide-border/70 rounded-lg border border-border/70 text-sm">
+            {columns.map(({ key, label }, index) => (
+              <InspectorScoreRow key={key} label={label}>
+                {renderInspectorAssessment(rows[0].cells[index])}
+              </InspectorScoreRow>
+            ))}
+            <InspectorScoreRow label="Total">
+              <span className="font-semibold">
+                {formatAssessmentCell({ score: item.total_score, maximum: item.maximum_score })}
+              </span>
+            </InspectorScoreRow>
+            <InspectorScoreRow label="Grade">{item.grade || "Pending"}</InspectorScoreRow>
+          </dl>
         </section>
         <section className="p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Actions</p>

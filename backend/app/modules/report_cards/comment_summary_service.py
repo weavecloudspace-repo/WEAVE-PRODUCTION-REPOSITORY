@@ -18,7 +18,9 @@ from app.modules.teachers.models import TeacherMembership
 
 class TeacherCommentSummaryService:
     @staticmethod
-    async def build(db, *, teacher: TeacherMembership) -> TeacherCommentDashboardSummary:
+    async def build(
+        db, *, teacher: TeacherMembership, scope_only: bool = False
+    ) -> TeacherCommentDashboardSummary:
         tenant_id = teacher.tenant_id
         class_rows = (
             await db.execute(
@@ -70,7 +72,7 @@ class TeacherCommentSummaryService:
                 )
             ).scalar_one_or_none()
 
-        if session is None or term is None or not scopes:
+        if scope_only or session is None or term is None or not scopes:
             return TeacherCommentDashboardSummary(
                 classes=scopes,
                 class_teacher_class_count=len(scopes),
@@ -78,7 +80,7 @@ class TeacherCommentSummaryService:
                 academic_term_id=term.id if term else None,
             )
 
-        requiring = drafts = submitted = needs_review = total_ready = 0
+        requiring = drafts = submitted = needs_review = total_ready = submitted_ready = 0
         states = await ReportCommentService.load_teacher_comment_states(
             db,
             teacher=teacher,
@@ -87,20 +89,26 @@ class TeacherCommentSummaryService:
             academic_term_id=term.id,
         )
         for state in states:
-            if state.ready:
-                total_ready += 1
+            # Overrides cover the report, but are not part of teacher completion.
+            if state.has_admin_override:
+                continue
             status = state.status
             if status == "draft":
                 drafts += 1
             elif status == "submitted":
                 submitted += 1
-            elif status == "needs_review":
-                needs_review += 1
-            if state.ready and status != "submitted":
+            if not state.ready:
+                continue
+            total_ready += 1
+            if status == "submitted":
+                submitted_ready += 1
+            else:
                 requiring += 1
+                if status == "needs_review":
+                    needs_review += 1
 
         completion = (
-            (Decimal(submitted) / Decimal(total_ready) * Decimal("100"))
+            (Decimal(submitted_ready) / Decimal(total_ready) * Decimal("100"))
             if total_ready
             else Decimal("0")
         )

@@ -1,5 +1,4 @@
-import { Navigate } from "react-router-dom";
-
+import DashboardStartupNavigate from "../components/layout/DashboardStartupNavigate";
 import LoadingState from "../components/shared/LoadingState";
 import useCbtHistoricalAccess from "../features/cbt/useCbtHistoricalAccess";
 
@@ -7,7 +6,7 @@ export default function CBTHistoricalAccessRouteGuard({ children }) {
   const access = useCbtHistoricalAccess();
 
   if (access.pending) {
-    return <LoadingState label="Checking CBT access..." />;
+    return <LoadingState label="Loading dashboard..." startup />;
   }
 
   if (access.error) {
@@ -22,7 +21,7 @@ export default function CBTHistoricalAccessRouteGuard({ children }) {
   }
 
   if (!access.allowed) {
-    return <Navigate to="/admin/dashboard" replace />;
+    return <DashboardStartupNavigate to="/admin/dashboard" replace />;
   }
 
   return children;

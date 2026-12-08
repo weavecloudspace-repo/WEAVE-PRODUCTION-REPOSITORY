@@ -20,6 +20,7 @@ import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
 import Modal from "../../components/ui/Modal";
+import SearchableSelect from "../../components/ui/SearchableSelect";
 import {
   createStudentSlipPrintWindow,
   renderStudentSlipPrintDocument,
@@ -262,7 +263,7 @@ function StudentSlipsPage() {
   if (loading) {
     return (
       <DashboardLayout role="admin" title="Student Access Slips" description="Search and print credentials created by this bulk import.">
-        <LoadingState label="Loading student slips..." />
+        <LoadingState label="Loading student slips..." startup />
       </DashboardLayout>
     );
   }
@@ -313,24 +314,25 @@ function StudentSlipsPage() {
                   />
                 </span>
               </label>
-              <label className="block">
+              <div>
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-text-muted">Class</span>
-                <select
+                <SearchableSelect
+                  ariaLabel="Filter by class"
                   value={classKey}
-                  onChange={(event) => {
-                    setClassKey(event.target.value);
+                  onChange={(value) => {
+                    setClassKey(value);
                     setPage(1);
                   }}
-                  className="input-base w-full"
-                >
-                  <option value="">All classes</option>
-                  {(summary?.classes || []).map((item) => (
-                    <option key={item.class_key} value={item.class_key}>
-                      {item.class_name} — {item.count}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={[
+                    { value: "", label: "All classes" },
+                    ...(summary?.classes || []).map((item) => ({
+                      value: item.class_key,
+                      label: `${item.class_name} — ${item.count}`,
+                    })),
+                  ]}
+                  searchPlaceholder="Search classes"
+                />
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <select value={layout} onChange={(event) => setLayout(event.target.value)} className="input-base w-auto" aria-label="Print layout">

@@ -5,13 +5,14 @@ from typing import Annotated, Literal, TypeAlias
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_tenant_admin
-from app.core.exceptions import ConflictException, NotFoundException
+from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.service import ReportCardService
+from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.models import (
     AcademicLifecycleAudit,
     AcademicResultStatus,
@@ -108,15 +109,14 @@ class BulkResultLifecycleService:
             raise ConflictException("Results can only be changed in the current open term.")
 
     @staticmethod
-    async def _load_scope(
-        db: DbSession,
+    def _scope_filters(
         *,
         tenant_id: uuid.UUID,
         payload: ResultBulkScope,
         result_status: AcademicResultStatus,
         teacher_id: uuid.UUID | None = None,
-    ) -> list[StudentSubjectResult]:
-        filters = [
+    ) -> list[ColumnElement[bool]]:
+        filters: list[ColumnElement[bool]] = [
             StudentSubjectResult.tenant_id == tenant_id,
             StudentSubjectResult.class_id == payload.class_id,
             StudentSubjectResult.academic_session_id == payload.academic_session_id,
@@ -129,6 +129,23 @@ class BulkResultLifecycleService:
             )
         if teacher_id is not None:
             filters.append(StudentSubjectResult.teacher_membership_id == teacher_id)
+        return filters
+
+    @staticmethod
+    async def _load_scope(
+        db: DbSession,
+        *,
+        tenant_id: uuid.UUID,
+        payload: ResultBulkScope,
+        result_status: AcademicResultStatus,
+        teacher_id: uuid.UUID | None = None,
+        target_ids: list[uuid.UUID] | None = None,
+    ) -> list[StudentSubjectResult]:
+        filters = BulkResultLifecycleService._scope_filters(
+            tenant_id=tenant_id, payload=payload, result_status=result_status, teacher_id=teacher_id
+        )
+        if target_ids is not None:
+            filters.append(StudentSubjectResult.id.in_(target_ids))
         rows = (
             (
                 await db.execute(
@@ -173,7 +190,12 @@ class BulkResultLifecycleService:
         db: DbSession,
         actor: TenantAdmin,
         payload: AdminBulkTransitionRequest,
+        *,
+        target_ids: list[uuid.UUID] | None = None,
+        commit: bool = True,
     ) -> BulkResultActionResponse:
+        if target_ids is not None:
+            await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
         await TMAAcademicGuard.lock(db, actor.tenant_id)
         await BulkResultLifecycleService._validate_period(
             db,
@@ -187,9 +209,17 @@ class BulkResultLifecycleService:
             tenant_id=actor.tenant_id,
             payload=payload,
             result_status=source,
+            target_ids=target_ids,
         )
         processed = 0
-        skipped: list[BulkSkippedItem] = []
+        found = {result.id for result in results} if target_ids is not None else set()
+        skipped = [
+            BulkSkippedItem(
+                id=target_id, reason="Result no longer matches this job scope or status."
+            )
+            for target_id in (target_ids or [])
+            if target_id not in found
+        ]
         action = {
             AcademicResultStatus.SUBMITTED: "bulk_submit",
             AcademicResultStatus.APPROVED: "bulk_approve",
@@ -239,20 +269,31 @@ class BulkResultLifecycleService:
                     ReportReadinessCache.defer_result_invalidation(db, result)
                 processed += 1
             except Exception as exc:
+                if target_ids is not None and not isinstance(
+                    exc, (BadRequestException, ConflictException, NotFoundException)
+                ):
+                    raise
                 skipped.append(BulkSkippedItem(id=result_id, reason=str(exc)))
 
-        await db.commit()
+        if commit:
+            await db.commit()
         return BulkResultActionResponse(
-            matched=len(results),
+            matched=len(target_ids) if target_ids is not None else len(results),
             processed=processed,
             skipped=skipped,
         )
 
+    @staticmethod
     async def admin_reopen(
         db: DbSession,
         actor: TenantAdmin,
         payload: AdminBulkReopenRequest,
+        *,
+        target_ids: list[uuid.UUID] | None = None,
+        commit: bool = True,
     ) -> BulkResultActionResponse:
+        if target_ids is not None:
+            await acquire_academic_lifecycle_lock(db, tenant_id=actor.tenant_id)
         await TMAAcademicGuard.lock(db, actor.tenant_id)
         await BulkResultLifecycleService._validate_period(
             db,
@@ -264,9 +305,17 @@ class BulkResultLifecycleService:
             tenant_id=actor.tenant_id,
             payload=payload,
             result_status=AcademicResultStatus.LOCKED,
+            target_ids=target_ids,
         )
         processed = 0
-        skipped: list[BulkSkippedItem] = []
+        found = {result.id for result in results} if target_ids is not None else set()
+        skipped = [
+            BulkSkippedItem(
+                id=target_id, reason="Result no longer matches this job scope or status."
+            )
+            for target_id in (target_ids or [])
+            if target_id not in found
+        ]
 
         for result in results:
             try:
@@ -277,6 +326,7 @@ class BulkResultLifecycleService:
                         result.student_id,
                         result.academic_session_id,
                         result.academic_term_id,
+                        queue_readiness_invalidation=False,
                     )
                     previous = result.status
                     result.status = AcademicResultStatus.DRAFT
@@ -297,13 +347,20 @@ class BulkResultLifecycleService:
                         acting_admin_id=actor.id,
                         reason=payload.reason,
                     )
+                # Session-level cache events do not roll back with a savepoint.
+                ReportReadinessCache.defer_result_invalidation(db, result)
                 processed += 1
             except Exception as exc:
+                if target_ids is not None and not isinstance(
+                    exc, (BadRequestException, ConflictException, NotFoundException)
+                ):
+                    raise
                 skipped.append(BulkSkippedItem(id=result.id, reason=str(exc)))
 
-        await db.commit()
+        if commit:
+            await db.commit()
         return BulkResultActionResponse(
-            matched=len(results),
+            matched=len(target_ids) if target_ids is not None else len(results),
             processed=processed,
             skipped=skipped,
         )

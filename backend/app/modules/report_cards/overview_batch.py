@@ -7,7 +7,9 @@ The batch result derivation is also shared with class-teacher reads.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.exc import MultipleResultsFound
@@ -24,6 +26,7 @@ from app.modules.report_cards.comment_models import (
     TeacherCommentOverride,
     TeacherCommentStatus,
 )
+from app.modules.report_cards.comment_range_policy import active_minima, matching_templates
 from app.modules.report_cards.comment_service import ReportCommentService
 from app.modules.report_cards.performance_service import calculate_report_performance
 from app.modules.report_cards.readiness_service import (
@@ -36,7 +39,6 @@ from app.modules.student_academics.curriculum_service import (
 )
 from app.modules.student_academics.models import (
     AcademicResultStatus,
-    GradingScale,
     StudentAssessmentScore,
     StudentSubjectResult,
 )
@@ -51,6 +53,7 @@ class OverviewStudentReadiness:
     result: StudentResultReadiness
     teacher_status: str
     principal_available: bool
+    admin_commented: bool = False
 
 
 async def _enrollments(
@@ -153,7 +156,6 @@ async def _cold_snapshots(
     term_id: uuid.UUID,
     student_ids: set[uuid.UUID],
     enrollments: dict[uuid.UUID, StudentEnrollment],
-    scales: list[GradingScale],
     *,
     skip_unresolvable: bool = False,
 ) -> dict[uuid.UUID, StudentResultReadiness]:
@@ -226,19 +228,10 @@ async def _cold_snapshots(
     snapshots: dict[uuid.UUID, StudentResultReadiness] = {}
     for student_id, subjects in expected.items():
         percentage = None
-        scale = None
         if subjects and not missing[student_id]:
             performance = calculate_report_performance(locked[student_id], scores)
             if performance is not None:
                 percentage = performance.percentage
-                matches = [
-                    item
-                    for item in scales
-                    if item.is_active and item.min_score <= percentage <= item.max_score
-                ]
-                if len(matches) > 1:
-                    raise MultipleResultsFound("Overlapping active grading scales.")
-                scale = matches[0] if matches else None
         snapshots[student_id] = StudentResultReadiness(
             expected_count=len(subjects),
             locked_count=len(locked[student_id]),
@@ -246,19 +239,21 @@ async def _cold_snapshots(
                 subject_names.get(subject_id, str(subject_id)) for subject_id in missing[student_id]
             ),
             performance_percentage=percentage,
-            grading_scale_id=scale.id if scale is not None else None,
-            overall_grade=scale.grade if scale is not None else None,
         )
     return snapshots
 
 
 def _principal_available(
-    snapshot: StudentResultReadiness, templates: list[CommentTemplate]
+    snapshot: StudentResultReadiness,
+    templates: list[CommentTemplate],
+    minima: Collection[Decimal] | None = None,
 ) -> bool:
     score = snapshot.performance_percentage
     if score is None:
         return False
-    matches = [row for row in templates if row.minimum_score <= score <= row.maximum_score]
+    matches = matching_templates(
+        templates, score, active_minima(templates) if minima is None else minima
+    )
     if not matches:
         return False
     ranges = {(row.minimum_score, row.maximum_score) for row in matches}
@@ -280,8 +275,7 @@ async def _teacher_statuses(
     term_id: uuid.UUID,
     snapshots: dict[uuid.UUID, StudentResultReadiness],
     enrollments: dict[uuid.UUID, StudentEnrollment],
-    scales: list[GradingScale],
-) -> dict[uuid.UUID, str]:
+) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, uuid.UUID]]:
     class_ids = {row.class_id for row in enrollments.values() if row.class_id is not None}
     classrooms: dict[uuid.UUID, ClassRoom] = {}
     if class_ids:
@@ -296,6 +290,7 @@ async def _teacher_statuses(
 
     contexts: dict[uuid.UUID, tuple[StudentEnrollment, ClassRoom]] = {}
     statuses = dict.fromkeys(snapshots, "missing")
+    override_authors: dict[uuid.UUID, uuid.UUID] = {}
     for student_id in snapshots:
         enrollment = enrollments.get(student_id)
         if enrollment is None or enrollment.class_id is None:
@@ -305,7 +300,7 @@ async def _teacher_statuses(
             raise NotFoundException("Student class not found.")
         contexts[student_id] = (enrollment, classroom)
     if not contexts:
-        return statuses
+        return statuses, override_authors
 
     enrollment_ids = {enrollment.id for enrollment, _ in contexts.values()}
     overrides = (
@@ -317,24 +312,24 @@ async def _teacher_statuses(
                 TeacherCommentOverride.student_enrollment_id.in_(enrollment_ids),
                 TeacherCommentOverride.academic_session_id == session_id,
                 TeacherCommentOverride.academic_term_id == term_id,
+                TeacherCommentOverride.withdrawn_at.is_(None),
             )
-            .order_by(TeacherCommentOverride.created_at.desc())
+            .order_by(TeacherCommentOverride.created_at.desc(), TeacherCommentOverride.id.desc())
         )
     ).scalars()
-    overridden: set[uuid.UUID] = set()
     for row in overrides:
         enrollment, classroom = contexts[row.student_id]
         if row.student_enrollment_id == enrollment.id and row.class_id == classroom.id:
-            overridden.add(row.student_id)
+            override_authors.setdefault(row.student_id, row.admin_id)
             statuses[row.student_id] = "submitted_or_overridden"
 
     pending = {
         student_id: (enrollment, classroom)
         for student_id, (enrollment, classroom) in contexts.items()
-        if student_id not in overridden and classroom.teacher_membership_id is not None
+        if student_id not in override_authors and classroom.teacher_membership_id is not None
     }
     if not pending:
-        return statuses
+        return statuses, override_authors
     comments = (
         await db.execute(
             select(StudentTermTeacherComment)
@@ -361,7 +356,6 @@ async def _teacher_statuses(
         ):
             latest.setdefault(comment.student_id, comment)
 
-    scales_by_id = {row.id: row for row in scales}
     stale: list[StudentTermTeacherComment] = []
     for student_id in pending:
         statuses[student_id] = "needs_review"
@@ -369,14 +363,7 @@ async def _teacher_statuses(
         if comment is None:
             continue
         snapshot = snapshots[student_id]
-        scale = scales_by_id.get(snapshot.grading_scale_id) if snapshot.grading_scale_id else None
-        if (
-            not snapshot.complete
-            or snapshot.performance_percentage is None
-            or snapshot.performance_percentage != comment.average_snapshot
-            or scale is None
-            or scale.grade != comment.grade_snapshot
-        ):
+        if not snapshot.ready or snapshot.performance_percentage != comment.average_snapshot:
             comment.status = TeacherCommentStatus.NEEDS_REVIEW
             stale.append(comment)
         else:
@@ -384,7 +371,7 @@ async def _teacher_statuses(
     if stale:
         db.add_all(stale)
         await db.flush()
-    return statuses
+    return statuses, override_authors
 
 
 async def resolve_result_readiness_batch(
@@ -397,10 +384,10 @@ async def resolve_result_readiness_batch(
     enrollments: dict[uuid.UUID, StudentEnrollment],
     use_cache: bool = True,
     skip_unresolvable: bool = False,
-) -> tuple[dict[uuid.UUID, StudentResultReadiness], list[GradingScale]]:
+) -> dict[uuid.UUID, StudentResultReadiness]:
     """Share readiness derivation and existing Redis keys across overview and teacher reads."""
     if not student_ids:
-        return {}, []
+        return {}
     cache_context = {
         "tenant_id": tenant_id,
         "academic_session_id": academic_session_id,
@@ -417,11 +404,6 @@ async def resolve_result_readiness_batch(
             snapshots[student_id] = ReportReadinessService.snapshot_from_cache(payload)
         except (ValueError, TypeError, ArithmeticError):
             continue
-    scales = list(
-        (
-            await db.execute(select(GradingScale).where(GradingScale.tenant_id == tenant_id))
-        ).scalars()
-    )
     cold = await _cold_snapshots(
         db,
         tenant_id,
@@ -429,7 +411,6 @@ async def resolve_result_readiness_batch(
         academic_term_id,
         student_ids - snapshots.keys(),
         enrollments,
-        scales,
         **({"skip_unresolvable": True} if skip_unresolvable else {}),
     )
     if use_cache:
@@ -438,7 +419,7 @@ async def resolve_result_readiness_batch(
             **cache_context,
         )
     snapshots.update(cold)
-    return snapshots, scales
+    return snapshots
 
 
 class ReportOverviewBatch:
@@ -455,7 +436,7 @@ class ReportOverviewBatch:
             return {}
         tenant_id = actor.tenant_id
         enrollments = await _enrollments(db, tenant_id, student_ids, academic_session_id)
-        snapshots, scales = await resolve_result_readiness_batch(
+        snapshots = await resolve_result_readiness_batch(
             db,
             tenant_id=tenant_id,
             student_ids=student_ids,
@@ -463,8 +444,8 @@ class ReportOverviewBatch:
             academic_term_id=academic_term_id,
             enrollments=enrollments,
         )
-        statuses = await _teacher_statuses(
-            db, tenant_id, academic_session_id, academic_term_id, snapshots, enrollments, scales
+        statuses, override_authors = await _teacher_statuses(
+            db, tenant_id, academic_session_id, academic_term_id, snapshots, enrollments
         )
         templates: list[CommentTemplate] = []
         if any(row.performance_percentage is not None for row in snapshots.values()):
@@ -481,11 +462,13 @@ class ReportOverviewBatch:
                     )
                 ).scalars()
             )
+        minima = active_minima(templates)
         return {
             student_id: OverviewStudentReadiness(
                 result=snapshot,
                 teacher_status=statuses[student_id],
-                principal_available=_principal_available(snapshot, templates),
+                principal_available=_principal_available(snapshot, templates, minima),
+                admin_commented=override_authors.get(student_id) == actor.id,
             )
             for student_id, snapshot in snapshots.items()
         }

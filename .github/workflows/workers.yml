@@ -87,10 +87,15 @@ jobs:
           for worker in workers:
               assert worker.functions
               assert worker.health_check_key
-              print(worker.queue_name, [function.__name__ for function in worker.functions])
+              print(worker.queue_name, [getattr(handler, "name", None) or handler.__name__
+                                        for handler in worker.functions])
 
           assert GeneralWorker.max_jobs == 3
           assert HeavyWorker.max_jobs == 1
+          academic_job = next(handler for handler in HeavyWorker.functions
+                              if getattr(handler, "name", None) == "process_academic_job")
+          assert academic_job.keep_result_s == 0
+          assert academic_job.max_tries == 1
           PY
 
       - name: Run worker regression tests

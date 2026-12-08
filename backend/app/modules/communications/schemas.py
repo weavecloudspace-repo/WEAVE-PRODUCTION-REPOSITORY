@@ -29,6 +29,10 @@ class OutputBase(BaseModel):
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)
 
 
+class NotificationDismissBatchRequest(InputBase):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+
+
 class ActorIdentity(OutputBase):
     actor_type: CommunicationActorType
     actor_id: uuid.UUID

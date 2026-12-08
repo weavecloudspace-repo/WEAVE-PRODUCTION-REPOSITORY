@@ -100,7 +100,7 @@ test("class teachers retain their four existing report-comment KPIs", () => {
     ]),
     [
       ["Class teacher classes", 1],
-      ["Require comments", 5],
+      ["Comments to submit", 5],
       ["Draft comments", 2],
       ["Submitted comments", 8],
     ],

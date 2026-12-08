@@ -1,5 +1,4 @@
-import { Navigate } from "react-router-dom";
-
+import DashboardStartupNavigate from "../components/layout/DashboardStartupNavigate";
 import LoadingState from "../components/shared/LoadingState";
 import { FEATURE_CODES } from "../features/subscriptions/subscriptionConfig";
 import { useSubscription } from "../features/subscriptions/useSubscription";
@@ -11,11 +10,11 @@ function BulkImportRouteGuard({ children = null }) {
   const isTrialPlan = String(planCode || "").trim().toLowerCase() === "free_trial";
 
   if (isTrialPlan || bulkImportGuard.allowed === false) {
-    return <Navigate to="/admin/dashboard" replace />;
+    return <DashboardStartupNavigate to="/admin/dashboard" replace />;
   }
 
   if (bulkImportGuard.pending || isLoading || isRefreshing) {
-    return <LoadingState label="Checking plan access..." />;
+    return <LoadingState label="Checking plan access..." startup />;
   }
 
   return children || <BulkImportPage />;

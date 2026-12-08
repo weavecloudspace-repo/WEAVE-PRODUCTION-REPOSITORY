@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from arq import cron
+from arq import cron, func
 from sqlalchemy import select
 from typing import Any
 from uuid import UUID
@@ -15,6 +15,7 @@ import app.models  # noqa: F401
 from app.config.database import AsyncSessionLocal, engine  # noqa: E402
 from app.config.logging import get_logger  # noqa: E402
 from app.config.sentry import flush_sentry, initialize_sentry  # noqa: E402
+from app.config.settings import settings  # noqa: E402
 from app.core.queue.sentry import capture_worker_exceptions  # noqa: E402
 from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings  # noqa: E402
 from app.modules.cbt.results.rollback_worker import (
@@ -47,6 +48,11 @@ from app.modules.student_academics.session_closure_service import (  # noqa: E40
 )
 from app.modules.realtime.publisher import RealtimePublisher  # noqa: E402
 
+from app.modules.academic_jobs.worker import (
+    process_academic_job,
+    recover_academic_jobs,
+)  # noqa: E402
+
 logger = get_logger(__name__)
 
 
@@ -58,7 +64,7 @@ async def process_bulk_import_job(
     actor_id: str,
     notify_on_completion: bool = True,
 ) -> dict[str, int | str]:
-    """Process one confirmed bulk-import job."""
+    """Process an import. Keep the unused last argument for old queue messages."""
 
     _ = ctx
     parsed_job_id = UUID(job_id)
@@ -77,7 +83,6 @@ async def process_bulk_import_job(
                     tenant_id=parsed_tenant_id,
                     actor_id=parsed_actor_id,
                     job_id=parsed_job_id,
-                    notify_on_completion=notify_on_completion,
                 )
             except Exception:
                 await db.rollback()
@@ -358,6 +363,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     initialize_sentry(
         service="worker-heavy",
     )
+    logger.info("Heavy worker started with %d execution slots.", settings.HEAVY_WORKER_MAX_JOBS)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -372,11 +378,12 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    """Settings for serialized database-heavy jobs."""
+    """Settings for bounded database-heavy job execution."""
 
     redis_settings = get_arq_redis_settings()
     queue_name = HEAVY_QUEUE_NAME
     functions = [
+        func(process_academic_job, keep_result=0, timeout=120, max_tries=1),
         process_bulk_import_job,
         process_session_progression_job,
         process_cbt_result_rollback_job,
@@ -384,6 +391,7 @@ class WorkerSettings:
         process_tma_zero_grading_job,
     ]
     cron_jobs = [
+        cron(recover_academic_jobs, second=40, unique=True, timeout=25),
         cron(
             poll_due_result_continuity,
             minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55},
@@ -421,7 +429,7 @@ class WorkerSettings:
 
     on_startup = startup
     on_shutdown = shutdown
-    max_jobs = 1
+    max_jobs = settings.HEAVY_WORKER_MAX_JOBS
     job_timeout = 3600
     keep_result = 3600
     max_tries = 3

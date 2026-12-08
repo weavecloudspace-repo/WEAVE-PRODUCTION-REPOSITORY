@@ -1,5 +1,6 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   AlertCircle,
@@ -16,6 +17,10 @@ import {
 } from "lucide-react";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
+import JobProgress from "../../features/academic-jobs/JobProgress";
+import { importJobForDisplay } from "../../features/academic-jobs/jobDisplay";
+import { waitForJobPresentation } from "../../features/academic-jobs/jobPresentation";
+import { useJobEvents } from "../../features/academic-jobs/useJobEvents";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
@@ -246,9 +251,35 @@ function BulkImportPage() {
   const fileInputRef = useRef(null);
   const workspaceRef = useRef(null);
   const step = VALID_STEPS.has(routeStep) ? routeStep : "upload";
+  const [searchParams] = useSearchParams();
+  const linkedJobId = step === "history" ? searchParams.get("job") : null;
+  const [linkedJob, setLinkedJob] = useState(null);
+  const [linkedJobErrorId, setLinkedJobErrorId] = useState("");
+  const linkedRead = useRef(null);
+  const loadLinkedJob = useCallback(async () => {
+    if (!linkedJobId) return;
+    linkedRead.current?.abort();
+    const controller = new AbortController();
+    linkedRead.current = controller;
+    try {
+      const record = await bulkImportService.getJob(linkedJobId, { force: true, signal: controller.signal });
+      const hold = waitForJobPresentation([record], controller.signal);
+      if (hold) await hold;
+      if (!controller.signal.aborted) {
+        setLinkedJob(record);
+        setLinkedJobErrorId("");
+      }
+    } catch {
+      if (!controller.signal.aborted) setLinkedJobErrorId(linkedJobId);
+    }
+  }, [linkedJobId]);
+  useJobEvents(loadLinkedJob, Boolean(linkedJobId));
+  useEffect(() => () => linkedRead.current?.abort(), [linkedJobId]);
 
   const [file, setFile] = useState(null);
   const [currentJob, setCurrentJob] = useState(null);
+  const currentJobRead = useRef(0);
+  useEffect(() => () => { currentJobRead.current += 1; }, []);
   const [jobs, setJobs] = useState([]);
   const [jobsTotal, setJobsTotal] = useState(0);
   const [historySearch, setHistorySearch] = useState("");
@@ -266,7 +297,10 @@ function BulkImportPage() {
   const [busy, setBusy] = useState("");
   const [validationProgress, setValidationProgress] = useState(0);
   const [pageLoading, setPageLoading] = useState(true);
+  const [initialHistorySettled, setInitialHistorySettled] = useState(false);
+  useDashboardStartupPending(step === "history" && !initialHistorySettled, "Loading import history...");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
   const [deleteJob, setDeleteJob] = useState(null);
   const [criticalImportError, setCriticalImportError] = useState(null);
   const [displayStep, setDisplayStep] = useState(step);
@@ -299,14 +333,18 @@ function BulkImportPage() {
   );
 
   const loadJob = useCallback(async (id, { force = false } = {}) => {
+    const version = ++currentJobRead.current;
     const job = await bulkImportService.getJob(id, { force });
+    const hold = waitForJobPresentation([job]);
+    if (hold) await hold;
+    if (version !== currentJobRead.current) return job;
     setCurrentJob(job);
     if (job?.id) {
       window.sessionStorage.setItem(ACTIVE_IMPORT_JOB_STORAGE_KEY, job.id);
       const errorResponse = await bulkImportService
         .getErrors(job.id, force ? { force: true } : {})
         .catch(() => ({ items: [] }));
-      setErrors(Array.isArray(errorResponse?.items) ? errorResponse.items : []);
+      if (version === currentJobRead.current) setErrors(Array.isArray(errorResponse?.items) ? errorResponse.items : []);
     }
     return job;
   }, []);
@@ -315,7 +353,12 @@ function BulkImportPage() {
     ({ skip, status }) => {
       const requestVersion = ++historyRequestVersion.current;
       return loadImportHistoryPage({
-        listJobs: bulkImportService.listJobs,
+        listJobs: async (options) => {
+          const result = await bulkImportService.listJobs(options);
+          const hold = waitForJobPresentation(result?.items || []);
+          if (hold) await hold;
+          return result;
+        },
         skip,
         status,
         search: appliedHistorySearch,
@@ -359,6 +402,8 @@ function BulkImportPage() {
     loadJobs({ skip: historySkip, status: historyStatus }).catch((error) => {
       if (mounted)
         showError(getErrorMessage(error, "Could not load import history."));
+    }).finally(() => {
+      if (mounted) setInitialHistorySettled(true);
     });
 
     return () => {
@@ -517,17 +562,17 @@ function BulkImportPage() {
   };
 
   const handleConfirm = async () => {
-    if (!currentJob?.id) return;
+    if (busy || !currentJob?.id) return;
     setBusy("confirm");
+    setConfirmError("");
     try {
       const job = await bulkImportService.confirm(currentJob.id);
-      setCurrentJob(job);
+      currentJobRead.current += 1;
+      setCurrentJob(isTerminalJob(job) ? { ...job, status: "processing", background_started: false } : job);
       setConfirmOpen(false);
-      await loadJobs({ skip: historySkip, status: historyStatus });
-      showSuccess("Student import queued for background processing.");
       navigateSmooth(`/admin/imports/process/${job.id}`);
     } catch (error) {
-      showError(getErrorMessage(error, "Could not queue the import."));
+      setConfirmError(getErrorMessage(error, "Could not queue the import."));
     } finally {
       setBusy("");
     }
@@ -600,7 +645,7 @@ function BulkImportPage() {
         title="Import Students"
         description="Download the official template, upload it for validation, then continue step by step."
       >
-        <LoadingState label="Loading import workspace..." />
+        <LoadingState label="Loading import workspace..." startup />
       </DashboardLayout>
     );
   }
@@ -910,7 +955,7 @@ function BulkImportPage() {
             Back to validation
           </Button>
           <Button
-            onClick={() => setConfirmOpen(true)}
+            onClick={() => { setConfirmError(""); setConfirmOpen(true); }}
             disabled={!canConfirmJob(currentJob) || Boolean(busy)}
           >
             Confirm and process {currentJob.successful_rows || 0} students
@@ -1059,6 +1104,25 @@ function BulkImportPage() {
           <UploadCloud className="h-4 w-4" /> New student import
         </Button>
       </div>
+      {linkedJobId && linkedJob?.id === linkedJobId && !linkedJobErrorId ? (
+        <div className="mt-4 space-y-2 rounded-xl border border-primary/40 bg-primary-soft/40 p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 break-words">
+              <p className="text-xs font-semibold text-primary">Selected import</p>
+              <p className="text-sm font-semibold text-text">{linkedJob.original_filename}</p>
+            </div>
+            <JobStatusBadge job={linkedJob} />
+          </div>
+          <JobProgress job={importJobForDisplay(linkedJob) || {
+            status: "completed", processed: linkedJob.processed_rows, total: linkedJob.total_rows,
+          }} compact />
+          <Button type="button" size="sm" variant="outline" onClick={() => openHistoryJob(linkedJob.id)}>
+            Open import details
+          </Button>
+        </div>
+      ) : linkedJobId && linkedJobErrorId === linkedJobId ? (
+        <p className="mt-4 text-sm text-error" role="alert">The linked import could not be loaded.</p>
+      ) : null}
       <div className="mt-4 grid gap-3 md:grid-cols-[1fr_220px]">
         <label className="relative block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
@@ -1148,6 +1212,11 @@ function BulkImportPage() {
                 )}
               </div>
             </div>
+            {importJobForDisplay(job) ? (
+              <div className="mt-3 border-t border-border/70 pt-2">
+                <JobProgress job={importJobForDisplay(job)} compact />
+              </div>
+            ) : null}
           </div>
         ))}
       </div>
@@ -1232,6 +1301,8 @@ function BulkImportPage() {
         title={`Process ${currentJob?.successful_rows || 0} students`}
         description="This queues the import for background processing. The uploaded file cannot be changed after confirmation."
         onClose={() => setConfirmOpen(false)}
+        closeOnOverlay={busy !== "confirm"}
+        showClose={busy !== "confirm"}
         footer={
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button
@@ -1241,18 +1312,19 @@ function BulkImportPage() {
             >
               Cancel
             </Button>
-            <Button onClick={handleConfirm} disabled={Boolean(busy)}>
+            <Button onClick={handleConfirm} disabled={Boolean(busy)} aria-busy={busy === "confirm"}>
               {busy === "confirm" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <CheckCircle2 className="h-4 w-4" />
               )}
-              Confirm and process {currentJob?.successful_rows || 0} students
+              {busy === "confirm" ? "Queueing…" : `Confirm and process ${currentJob?.successful_rows || 0} students`}
             </Button>
           </div>
         }
       >
         <div className="space-y-3 text-sm text-text-muted">
+          {confirmError ? <p role="alert" className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{confirmError}</p> : null}
           <p>
             Students to create:{" "}
             <strong className="text-text">

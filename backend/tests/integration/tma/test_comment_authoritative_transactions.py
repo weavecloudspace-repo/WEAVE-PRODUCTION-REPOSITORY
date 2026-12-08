@@ -4,16 +4,35 @@ import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BadRequestException
+from app.core.exceptions import BadRequestException, ConflictException
+from app.modules.academic_jobs import operations, worker
+from app.modules.academic_jobs.cancellation import can_cancel, cancel_locked_job
+from app.modules.academic_jobs.models import AcademicJob, AcademicJobItem
 from app.modules.report_cards.cache import ReportReadinessCache
-from app.modules.report_cards.comment_models import StudentTermTeacherComment, TeacherCommentStatus
-from app.modules.report_cards.comment_schemas import TeacherCommentWrite
+from app.modules.report_cards.comment_audit_service import TeacherCommentAuditService
+from app.modules.report_cards.comment_models import (
+    CommentTemplate,
+    CommentTemplateOwnerType,
+    CommentTemplateStatus,
+    StudentTermTeacherComment,
+    TeacherCommentSource,
+    TeacherCommentStatus,
+)
+from app.modules.report_cards.comment_schemas import (
+    TeacherCommentOverrideRequest,
+    TeacherCommentWrite,
+)
 from app.modules.report_cards.comment_service import ReportCommentService
+from app.modules.report_cards.models import ReportCard
+from app.modules.report_cards.repository import ReportCardRepository
+from app.modules.report_cards.schemas import ReportCardGenerateRequest
+from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
 from app.modules.student_academics.curriculum_models import (
     CurriculumElectiveGroup,
@@ -22,6 +41,7 @@ from app.modules.student_academics.curriculum_models import (
 from app.modules.student_academics.curriculum_v2_schemas import CurriculumSubjectCreate
 from app.modules.student_academics.elective_service import ElectiveAwareCurriculumService
 from app.modules.student_academics.models import (
+    AcademicLifecycleAudit,
     AcademicResultStatus,
     GradingScale,
     StudentAssessmentScore,
@@ -89,18 +109,25 @@ def payload(w):
 
 
 @pytest.mark.asyncio
-async def test_grading_mutation_is_targeted_without_a_dashboard_read(tma_world, monkeypatch):
+async def test_grade_gap_preserves_legacy_and_accepts_new_comments_and_effective_evidence(
+    tma_world, monkeypatch
+):
     w = tma_world
     student, _, grade = await seed_locked(w)
     fake_cache = AsyncMock(side_effect=AssertionError("Writes must not use Redis readiness"))
     monkeypatch.setattr(ReportReadinessCache, "get", fake_cache)
-    await ReportCommentService.save_teacher_comment(
+    saved = await ReportCommentService.save_teacher_comment(
         w.db,
         teacher=w.teachers[0],
         student_id=student.id,
         payload=payload(w),
         submit=True,
     )
+    assert saved.grade_snapshot is None
+    existing = await w.db.get(StudentTermTeacherComment, saved.id)
+    assert existing is not None
+    existing.grade_snapshot = "A"  # Simulate a legacy persisted snapshot.
+    await w.db.flush()
     other, other_enrollment = await w.student()
     kept = await w.add(
         StudentTermTeacherComment(
@@ -126,8 +153,27 @@ async def test_grading_mutation_is_targeted_without_a_dashboard_read(tma_world, 
             )
         )
     ).scalar_one()
-    assert changed.status == TeacherCommentStatus.NEEDS_REVIEW
+    assert changed.status == TeacherCommentStatus.SUBMITTED
+    assert changed.grade_snapshot == "A"
     assert kept.status == TeacherCommentStatus.SUBMITTED
+    submitted_in_gap = await ReportCommentService.save_teacher_comment(
+        w.db,
+        teacher=w.teachers[0],
+        student_id=student.id,
+        payload=payload(w),
+        submit=True,
+        enforce_public_readiness=True,
+    )
+    assert submitted_in_gap.grade_snapshot == "A"
+    assert submitted_in_gap.average_snapshot == Decimal("75.00")
+    effective = await ReportCommentService.effective_teacher_comment(
+        w.db,
+        tenant_id=w.tenant.id,
+        student_id=student.id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+    )
+    assert effective[0] == payload(w).comment_text
     fake_cache.assert_not_awaited()
 
 
@@ -270,3 +316,253 @@ async def test_activate_legacy_subject_with_active_curriculum_link(tma_world, el
     assert state.status == (
         TeacherCommentStatus.SUBMITTED if elective else TeacherCommentStatus.NEEDS_REVIEW
     )
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.asyncio
+async def test_report_generation_uses_teacher_submission_after_override_withdrawal(
+    tma_world, monkeypatch, bulk
+):
+    w = tma_world
+    student, _, _ = await seed_locked(w)
+    scope = {
+        "student_id": student.id,
+        "academic_session_id": w.session.id,
+        "academic_term_id": w.term.id,
+    }
+    for text in ("Earlier administrator comment.", "Current administrator comment."):
+        active = await ReportCommentService.create_override(
+            w.db,
+            admin=w.admin,
+            payload=TeacherCommentOverrideRequest(
+                **scope, comment_text=text, reason="Audit reason"
+            ),
+        )
+    assert (
+        await ReportCommentService.effective_teacher_comment(w.db, tenant_id=w.tenant.id, **scope)
+    )[:2] == (active.comment_text, TeacherCommentSource.ADMIN_OVERRIDE)
+    await ReportCommentService.withdraw_override(w.db, admin=w.admin, override_id=active.id)
+    assert await ReportCommentService.get_active_override(w.db, admin=w.admin, **scope) is None
+    with pytest.raises(BadRequestException, match="Teacher comment is missing"):
+        await ReportCommentService.effective_teacher_comment(w.db, tenant_id=w.tenant.id, **scope)
+    audit = await TeacherCommentAuditService.list_overrides(w.db, admin=w.admin, **scope)
+    assert len(audit) == 2
+    assert all(row.withdrawn_at and row.withdrawn_by_admin_id == w.admin.id for row in audit)
+
+    submitted = await ReportCommentService.save_teacher_comment(
+        w.db,
+        teacher=w.teachers[0],
+        student_id=student.id,
+        payload=payload(w),
+        submit=True,
+        enforce_public_readiness=True,
+    )
+    if bulk:
+        await w.add(
+            CommentTemplate(
+                tenant_id=w.tenant.id,
+                owner_type=CommentTemplateOwnerType.TENANT_ADMIN,
+                tenant_admin_id=w.admin.id,
+                minimum_score=Decimal("70"),
+                maximum_score=Decimal("79"),
+                text="Principal default.",
+                status=CommentTemplateStatus.ACTIVE,
+                is_default=True,
+            )
+        )
+        monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
+        generated = await operations.execute_batch(
+            w.db,
+            w.admin,
+            "report.generate",
+            ReportCardGenerateRequest(
+                class_id=w.rooms[0].id,
+                academic_session_id=w.session.id,
+                academic_term_id=w.term.id,
+                apply_default_principal_template=True,
+            ),
+            [student.id],
+        )
+        assert generated == {student.id: None}
+        card = await ReportCardRepository.get_current_draft(
+            w.db, w.tenant.id, student.id, w.session.id, w.term.id
+        )
+    else:
+        card = await ReportCardService.generate_for_student(
+            w.db, w.admin, **scope, principal_comment="Principal manual comment."
+        )
+    assert card is not None
+    assert card.class_teacher_comment == submitted.comment_text
+    assert card.teacher_comment_source == TeacherCommentSource.TEACHER_SUBMISSION.value
+
+
+@pytest.mark.parametrize("job_status", ["running", "queued"])
+@pytest.mark.asyncio
+async def test_cancel_never_reverses_committed_reopened_results(
+    tma_committed_world, test_engine, monkeypatch, job_status
+):
+    w = tma_committed_world
+    student, _, _ = await seed_locked(w)
+    result = await w.db.scalar(
+        select(StudentSubjectResult).where(StudentSubjectResult.student_id == student.id)
+    )
+    assert result is not None
+    job = await w.add(
+        AcademicJob(
+            tenant_id=w.tenant.id,
+            requested_by_id=w.admin.id,
+            actor_id=w.admin.id,
+            request_id=uuid4(),
+            kind="result.reopen",
+            payload={
+                "class_id": str(w.rooms[0].id),
+                "academic_session_id": str(w.session.id),
+                "academic_term_id": str(w.term.id),
+                "confirmation": "BULK_REOPEN_RESULTS",
+                "reason": "Academic cancellation fixture.",
+            },
+            class_id=w.rooms[0].id,
+            academic_session_id=w.session.id,
+            academic_term_id=w.term.id,
+            class_name="Test class",
+            session_name="Test session",
+            term_name="Test term",
+            status="running",
+            total=2,
+        )
+    )
+    await w.add(AcademicJobItem(job_id=job.id, target_id=result.id))
+    await w.db.commit()
+
+    monkeypatch.setattr(worker, "_load_actor", AsyncMock(return_value=w.admin))
+    monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
+    async with AsyncSession(test_engine, expire_on_commit=False) as db:
+        active = await worker._locked_job(db, job.tenant_id, job.id, 0)
+        assert active is not None
+        await worker._run_chunk(db, active)
+        assert active.processed == active.undoable_processed == 1
+        active.status = job_status
+        assert not can_cancel(active)
+        await db.commit()
+
+    async with AsyncSession(test_engine) as db:
+        active = await db.scalar(
+            select(AcademicJob).where(AcademicJob.id == job.id).with_for_update()
+        )
+        assert active is not None
+        message = "Only queued" if job_status == "running" else "already saved work"
+        with pytest.raises(ConflictException, match=message):
+            cancel_locked_job(active, actor_id=w.admin.id, actor_type="tenant_admin")
+        await db.rollback()
+
+    async with AsyncSession(test_engine) as db:
+        stored = await db.get(StudentSubjectResult, result.id)
+        saved_job = await db.get(AcademicJob, job.id)
+        assert stored is not None and stored.status == AcademicResultStatus.DRAFT
+        assert saved_job is not None and saved_job.status == job_status
+        assert saved_job.processed == saved_job.undoable_processed == 1
+        assert saved_job.cancelled_by_id is None
+        actions = set(
+            await db.scalars(
+                select(AcademicLifecycleAudit.action).where(
+                    AcademicLifecycleAudit.entity_id == result.id
+                )
+            )
+        )
+        assert actions == {"bulk_reopen"}
+
+
+@pytest.mark.parametrize("kind", ["report.generate", "teacher_comment.draft"])
+@pytest.mark.parametrize("job_status", ["running", "queued"])
+@pytest.mark.asyncio
+async def test_cancel_does_not_remove_committed_job_created_drafts(
+    tma_committed_world, test_engine, monkeypatch, kind, job_status
+):
+    w = tma_committed_world
+    student, _, _ = await seed_locked(w)
+    report = kind == "report.generate"
+    actor = w.admin if report else w.teachers[0]
+    if report:
+        await ReportCommentService.save_teacher_comment(
+            w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
+        )
+        ownership = {
+            "tenant_admin_id": actor.id,
+            "owner_type": CommentTemplateOwnerType.TENANT_ADMIN,
+        }
+    else:
+        ownership = {
+            "teacher_membership_id": actor.id,
+            "owner_type": CommentTemplateOwnerType.TEACHER,
+        }
+    await w.add(
+        CommentTemplate(
+            tenant_id=w.tenant.id,
+            minimum_score=Decimal("0"),
+            maximum_score=Decimal("100"),
+            text="Draft cancellation fixture.",
+            status=CommentTemplateStatus.ACTIVE,
+            is_default=True,
+            **ownership,
+        )
+    )
+    job_payload = {
+        "class_id": str(w.rooms[0].id),
+        "academic_session_id": str(w.session.id),
+        "academic_term_id": str(w.term.id),
+    }
+    if report:
+        job_payload["apply_default_principal_template"] = True
+    job = await w.add(
+        AcademicJob(
+            tenant_id=w.tenant.id,
+            requested_by_id=actor.id,
+            actor_id=actor.id,
+            request_id=uuid4(),
+            kind=kind,
+            payload=job_payload,
+            class_id=w.rooms[0].id,
+            academic_session_id=w.session.id,
+            academic_term_id=w.term.id,
+            class_name="Test class",
+            session_name="Test session",
+            term_name="Test term",
+            status="running",
+            total=2,
+        )
+    )
+    await w.add(AcademicJobItem(job_id=job.id, target_id=student.id))
+    await w.db.commit()
+
+    monkeypatch.setattr(worker, "_load_actor", AsyncMock(return_value=actor))
+    monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
+    async with AsyncSession(test_engine, expire_on_commit=False) as db:
+        active = await worker._locked_job(db, job.tenant_id, job.id, 0)
+        assert active is not None
+        await worker._run_chunk(db, active)
+        assert active.processed == active.undoable_processed == 1
+        item = await db.get(AcademicJobItem, (job.id, student.id))
+        assert item is not None and item.undo_evidence is not None
+        draft_id = UUID(item.undo_evidence["record_id"])
+        assert item.undo_evidence["versions"]
+        active.status = job_status
+        await db.commit()
+
+    async with AsyncSession(test_engine) as db:
+        active = await db.scalar(
+            select(AcademicJob).where(AcademicJob.id == job.id).with_for_update()
+        )
+        assert active is not None
+        actor_type = "tenant_admin" if report else "teacher"
+        message = "Only queued" if job_status == "running" else "already saved work"
+        with pytest.raises(ConflictException, match=message):
+            cancel_locked_job(active, actor_id=actor.id, actor_type=actor_type)
+        await db.rollback()
+
+    async with AsyncSession(test_engine) as db:
+        model = ReportCard if report else StudentTermTeacherComment
+        stored = await db.get(model, draft_id)
+        saved_job = await db.get(AcademicJob, job.id)
+        assert stored is not None
+        assert saved_job is not None and saved_job.status == job_status
+        assert saved_job.processed == saved_job.undoable_processed == 1

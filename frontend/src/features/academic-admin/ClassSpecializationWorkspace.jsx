@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Button from "../../components/ui/Button";
 import { academicService } from "../../services/academicService";
@@ -21,11 +22,18 @@ export default function ClassSpecializationWorkspace({ levels, availability, set
   const [feedback, setFeedback] = useState("");
   const [contextError, setContextError] = useState("");
   const [contextAttempt, setContextAttempt] = useState(0);
+  const [contextPending, setContextPending] = useState(true);
+  const [settledTermId, setSettledTermId] = useState("");
+  useDashboardStartupPending(
+    contextPending || Boolean(!contextError && termId && settledTermId !== termId),
+    "Loading term specialization...",
+  );
   const lock = useRef(false);
   const generation = useRef(0);
   useEffect(() => {
     let active = true;
     setContextError("");
+    setContextPending(true);
     setLoading(true);
     Promise.all([academicService.listSessions({ limit: 100 }), academicService.listTerms({ limit: 100 })]).then(([sessionResult, termResult]) => {
       if (!active) return;
@@ -44,6 +52,8 @@ export default function ClassSpecializationWorkspace({ levels, availability, set
         setContextError(getErrorMessage(err, "Could not load sessions and terms."));
         setLoading(false);
       }
+    }).finally(() => {
+      if (active) setContextPending(false);
     });
     return () => { active = false; };
   }, [contextAttempt, setupTermId]);
@@ -58,7 +68,12 @@ export default function ClassSpecializationWorkspace({ levels, availability, set
       if (request === generation.current) setRows(response.classes || []);
     } catch (err) {
       if (request === generation.current) setError(getErrorMessage(err, "Could not load exact-term specialization."));
-    } finally { if (request === generation.current) setLoading(false); }
+    } finally {
+      if (request === generation.current) {
+        setSettledTermId(termId);
+        setLoading(false);
+      }
+    }
   }, [termId]);
   useEffect(() => { load(); return () => { generation.current += 1; }; }, [load]);
   useEffect(() => { setSelected([]); setDepartmentId(""); setFeedback(""); }, [termId, levelId]);

@@ -45,6 +45,7 @@ import {
   formatChartLabel,
   subjectPerformanceChart,
 } from "../../utils/academicDashboard";
+import { averageResultMaximum, formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
 import { displayName } from "../../utils/user";
 import {
   displayStatusLabel,
@@ -245,7 +246,8 @@ function StudentDashboardPage() {
           termLabel:
             student?.current_academic_term_name || fallbackContext.termLabel,
         };
-    const currentAverage = hasValue(stats.current_average)
+    const hasCurrentAverage = hasValue(stats.current_average) && stats.published_results !== 0;
+    const currentAverage = hasCurrentAverage
       ? stats.current_average
       : publishedResults.length > 0
         ? averageScore(publishedResults)
@@ -268,6 +270,9 @@ function StudentDashboardPage() {
     return {
       stats,
       currentAverage,
+      currentAverageMaximum: hasCurrentAverage
+        ? stats.current_average_maximum
+        : averageResultMaximum(publishedResults),
       publishedResults,
       pendingResults,
       subjectHighlights,
@@ -297,7 +302,7 @@ function StudentDashboardPage() {
   if (isLoading) {
     return (
       <DashboardLayout role="student" title={`${firstName}'s Portal`}>
-        <LoadingState label="Loading student dashboard..." />
+        <LoadingState label="Loading student dashboard..." startup />
       </DashboardLayout>
     );
   }
@@ -395,7 +400,7 @@ function StudentDashboardPage() {
               label="Current average"
               value={
                 hasValue(dashboardData.currentAverage)
-                  ? formatMetricNumber(dashboardData.currentAverage)
+                  ? formatScoreWithMaximum(formatMetricNumber(dashboardData.currentAverage), dashboardData.currentAverageMaximum, "-")
                   : "-"
               }
               description="Published academic results"
@@ -594,7 +599,7 @@ function StudentDashboardPage() {
                           Total
                         </p>
                         <p className="mt-1 text-lg font-semibold text-text">
-                          {scoreDisplayValue(card.total_score)}
+                          {formatScoreWithMaximum(card.total_score, card.maximum_score, "—")}
                         </p>
                       </div>
                       <div className="text-right">

@@ -86,7 +86,7 @@ function AdminDashboardPage() {
   if (!analytics && !error) {
     return (
       <DashboardLayout role="admin" title="Dashboard">
-        <LoadingState label="Loading dashboard..." />
+        <LoadingState label="Loading dashboard..." startup />
       </DashboardLayout>
     );
   }

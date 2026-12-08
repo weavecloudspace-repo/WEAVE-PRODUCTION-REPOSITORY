@@ -1,6 +1,8 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   Archive,
   CheckCircle2,
+  FilePlus2,
   LockKeyhole,
   RotateCcw,
   Send,
@@ -13,7 +15,7 @@ import { useToast } from "../../hooks/useToast";
 import { academicService } from "../../services/academicService";
 import { classService } from "../../services/academicsService";
 import { getErrorMessage } from "../../services/api";
-import { bulkAcademicService } from "../../services/bulkAcademicService";
+import { academicJobsService } from "../../services/academicJobsService";
 import { SelectControl, WorkspacePanel } from "./AcademicWorkspacePrimitives";
 
 const asItems = (response) =>
@@ -64,6 +66,13 @@ const RESULT_ACTIONS = [
 
 const REPORT_CARD_ACTIONS = [
   {
+    id: "generate",
+    title: "Generate class report cards",
+    description:
+      "Create missing drafts and refresh outdated drafts for eligible students in the selected class and period. Review skipped students in the job outcome.",
+    icon: FilePlus2,
+  },
+  {
     id: "publish",
     title: "Publish all draft report cards",
     description:
@@ -103,10 +112,11 @@ function BulkAcademicActionsWorkspace({
   });
   const [pendingAction, setPendingAction] = useState(null);
   const [reason, setReason] = useState("");
-  const [summary, setSummary] = useState(null);
+  const [queueError, setQueueError] = useState("");
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading academic action options...");
   const [saving, setSaving] = useState(false);
-  const { showSuccess, showError, showWarning } = useToast();
+  const { showError } = useToast();
 
   const loadContext = useCallback(async () => {
     setLoading(true);
@@ -185,33 +195,30 @@ function BulkAcademicActionsWorkspace({
 
   const runAction = async () => {
     if (!paidAccess) {
-      showWarning(
-        "Bulk academic operations require an active paid subscription.",
-      );
+      setQueueError("Bulk academic operations require an active paid subscription.");
       return;
     }
-    if (!pendingAction || !contextReady) return;
+    if (saving || !pendingAction || !contextReady) return;
     if (pendingAction.requiresReason && reason.trim().length < 3) {
-      showWarning("Enter a reason of at least 3 characters.");
+      setQueueError("Enter a reason of at least 3 characters.");
       return;
     }
 
     setSaving(true);
-    setSummary(null);
+    setQueueError("");
     try {
       const base = {
         ...filters,
         ...(pendingAction.requiresReason ? { reason: reason.trim() } : {}),
       };
-      let response;
       if (domain === "results") {
         if (pendingAction.id === "reopen") {
-          response = await bulkAcademicService.reopenClassResults({
+          await academicJobsService.enqueue("result.reopen", {
             ...base,
             confirmation: "BULK_REOPEN_RESULTS",
           });
         } else {
-          response = await bulkAcademicService.transitionClassResults({
+          await academicJobsService.enqueue("result.transition", {
             ...base,
             target_status: {
               submit: "submitted",
@@ -221,33 +228,32 @@ function BulkAcademicActionsWorkspace({
             confirmation: "BULK_TRANSITION_RESULTS",
           });
         }
+      } else if (pendingAction.id === "generate") {
+        await academicJobsService.enqueue("report.generate", {
+          ...base,
+          apply_default_principal_template: true,
+        });
       } else if (pendingAction.id === "publish") {
-        response = await bulkAcademicService.publishClassReportCards({
+        await academicJobsService.enqueue("report.publish", {
           ...base,
           confirmation: "BULK_PUBLISH_REPORT_CARDS",
         });
       } else if (pendingAction.id === "archive") {
-        response = await bulkAcademicService.archiveClassReportCards({
+        await academicJobsService.enqueue("report.archive", {
           ...base,
           confirmation: "BULK_ARCHIVE_REPORT_CARDS",
         });
       } else {
-        response = await bulkAcademicService.reopenClassReportCards({
+        await academicJobsService.enqueue("report.reopen", {
           ...base,
           confirmation: "BULK_REOPEN_REPORT_CARDS",
         });
       }
 
-      setSummary(response);
-      showSuccess(
-        `${response?.processed || 0} record${
-          response?.processed === 1 ? "" : "s"
-        } updated.`,
-      );
       setPendingAction(null);
       setReason("");
     } catch (error) {
-      showError(getErrorMessage(error, "Could not complete the bulk action."));
+      setQueueError(getErrorMessage(error, "Could not queue the bulk action."));
     } finally {
       setSaving(false);
     }
@@ -345,6 +351,7 @@ function BulkAcademicActionsWorkspace({
                   }
                   onClick={() => {
                     setPendingAction(action);
+                    setQueueError("");
                     setReason("");
                   }}
                 >
@@ -355,34 +362,6 @@ function BulkAcademicActionsWorkspace({
           );
         })}
       </div>
-
-      {summary ? (
-        <WorkspacePanel
-          title="Last bulk action result"
-          description="The backend returns partial-success details so skipped records remain visible."
-        >
-          <div className="grid gap-3 sm:grid-cols-3">
-            <SummaryValue label="Matched" value={summary.matched || 0} />
-            <SummaryValue label="Updated" value={summary.processed || 0} />
-            <SummaryValue
-              label="Skipped"
-              value={summary.skipped?.length || 0}
-            />
-          </div>
-          {summary.skipped?.length ? (
-            <div className="mt-4 space-y-2 text-sm text-text-muted">
-              {summary.skipped.slice(0, 10).map((item) => (
-                <p
-                  key={item.id}
-                  className="rounded-xl bg-surface-muted/40 px-3 py-2"
-                >
-                  {item.id}: {item.reason}
-                </p>
-              ))}
-            </div>
-          ) : null}
-        </WorkspacePanel>
-      ) : null}
 
       <Modal
         open={Boolean(pendingAction)}
@@ -395,6 +374,7 @@ function BulkAcademicActionsWorkspace({
           }
         }}
         closeOnOverlay={!saving}
+        showClose={!saving}
         footer={
           <div className="flex justify-end gap-2">
             <Button
@@ -408,13 +388,15 @@ function BulkAcademicActionsWorkspace({
             <Button
               type="button"
               disabled={saving || !paidAccess}
+              aria-busy={saving}
               onClick={runAction}
             >
-              {saving ? "Applying..." : "Apply to eligible records"}
+              {saving ? "Queueing…" : "Queue action"}
             </Button>
           </div>
         }
       >
+        {queueError ? <p role="alert" className="mb-3 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{queueError}</p> : null}
         {pendingAction?.requiresReason ? (
           <label className="block text-sm font-semibold text-text-soft">
             <span className="mb-1.5 block">Reason</span>
@@ -426,6 +408,10 @@ function BulkAcademicActionsWorkspace({
               placeholder="Explain why this class-wide lifecycle change is needed"
             />
           </label>
+        ) : pendingAction?.id === "generate" ? (
+          <p className="text-sm text-text-muted">
+            New drafts use the matching default principal comment when available. Refreshed drafts keep manual comments and recheck saved templates. If no template matches, the comment is left blank for review. This job does not publish reports.
+          </p>
         ) : (
           <p className="text-sm text-text-muted">
             Only records in the correct current lifecycle stage will be changed.
@@ -436,13 +422,5 @@ function BulkAcademicActionsWorkspace({
   );
 }
 
-function SummaryValue({ label, value }) {
-  return (
-    <div className="rounded-xl border border-border px-4 py-3">
-      <p className="text-xs text-text-muted">{label}</p>
-      <p className="mt-1 text-xl font-semibold text-text">{value}</p>
-    </div>
-  );
-}
 
 export default BulkAcademicActionsWorkspace;

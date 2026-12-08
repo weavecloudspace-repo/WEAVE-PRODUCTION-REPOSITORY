@@ -1,3 +1,4 @@
+import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { History, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -48,6 +49,7 @@ export default function TeacherCommentOverrideAuditWorkspace({ onContextChange }
   const [search, setSearch] = useState("");
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  useDashboardStartupPending(loading, "Loading override audit filters...");
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   useEffect(() => {
@@ -231,6 +233,12 @@ export default function TeacherCommentOverrideAuditWorkspace({ onContextChange }
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Badge variant="warning">Override #{items.length - index}</Badge>
+                    {item.withdrawn_at ? <Badge>Withdrawn</Badge> : null}
+                    {item.withdrawn_at ? (
+                      <span className="text-xs text-text-muted">
+                        {formatDateTime(item.withdrawn_at)} · Admin {String(item.withdrawn_by_admin_id || "").slice(0, 8)}
+                      </span>
+                    ) : null}
                     <span className="text-xs text-text-muted">{formatDateTime(item.created_at)}</span>
                   </div>
                   <span className="text-xs font-medium text-text-muted">

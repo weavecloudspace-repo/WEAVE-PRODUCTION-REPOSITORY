@@ -1,3 +1,4 @@
+import { rememberJobAcknowledgement } from "../features/academic-jobs/jobPresentation";
 import { api } from "./api";
 import { clearDashboardMetricsCache } from "./dashboard.service";
 
@@ -46,10 +47,14 @@ const downloadBlob = async (endpoint, filename, signal) => {
   window.URL.revokeObjectURL(url);
 };
 
-const invalidateImportRelatedCaches = () => {
+const invalidateImportRelatedCaches = (acknowledgedJob) => {
   clearImportRequestCaches();
   clearDashboardMetricsCache();
   window.dispatchEvent(new Event("weave:dashboard-cache-clear"));
+  if (acknowledgedJob?.id) {
+    rememberJobAcknowledgement(acknowledgedJob.id);
+    window.dispatchEvent(new CustomEvent("weave:academic-jobs-changed", { detail: { ...acknowledgedJob, kind: "import" } }));
+  } else window.dispatchEvent(new Event("weave:academic-jobs-changed"));
 };
 
 export const bulkImportService = {
@@ -66,7 +71,6 @@ export const bulkImportService = {
   dryRun: (file, requestOptions = {}) => {
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("notify_on_completion", "true");
 
     return api.postForm(
       `/tenant-admin/imports/${STUDENT_RESOURCE_TYPE}/dry-run`,
@@ -81,7 +85,7 @@ export const bulkImportService = {
       undefined,
       requestOptions,
     );
-    invalidateImportRelatedCaches();
+    invalidateImportRelatedCaches(result);
     return result;
   },
 
@@ -91,7 +95,7 @@ export const bulkImportService = {
       undefined,
       requestOptions,
     );
-    invalidateImportRelatedCaches();
+    invalidateImportRelatedCaches(result);
     return result;
   },
 
@@ -112,12 +116,13 @@ export const bulkImportService = {
     });
   },
 
-  listJobs: ({ skip = 0, limit = 20, status, search, signal } = {}) => {
+  listJobs: ({ skip = 0, limit = 20, status, search, active, signal } = {}) => {
     const params = new URLSearchParams({
       skip: String(skip),
       limit: String(limit),
     });
     if (status) params.set("status", status);
+    if (active) params.set("active", "true");
     if (search?.trim()) params.set("search", search.trim());
     return api.get(`/tenant-admin/imports?${params.toString()}`, { signal });
   },
