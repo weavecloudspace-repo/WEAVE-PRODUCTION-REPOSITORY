@@ -1,5 +1,6 @@
 import { cn } from "../../utils/cn";
 import { useId } from "react";
+import DatePickerField from "./DatePickerField";
 
 function Input({ label, error, className = "", hint, ...props }) {
   const generatedId = useId();
@@ -16,7 +17,12 @@ function Input({ label, error, className = "", hint, ...props }) {
           {label}
         </label>
       )}
-      <input className={cn("input-base", className)} {...props} id={id} aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage || hint ? `${id}-feedback` : props["aria-describedby"]} />
+      {["date", "datetime-local", "time"].includes(props.type) ? (
+        <DatePickerField className={className} {...props} id={id} label={label}
+          aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage || hint ? `${id}-feedback` : props["aria-describedby"]} />
+      ) : (
+        <input className={cn("input-base", className)} {...props} id={id} aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage || hint ? `${id}-feedback` : props["aria-describedby"]} />
+      )}
       {hint && !errorMessage && (
         <p id={`${id}-feedback`} className="mt-1.5 text-xs text-text-muted">{hint}</p>
       )}
