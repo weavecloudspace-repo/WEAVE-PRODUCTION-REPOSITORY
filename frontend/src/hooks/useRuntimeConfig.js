@@ -27,7 +27,11 @@ export function useRuntimeFeatureConfig() {
   const [readiness, setReadiness] = useState(getRuntimeConfigReadiness);
 
   useEffect(() => {
-    const sync = () => setReadiness(getRuntimeConfigReadiness());
+    const sync = () => {
+      const next = getRuntimeConfigReadiness();
+      setReadiness(next);
+      if (next === "ready") unsubscribe();
+    };
     const unsubscribe = subscribeRuntimeConfigReadiness(sync);
     sync();
     return unsubscribe;
