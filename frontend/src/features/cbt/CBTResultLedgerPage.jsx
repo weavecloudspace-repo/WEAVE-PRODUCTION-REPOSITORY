@@ -22,7 +22,9 @@ import Badge from "../../components/ui/Badge";
 import PageBackAction from "../../components/shared/PageBackAction";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
+import Input from "../../components/ui/Input";
 import Modal from "../../components/ui/Modal";
+import SearchableSelect from "../../components/ui/SearchableSelect";
 import { useToast } from "../../hooks/useToast";
 import { getErrorMessage } from "../../services/api";
 import { cbtResultLedgerService } from "../../services/cbtResultLedgerService";
@@ -37,6 +39,10 @@ import {
 
 const PAGE_SIZE = 25;
 const ITEM_PAGE_SIZE = 50;
+
+const withAllOption = (label, options) => [{ value: "", label }, ...options];
+const toSelectOptions = (options) =>
+  options.map(({ id, label }) => ({ value: id, label }));
 
 const EMPTY_FILTERS = {
   status: "",
@@ -583,8 +589,8 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
     setExamSearch({ loading: false, options: [], error: "" });
   };
 
-  const updateFilter = (key) => (event) => {
-    const value = event.target.value;
+  const updateFilter = (key) => (value) => {
+    if (value === filters[key]) return;
     const academicScopeChanged = ["academicSessionId", "academicTermId", "academicLevelId", "assessmentComponentId"].includes(key);
     if (academicScopeChanged) resetExam();
     if (["academicSessionId", "academicTermId", "academicLevelId"].includes(key)) {
@@ -607,8 +613,13 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
     });
   };
 
-  const updateSubject = (event) => {
-    const option = subjectChoices.find((choice) => choice.key === event.target.value);
+  const selectedSubjectKey = filters.curriculumSubjectId
+    ? `${filters.curriculumSubjectId}:${filters.subjectLevelId}`
+    : "";
+
+  const updateSubject = (value) => {
+    if (value === selectedSubjectKey) return;
+    const option = subjectChoices.find((choice) => choice.key === value);
     resetExam();
     setFilters((current) => ({
       ...current,
@@ -620,8 +631,8 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
     }));
   };
 
-  const updateTenant = (event) => {
-    const nextTenantId = event.target.value;
+  const updateTenant = (nextTenantId) => {
+    if (nextTenantId === filters.tenantId) return;
     resetExam();
     setFilterOptions(EMPTY_FILTER_OPTIONS);
     setFilterOptionsLoading(Boolean(nextTenantId));
@@ -735,129 +746,145 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
             {filtersOpen ? (
               <div id="cbt-ledger-filters" className="space-y-4 border-t border-border/70 px-4 py-4 sm:px-5">
                 <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
-              {isSuperadmin ? (
-                <label className="text-xs font-semibold text-text-muted">
-                  School
-                  <select
-                    className="input-base mt-1.5 w-full text-sm"
-                    value={filters.tenantId}
-                    onChange={updateTenant}
-                  >
-                    <option value="">All schools</option>
-                    {lookups.map((item) => (
-                      <option key={item.id} value={item.id}>{item.school_name || item.email || "School"}</option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              <label className="text-xs font-semibold text-text-muted">
-                Academic session
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.academicSessionId} onChange={updateFilter("academicSessionId")} disabled={filterOptionsLoading}>
-                  <option value="">All sessions</option>
-                  {filterOptions.sessions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                Academic term
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.academicTermId} onChange={updateFilter("academicTermId")} disabled={filterOptionsLoading}>
-                  <option value="">All terms</option>
-                  {filterOptions.terms.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                Academic level
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.academicLevelId} onChange={updateFilter("academicLevelId")} disabled={filterOptionsLoading}>
-                  <option value="">All levels</option>
-                  {filterOptions.academicLevels.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                Subject
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.curriculumSubjectId ? `${filters.curriculumSubjectId}:${filters.subjectLevelId}` : ""} onChange={updateSubject} disabled={filterOptionsLoading}>
-                  <option value="">All subjects</option>
-                  {subjectChoices.map((option) => <option key={option.key} value={option.key}>{option.displayLabel}</option>)}
-                </select>
-              </label>
-              <div className="text-xs font-semibold text-text-muted">
-                <label htmlFor={filters.sourceExamId ? undefined : "cbt-ledger-exam-search"}>Find an exam</label>
-                {filters.sourceExamId ? (
-                  <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
-                    <span>{filters.sourceExamLabel}</span>
-                    <button type="button" className="text-primary" onClick={() => {
-                      resetExam();
-                      setFilters((current) => ({ ...current, sourceExamId: "", sourceExamLabel: "" }));
-                    }}>Clear exam</button>
-                  </div>
-                ) : (
-                  <input
-                    id="cbt-ledger-exam-search"
-                    type="search"
-                    className="input-base mt-1.5 w-full text-sm"
-                    placeholder="Subject, component, level or date"
-                    maxLength={80}
-                    disabled={(isSuperadmin && !tenantId) || filterOptionsLoading}
-                    value={examQuery}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.preventDefault();
-                    }}
-                    onChange={(event) => {
-                      setExamQuery(event.target.value);
-                      setExamSearch({ loading: event.target.value.trim().length >= 2, options: [], error: "" });
-                    }}
+                  {isSuperadmin ? (
+                    <SearchableSelect
+                      label="School"
+                      value={filters.tenantId}
+                      onChange={updateTenant}
+                      options={withAllOption("All schools", lookups.map((item) => ({
+                        value: item.id,
+                        label: item.school_name || item.email || "School",
+                      })))}
+                    />
+                  ) : null}
+                  <SearchableSelect
+                    label="Academic session"
+                    value={filters.academicSessionId}
+                    onChange={updateFilter("academicSessionId")}
+                    options={withAllOption("All sessions", toSelectOptions(filterOptions.sessions))}
+                    disabled={filterOptionsLoading}
+                    searchable={false}
                   />
-                )}
-                {!filters.sourceExamId && examQuery.trim().length >= 2 ? (
-                  <div className="mt-1.5" aria-live="polite">
-                    {examSearch.loading ? <p>Searching exams…</p> : examSearch.error ? (
-                      <p className="text-error">{examSearch.error}</p>
-                    ) : examSearch.options.length ? (
-                      <ul className="max-h-52 overflow-y-auto rounded-lg border border-border">
-                        {examSearch.options.map((option) => (
-                          <li key={option.id}>
-                            <button type="button" className="block w-full px-3 py-2 text-left hover:bg-surface-muted focus-visible:underline" onClick={() => {
-                              resetExam();
-                              setFilters((current) => ({ ...current, sourceExamId: option.id, sourceExamLabel: option.label }));
-                            }}>{option.label}</button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : <p>No matching exams.</p>}
+                  <SearchableSelect
+                    label="Academic term"
+                    value={filters.academicTermId}
+                    onChange={updateFilter("academicTermId")}
+                    options={withAllOption("All terms", toSelectOptions(filterOptions.terms))}
+                    disabled={filterOptionsLoading}
+                    searchable={false}
+                  />
+                  <SearchableSelect
+                    label="Academic level"
+                    value={filters.academicLevelId}
+                    onChange={updateFilter("academicLevelId")}
+                    options={withAllOption("All levels", toSelectOptions(filterOptions.academicLevels))}
+                    disabled={filterOptionsLoading}
+                    searchable={false}
+                  />
+                  <SearchableSelect
+                    label="Subject"
+                    value={selectedSubjectKey}
+                    onChange={updateSubject}
+                    options={withAllOption("All subjects", subjectChoices.map((option) => ({
+                      value: option.key,
+                      label: option.displayLabel,
+                    })))}
+                    disabled={filterOptionsLoading}
+                  />
+                  <div className="text-xs font-semibold text-text-muted">
+                    {filters.sourceExamId ? (
+                      <>
+                        <span className="block text-sm font-medium text-text-soft">Find an exam</span>
+                        <div className="input-base mt-1.5 flex min-h-11 items-center justify-between gap-2">
+                          <span>{filters.sourceExamLabel}</span>
+                          <button type="button" className="text-primary" onClick={() => {
+                            resetExam();
+                            setFilters((current) => ({ ...current, sourceExamId: "", sourceExamLabel: "" }));
+                          }}>Clear exam</button>
+                        </div>
+                      </>
+                    ) : (
+                      <Input
+                        label="Find an exam"
+                        id="cbt-ledger-exam-search"
+                        type="search"
+                        className="min-h-11 text-sm"
+                        placeholder="Subject, component, level or date"
+                        maxLength={80}
+                        disabled={(isSuperadmin && !tenantId) || filterOptionsLoading}
+                        value={examQuery}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.preventDefault();
+                        }}
+                        onChange={(event) => {
+                          setExamQuery(event.target.value);
+                          setExamSearch({ loading: event.target.value.trim().length >= 2, options: [], error: "" });
+                        }}
+                      />
+                    )}
+                    {!filters.sourceExamId && examQuery.trim().length >= 2 ? (
+                      <div className="mt-1.5" aria-live="polite">
+                        {examSearch.loading ? <p>Searching exams…</p> : examSearch.error ? (
+                          <p className="text-error">{examSearch.error}</p>
+                        ) : examSearch.options.length ? (
+                          <ul className="max-h-52 overflow-y-auto rounded-lg border border-border">
+                            {examSearch.options.map((option) => (
+                              <li key={option.id}>
+                                <button type="button" className="block w-full px-3 py-2 text-left hover:bg-surface-muted focus-visible:underline" onClick={() => {
+                                  resetExam();
+                                  setFilters((current) => ({ ...current, sourceExamId: option.id, sourceExamLabel: option.label }));
+                                }}>{option.label}</button>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : <p>No matching exams.</p>}
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
-              <label className="text-xs font-semibold text-text-muted">
-                Assessment component
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.assessmentComponentId} onChange={updateFilter("assessmentComponentId")} disabled={filterOptionsLoading}>
-                  <option value="">All components</option>
-                  {filterOptions.assessmentComponents.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                CBT server
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.serverId} onChange={updateFilter("serverId")} disabled={filterOptionsLoading}>
-                  <option value="">All servers</option>
-                  {filterOptions.servers.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                Status
-                <select className="input-base mt-1.5 w-full text-sm" value={filters.status} onChange={updateFilter("status")}>
-                  <option value="">All statuses</option>
-                  {Object.keys(BATCH_STATUS_META).map((status) => <option key={status} value={status}>{humanize(status)}</option>)}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                Batch reference
-                <input type="search" className="input-base mt-1.5 w-full text-sm" value={filters.ingestionReference} onChange={updateFilter("ingestionReference")} placeholder="e.g. CBT-2026-000184" />
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                Imported from
-                <input type="date" className="input-base mt-1.5 w-full text-sm" value={filters.createdFrom} onChange={updateFilter("createdFrom")} />
-              </label>
-              <label className="text-xs font-semibold text-text-muted">
-                Imported to
-                <input type="date" className="input-base mt-1.5 w-full text-sm" value={filters.createdTo} onChange={updateFilter("createdTo")} />
-              </label>
+                  <SearchableSelect
+                    label="Assessment component"
+                    value={filters.assessmentComponentId}
+                    onChange={updateFilter("assessmentComponentId")}
+                    options={withAllOption("All components", toSelectOptions(filterOptions.assessmentComponents))}
+                    disabled={filterOptionsLoading}
+                    searchable={false}
+                  />
+                  <SearchableSelect
+                    label="CBT server"
+                    value={filters.serverId}
+                    onChange={updateFilter("serverId")}
+                    options={withAllOption("All servers", toSelectOptions(filterOptions.servers))}
+                    disabled={filterOptionsLoading}
+                  />
+                  <SearchableSelect
+                    label="Status"
+                    value={filters.status}
+                    onChange={updateFilter("status")}
+                    options={withAllOption("All statuses", Object.keys(BATCH_STATUS_META).map((value) => ({ value, label: humanize(value) })))}
+                    searchable={false}
+                  />
+                  <Input
+                    label="Batch reference"
+                    type="search"
+                    className="min-h-11 text-sm"
+                    value={filters.ingestionReference}
+                    onChange={(event) => updateFilter("ingestionReference")(event.target.value)}
+                    placeholder="e.g. CBT-2026-000184"
+                  />
+                  <Input
+                    label="Imported from"
+                    type="date"
+                    className="min-h-11 text-sm"
+                    value={filters.createdFrom}
+                    onChange={(event) => updateFilter("createdFrom")(event.target.value)}
+                  />
+                  <Input
+                    label="Imported to"
+                    type="date"
+                    className="min-h-11 text-sm"
+                    value={filters.createdTo}
+                    onChange={(event) => updateFilter("createdTo")(event.target.value)}
+                  />
                 </div>
                 {filterOptionsError ? <p className="text-xs text-warning">{filterOptionsError}</p> : null}
                 {isSuperadmin && !filters.tenantId ? (
@@ -1048,19 +1075,22 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
             <section className="overflow-hidden rounded-xl border border-border">
               <div className="flex flex-col gap-3 border-b border-border bg-surface-muted/25 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div><h3 className="text-sm font-semibold text-text">Student score decisions</h3><p className="mt-0.5 text-xs text-text-muted">{detailTotal.toLocaleString()} matching items</p></div>
-                <select
-                  className="input-base min-w-[170px] text-sm"
-                  aria-label="Filter student score decisions by outcome"
+                <SearchableSelect
+                  className="sm:w-48"
+                  ariaLabel="Filter student score decisions by outcome"
+                  placeholder="All outcomes"
                   value={itemOutcome}
-                  onChange={(event) => {
-                    const nextOutcome = event.target.value;
+                  onChange={(nextOutcome) => {
+                    if (nextOutcome === itemOutcome) return;
                     setItemOutcome(nextOutcome);
                     loadDetail(selectedBatchId, 1, nextOutcome);
                   }}
-                >
-                  <option value="">All outcomes</option>
-                  {RESULT_ITEM_OUTCOMES.map((outcome) => <option key={outcome} value={outcome}>{humanize(outcome)}</option>)}
-                </select>
+                  options={withAllOption("All outcomes", RESULT_ITEM_OUTCOMES.map((value) => ({
+                    value,
+                    label: humanize(value),
+                  })))}
+                  searchable={false}
+                />
               </div>
               {detailLoading ? (
                 <LoadingState label="Loading score decisions..." />
