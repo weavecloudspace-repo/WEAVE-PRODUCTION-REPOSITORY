@@ -16,9 +16,12 @@ const { code } = await transformWithOxc(
   { jsx: { runtime: "classic" } },
 );
 const Icon = () => null;
+const StyledSelect = ({ "aria-label": ariaLabel }) =>
+  React.createElement("button", { type: "button", role: "combobox", "aria-label": ariaLabel });
 let stateUpdates = [];
 const List = runInNewContext(`${code}\nTmaQuestionList`, {
   React,
+  StyledSelect,
   useState: (initial) => [initial, (value) => stateUpdates.push(value)],
   useEffect: () => {},
   Link: ({ to, ...props }) => React.createElement("a", { href: to, ...props }),
@@ -72,14 +75,14 @@ test("mobile question picker selects a question and restores answer-key review",
   let picker;
   function visit(element) {
     if (!React.isValidElement(element)) return;
-    if (element.type === "select") picker = element;
+    if (element.type === StyledSelect) picker = element;
     React.Children.forEach(element.props.children, visit);
   }
   visit(tree);
-  assert.ok(picker, "question navigation has a native mobile selector");
+  assert.ok(picker, "question navigation uses the shared styled mobile selector");
   assert.equal(picker.props.value, "q1");
-  assert.equal(React.Children.count(picker.props.children), 2);
-  picker.props.onChange({ target: { value: "q2" } });
+  assert.deepEqual(Array.from(picker.props.options, ({ value }) => value), ["q1", "q2"]);
+  picker.props.onChange("q2");
   assert.deepEqual(stateUpdates, ["q2", false]);
 });
 

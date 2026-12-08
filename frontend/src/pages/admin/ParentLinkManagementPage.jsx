@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -279,7 +280,7 @@ function ParentLinkManagementPage() {
             ) : null}
             {actionState.mode !== "end" ? (
               <>
-                {actionState.mode === "edit" ? <label className="block"><span className="mb-1.5 block text-sm font-semibold text-text-soft">Relationship</span><select className="input-base" value={actionState.form.relationship_type} onChange={(event) => setActionState((current) => ({ ...current, form: { ...current.form, relationship_type: event.target.value } }))}>{RELATIONSHIP_OPTIONS.map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label> : null}
+                {actionState.mode === "edit" ? <label className="block"><span className="mb-1.5 block text-sm font-semibold text-text-soft">Relationship</span><StyledSelect aria-label="Relationship" value={actionState.form.relationship_type} onChange={(nextValue) => setActionState((current) => ({ ...current, form: { ...current.form, relationship_type: nextValue } }))} options={RELATIONSHIP_OPTIONS.map((value) => ({ value, label: titleCase(value) }))} /></label> : null}
                 <label className="flex items-center gap-2 text-sm text-text-soft"><input type="checkbox" checked={actionState.form.is_primary_contact} onChange={(event) => setActionState((current) => ({ ...current, form: { ...current.form, is_primary_contact: event.target.checked } }))} />Primary contact</label>
                 <label className="flex items-center gap-2 text-sm text-text-soft"><input type="checkbox" checked={actionState.form.receives_academic_updates} onChange={(event) => setActionState((current) => ({ ...current, form: { ...current.form, receives_academic_updates: event.target.checked } }))} />Receive academic updates</label>
                 <label className="flex items-center gap-2 text-sm text-text-soft"><input type="checkbox" checked={actionState.form.receives_fee_updates} onChange={(event) => setActionState((current) => ({ ...current, form: { ...current.form, receives_fee_updates: event.target.checked } }))} />Receive fee updates</label>

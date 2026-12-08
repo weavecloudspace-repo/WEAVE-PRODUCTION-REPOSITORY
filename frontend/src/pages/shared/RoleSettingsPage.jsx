@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import {
   Accessibility,
   Building2,
@@ -448,18 +449,12 @@ function RoleSettingsPage({ role }) {
               open={openPanel === "language"}
               onToggle={() => togglePanel("language")}
             >
-              <select
-                className="input-base"
+              <StyledSelect aria-label="Language"
                 value={preferences.language}
-                onChange={(event) =>
-                  updatePreference({ language: event.target.value })
+                onChange={(nextValue) =>
+                  updatePreference({ language: nextValue })
                 }
-              >
-                <option value="en-US">English (US)</option>
-                <option value="en-GB">English (UK)</option>
-                <option value="fr-FR">French</option>
-                <option value="yo-NG">Yoruba</option>
-              </select>
+               options={[{ value: "en-US", label: "English (US)" }, { value: "en-GB", label: "English (UK)" }, { value: "fr-FR", label: "French" }, { value: "yo-NG", label: "Yoruba" }]} />
             </ExpandableSettingsRow>
             {accessibilityStatus ? (
               <p className="border-t border-border/60 px-4 py-3 text-xs font-semibold text-success sm:px-5">

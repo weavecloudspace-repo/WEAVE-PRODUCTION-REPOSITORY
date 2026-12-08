@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { ArrowLeft, MailPlus } from "lucide-react";
 import { useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
@@ -36,11 +37,7 @@ function SelectControl({ label, value, onChange, options, error, required = fals
   return (
     <label className="block">
       <span className="mb-1.5 block text-sm font-semibold text-text-soft">{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)} className="input-base" required={required}>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>{option.label}</option>
-        ))}
-      </select>
+      <StyledSelect aria-label={label} value={value} onChange={(nextValue) => onChange(nextValue)} className="input-base" required={required} options={options.map((option) => ({ value: option.value, label: option.label }))} />
       {error ? <span className="mt-1 block text-xs text-error">{error}</span> : null}
     </label>
   );
