@@ -161,6 +161,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [saving, setSaving] = useState("");
   const [loading, setLoading] = useState(true);
   const [overviewLoading, setOverviewLoading] = useState(false);
+  const [error, setError] = useState("");
   const [settledCardsKey, setSettledCardsKey] = useState("");
   const cardsKey = filters.class_id && filters.academic_session_id && filters.academic_term_id
     ? JSON.stringify([filters, cardPage, appliedCardSearch])
@@ -169,7 +170,6 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     preview.cardId ? preview.loading : loading || Boolean(!error && activeTab === "overview" && cardsKey && settledCardsKey !== cardsKey),
     "Loading report cards...",
   );
-  const [error, setError] = useState("");
 
   const selectView = useCallback(
     (view) => {
