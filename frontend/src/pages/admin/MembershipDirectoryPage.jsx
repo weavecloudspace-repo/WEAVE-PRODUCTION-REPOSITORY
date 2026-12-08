@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BriefcaseBusiness,
@@ -1447,24 +1448,15 @@ function MembershipDirectoryPage({ role }) {
                 <span className="mb-1.5 block text-sm font-semibold text-text-soft">
                   Replacement teacher (optional)
                 </span>
-                <select
-                  className="input-base"
+                <StyledSelect aria-label="Replacement teacher (optional)"
                   value={lifecycleState.replacementId}
-                  onChange={(event) =>
+                  onChange={(nextValue) =>
                     setLifecycleState((current) => ({
                       ...current,
-                      replacementId: event.target.value,
+                      replacementId: nextValue,
                     }))
                   }
-                >
-                  <option value="">Release current responsibilities</option>
-                  {lifecycleState.replacements.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {displayName(item.teacher_account)} ·{" "}
-                      {item.job_title || "Teacher"}
-                    </option>
-                  ))}
-                </select>
+                  options={[{ value: "", label: "Release current responsibilities" }, ...lifecycleState.replacements.map((item) => ({ value: item.id, label: displayName(item.teacher_account) + " ·" + " " + item.job_title || "Teacher" }))]} />
               </label>
             ) : null}
             <label className="block">

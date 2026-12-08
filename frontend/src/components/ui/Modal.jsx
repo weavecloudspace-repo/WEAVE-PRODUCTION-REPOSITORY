@@ -9,8 +9,8 @@ const MODAL_LOCKS_KEY = "__weaveModalScrollLocks";
 const MODAL_LOCK_COUNT_KEY = "__weaveModalLockCount";
 const FOCUSABLE_SELECTOR = [
   "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
+  "button:not([disabled]):not([tabindex='-1'])",
+  "input:not([disabled]):not([type='hidden']):not([tabindex='-1'])",
   "select:not([disabled])",
   "textarea:not([disabled])",
   "[tabindex]:not([tabindex='-1'])",

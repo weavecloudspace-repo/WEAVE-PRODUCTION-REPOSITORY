@@ -1,3 +1,4 @@
+import SearchableSelect from "../../components/ui/SearchableSelect";
 import { useCallback, useEffect, useState } from "react";
 import {
   Ban,
@@ -240,14 +241,23 @@ function SuperadminControlCenterPage() {
 
             <form onSubmit={handleBlockIp} className="grid gap-3 mb-5">
               <div className="grid grid-cols-2 gap-3">
-                 <Input label="IP address" value={blockIpAddress} onChange={(event) => setBlockIpAddress(event.target.value)} placeholder="192.168.1.1" required disabled={isSubmitting} list="suspicious-ips" />
-                 <datalist id="suspicious-ips">
-                   {suspiciousIps.map((ip) => (
-                     <option key={ip.label} value={ip.label}>{ip.value} sessions in 7 days</option>
-                   ))}
-                 </datalist>
+                 <Input label="IP address" value={blockIpAddress} onChange={(event) => setBlockIpAddress(event.target.value)} placeholder="192.168.1.1" required disabled={isSubmitting} />
                  <Input label="Reason" value={blockIpReason} onChange={(event) => setBlockIpReason(event.target.value)} placeholder="Suspicious behavior" disabled={isSubmitting} />
               </div>
+              {suspiciousIps.length ? (
+                <SearchableSelect
+                  ariaLabel="Choose from recent IP addresses"
+                  placeholder="Choose from recent IP addresses"
+                  value={blockIpAddress}
+                  onChange={setBlockIpAddress}
+                  disabled={isSubmitting}
+                  options={suspiciousIps.map((ip) => ({
+                    value: ip.label,
+                    label: ip.label,
+                    description: `${ip.value} sessions in 7 days`,
+                  }))}
+                />
+              ) : null}
               <Button type="submit" variant="danger" disabled={isSubmitting || !blockIpAddress.trim()}>
                 <Ban className="h-4 w-4" /> Block IP
               </Button>

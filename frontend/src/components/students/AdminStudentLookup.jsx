@@ -1,3 +1,4 @@
+import StyledSelect from "../ui/StyledSelect";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
@@ -88,8 +89,7 @@ export default function AdminStudentLookup({ value, onChange, error, disabled = 
   const selectedStudent =
     selectedRecord || options.find((item) => item.id === value) || null;
 
-  const handleSelection = (event) => {
-    const nextId = event.target.value;
+  const handleSelection = (nextId) => {
     const record = options.find((item) => item.id === nextId) || null;
     setSelectedRecord(record);
     onChange(nextId, record);
@@ -133,22 +133,12 @@ export default function AdminStudentLookup({ value, onChange, error, disabled = 
             {studentLabel(selectedStudent)}
           </div>
         ) : null}
-        <select
+        <StyledSelect aria-label="Active student"
           value={value}
           onChange={handleSelection}
-          className="input-base"
           required
           disabled={disabled || loading}
-        >
-          <option value="">
-            {loading ? "Loading students..." : "Select active student"}
-          </option>
-          {options.map((student) => (
-            <option key={student.id} value={student.id}>
-              {studentLabel(student)}
-            </option>
-          ))}
-        </select>
+          options={[{ value: "", label: loading ? "Loading students..." : "Select active student" }, ...options.map((student) => ({ value: student.id, label: studentLabel(student) }))]} />
         {error ? <span className="mt-1 block text-xs text-error">{error}</span> : null}
         {loadError ? (
           <span className="mt-1 block text-xs text-error">{loadError}</span>

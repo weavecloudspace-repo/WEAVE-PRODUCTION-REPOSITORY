@@ -967,16 +967,6 @@
     font-size: 13px;
     font-weight: 600;
   }
-  .tma-mobile-question-picker select {
-    width: 100%;
-    min-width: 0;
-    min-height: 44px;
-    border: 1px solid rgb(var(--color-border));
-    border-radius: 10px;
-    background: rgb(var(--color-surface));
-    color: rgb(var(--color-text));
-    padding: 10px;
-  }
   .tma-audit-sidebar .tma-audit-question-nav {
     display: none;
   }

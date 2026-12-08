@@ -30,6 +30,7 @@ import Card from "../../components/ui/Card";
 import Dropdown from "../../components/ui/Dropdown";
 import Input from "../../components/ui/Input";
 import Modal from "../../components/ui/Modal";
+import SearchableSelect from "../../components/ui/SearchableSelect";
 import {
   FEATURE_CODES,
   RESOURCE_CODES,
@@ -158,46 +159,6 @@ function StatCard({ icon: Icon, label, value, hint, iconClassName }) {
         </div>
       </div>
     </Card>
-  );
-}
-
-function ToolbarDropdown({ value, onChange, options, className = "" }) {
-  const selectedOption =
-    options.find((option) => option.value === value) || options[0];
-
-  return (
-    <Dropdown
-      className={`min-w-[11rem] ${className}`}
-      trigger={
-        <button
-          type="button"
-          className="flex h-11 w-full items-center justify-between gap-3 rounded-xl border border-border/80 bg-surface px-4 text-left text-sm font-medium text-text shadow-sm transition hover:border-primary/30 hover:bg-primary-subtle/30"
-        >
-          <span className="truncate">{selectedOption.label}</span>
-          <ChevronDown className="h-4 w-4 shrink-0 text-text-faint" />
-        </button>
-      }
-    >
-      <div className="px-2 py-1">
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            onClick={() => onChange(option.value)}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm font-medium transition ${
-              option.value === value
-                ? "bg-primary-subtle text-primary"
-                : "text-text hover:bg-surface-muted/70"
-            }`}
-          >
-            {option.label}
-            {option.value === value ? (
-              <CheckCircle2 className="h-4 w-4" />
-            ) : null}
-          </button>
-        ))}
-      </div>
-    </Dropdown>
   );
 }
 
@@ -534,17 +495,21 @@ export default function CBTServersPage() {
           <Card className="overflow-visible rounded-none border-0 bg-transparent p-0 shadow-none lg:overflow-hidden lg:rounded-xl lg:border lg:border-border/80 lg:bg-surface lg:shadow-sm">
             <div className="mb-3 rounded-xl border border-border/80 bg-surface px-4 py-5 shadow-sm lg:mb-0 lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-b lg:shadow-none sm:px-5">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <label className="flex h-11 w-full items-center gap-3 rounded-xl border border-border/80 bg-surface px-4 lg:max-w-[260px]">
-                  <Search className="h-4 w-4 text-text-faint" />
-                  <input
+                <div className="relative w-full lg:max-w-[260px]">
+                  <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-text-faint" />
+                  <Input
+                    aria-label="Search CBT servers"
+                    type="search"
                     value={searchTerm}
                     onChange={(event) => setSearchTerm(event.target.value)}
                     placeholder="Search servers..."
-                    className="w-full bg-transparent text-sm outline-none placeholder:text-text-faint"
+                    className="pl-10"
                   />
-                </label>
+                </div>
                 <div className="grid grid-cols-2 gap-3 sm:flex">
-                  <ToolbarDropdown
+                  <SearchableSelect
+                    ariaLabel="Filter CBT servers by status"
+                    searchable={false}
                     value={statusFilter}
                     onChange={setStatusFilter}
                     options={[
@@ -555,7 +520,9 @@ export default function CBTServersPage() {
                     ]}
                     className="sm:min-w-[190px]"
                   />
-                  <ToolbarDropdown
+                  <SearchableSelect
+                    ariaLabel="Sort CBT servers"
+                    searchable={false}
                     value={sortBy}
                     onChange={setSortBy}
                     options={Object.entries(SORT_OPTIONS).map(

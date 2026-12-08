@@ -156,7 +156,8 @@ test("CBT audit filters use backend-owned labels while retaining IDs internally"
   assert.match(ledgerPage, /q\.length < 2/);
   const service = await readSource("src/services/cbtResultLedgerService.js");
   assert.match(service, /include_exams: false/);
-  assert.match(ledgerPage, /value=\{option\.id\}>\{option\.label\}/);
+  assert.match(ledgerPage, /options\.map\(\(\{ id, label \}\) => \(\{ value: id, label \}\)\)/);
+  assert.match(ledgerPage, /value: option\.key,\s*label: option\.displayLabel/);
   assert.match(ledgerPage, /Batch reference[\s\S]*ingestionReference/);
   assert.doesNotMatch(ledgerPage, /batches\.map\([\s\S]*normalizeFilterOptions/);
   assert.doesNotMatch(ledgerPage, /placeholder="[^"]*(Batch ID|Source exam ID)/);
@@ -247,4 +248,21 @@ test("CBT ledger renders a single page heading without registering a second shel
   assert.doesNotMatch(source, /<DashboardLayout\b[^>]*\btitle=/);
   assert.equal((source.match(/<h1\b/g) || []).length, 1);
   assert.match(source, /<h1[^>]*>\s*\{isSuperadmin \? "CBT Result Operations" : "CBT Result Ledger"\}\s*<\/h1>/);
+});
+
+test("CBT ledgers and the server management filters use the themed select control", async () => {
+  const [ledger, servers, docs] = await Promise.all([
+    readSource("src/features/cbt/CBTResultLedgerPage.jsx"),
+    readSource("src/pages/admin/CBTServersPage.jsx"),
+    readSource("src/pages/admin/CBTServerDocumentationPage.jsx"),
+  ]);
+
+  for (const page of [ledger, servers, docs]) {
+    assert.doesNotMatch(page, /<select\b/);
+    assert.match(page, /import SearchableSelect from/);
+  }
+  assert.match(ledger, /withAllOption = \(label, options\) => \[\{ value: "", label \}, \.\.\.options\]/);
+  assert.match(ledger, /<SearchableSelect[^>]*ariaLabel="Filter student score decisions by outcome"/);
+  assert.match(servers, /<SearchableSelect[^>]*ariaLabel="Filter CBT servers by status"/);
+  assert.match(docs, /<SearchableSelect[^>]*label="Command group"/);
 });

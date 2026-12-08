@@ -10,6 +10,7 @@ import PlatformLogo from "../../features/cbt/PlatformLogo";
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
+import SearchableSelect from "../../components/ui/SearchableSelect";
 import { CBT_DOCS, CLI_COMMANDS, CLI_GROUPS, searchCbtDocs } from "../../features/cbt/cbtDocumentationContent";
 
 const DOC_ICONS = { Rocket, Monitor, Laptop, Terminal, Link2, Network, Wrench, RefreshCcw, CircleHelp };
@@ -61,13 +62,14 @@ function CommandReference({ groupId, onSelectGroup }) {
   const commands = CLI_COMMANDS.filter((item) => item.groupId === groupId);
   return (
     <div className="space-y-4">
-      <div className="lg:hidden">
-        <label htmlFor="cli-command-group" className="mb-2 block text-xs font-semibold text-text">Command group</label>
-        <select id="cli-command-group" value={groupId} onChange={(event) => onSelectGroup(event.target.value)}
-          className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm text-text">
-          {CLI_GROUPS.map((group) => <option key={group.id} value={group.id}>{group.title}</option>)}
-        </select>
-      </div>
+      <SearchableSelect
+        className="lg:hidden"
+        label="Command group"
+        value={groupId}
+        onChange={onSelectGroup}
+        options={CLI_GROUPS.map((group) => ({ value: group.id, label: group.title }))}
+        searchable={false}
+      />
       <p className="text-xs leading-5 text-text-muted">Select a command to see when to use it, supported options, and copyable examples. Examples use <code>weave</code>; substitute the installed executable path if needed.</p>
       <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80">
         {commands.map((item) => <details key={item.command} className="group bg-surface">
@@ -237,7 +239,7 @@ export default function CBTServerDocumentationPage() {
           <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-text-muted" />
           <input ref={searchInput} value={query} onChange={(event) => setQuery(event.target.value)}
             type="search" aria-label="Search CBT documentation" placeholder="Search documentation, CLI commands, setup, pairing..."
-            className="h-12 w-full rounded-2xl border border-border/80 bg-surface pl-12 pr-16 text-sm text-text shadow-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15" />
+            className="input-base h-12 rounded-2xl pl-12 pr-16 shadow-sm" />
           <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded-md border border-border bg-surface-muted px-2 py-1 text-[10px] font-semibold text-text-muted">Ctrl K</span>
         </div>
 

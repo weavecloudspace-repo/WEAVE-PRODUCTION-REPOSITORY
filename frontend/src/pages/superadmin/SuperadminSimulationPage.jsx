@@ -1,3 +1,4 @@
+import StyledSelect from "../../components/ui/StyledSelect";
 import { useState } from "react";
 import { FlaskConical, RefreshCw } from "lucide-react";
 
@@ -142,18 +143,11 @@ function SuperadminSimulationPage() {
               >
                 Scenario
               </label>
-              <select
+              <StyledSelect
                 id="simulation-scenario"
-                className="input-base w-full"
                 value={scenario}
-                onChange={(event) => setScenario(event.target.value)}
-              >
-                {SCENARIOS.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                onChange={(nextValue) => setScenario(nextValue)}
+                options={SCENARIOS.map(([value, label]) => ({ value, label }))} />
             </div>
             <div>
               <label
@@ -162,16 +156,11 @@ function SuperadminSimulationPage() {
               >
                 Paid plan
               </label>
-              <select
+              <StyledSelect
                 id="simulation-plan"
-                className="input-base w-full"
                 value={planCode}
-                onChange={(event) => setPlanCode(event.target.value)}
-              >
-                <option value="plus">Plus</option>
-                <option value="professional">Professional</option>
-                <option value="enterprise">Enterprise</option>
-              </select>
+                onChange={(nextValue) => setPlanCode(nextValue)}
+                options={[{ value: "plus", label: "Plus" }, { value: "professional", label: "Professional" }, { value: "enterprise", label: "Enterprise" }]} />
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" onClick={runSimulation} disabled={busy}>

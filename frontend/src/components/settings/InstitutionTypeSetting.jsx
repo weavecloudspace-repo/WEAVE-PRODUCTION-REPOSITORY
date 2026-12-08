@@ -1,3 +1,4 @@
+import StyledSelect from "../ui/StyledSelect";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { AlertTriangle, Building2, CheckCircle2, RefreshCcw, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -151,18 +152,12 @@ export default function InstitutionTypeSetting({ role }) {
               <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)]">
                 <label className="block">
                   <span className="mb-2 block text-sm font-semibold text-text">Institution type</span>
-                  <select
+                  <StyledSelect aria-label="Institution type"
                     value={target}
-                    onChange={(event) => setTarget(event.target.value)}
+                    onChange={(nextValue) => setTarget(nextValue)}
                     disabled={applying}
                     className="min-h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm font-medium text-text outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/10"
-                  >
-                    {OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={OPTIONS.map((option) => ({ value: option.value, label: option.label }))} />
                 </label>
 
                 <div className="rounded-xl border border-border bg-surface-muted/35 p-4">
