@@ -7,12 +7,12 @@
 from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import (
+    AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
 
 from app.config.settings import settings
-from app.modules.academic_sync.session import AcademicAsyncSession
 
 
 def _uses_pgbouncer(database_url: str) -> bool:
@@ -49,7 +49,7 @@ engine = create_async_engine(
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
-    class_=AcademicAsyncSession,
+    class_=AsyncSession,
     expire_on_commit=False,
     autoflush=False,
 )

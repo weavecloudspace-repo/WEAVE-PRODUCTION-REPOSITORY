@@ -770,15 +770,11 @@ class ReportCommentService:
         include_student: bool = False,
     ) -> list[TeacherCommentReadState]:
         """Shared teacher read path. Only the roster endpoint fetches student display fields."""
-        from app.modules.report_cards.overview_batch import (
-            capture_readiness_generation,
-            resolve_result_readiness_batch,
-        )
+        from app.modules.report_cards.overview_batch import resolve_result_readiness_batch
 
         if not class_ids:
             return []
         tenant_id = teacher.tenant_id
-        generation = await capture_readiness_generation(db, tenant_id)
         # Match the same enrollment, class and academic period as the report's
         # effective override. The teacher sees only whether it exists, not audit text.
         has_admin_override = (
@@ -836,7 +832,6 @@ class ReportCommentService:
             tenant_id=tenant_id,
             student_ids=set(enrollments),
             enrollments=enrollments,
-            cache_generation=generation,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )

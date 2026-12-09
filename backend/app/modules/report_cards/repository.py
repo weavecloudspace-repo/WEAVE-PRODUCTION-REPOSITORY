@@ -207,21 +207,6 @@ class ReportCardRepository:
         return rows, int(total)
 
     @staticmethod
-    async def get_listing_passport_urls(
-        db: AsyncSession, tenant_id: uuid.UUID, student_ids: set[uuid.UUID]
-    ) -> dict[uuid.UUID, str | None]:
-        if not student_ids:
-            return {}
-        rows = await db.execute(
-            select(Student.id, Student.passport_photo_url).where(
-                Student.tenant_id == tenant_id,
-                Student.is_archived.is_(False),
-                Student.id.in_(student_ids),
-            )
-        )
-        return {student_id: url for student_id, url in rows}
-
-    @staticmethod
     async def get_listing_metadata(
         db: AsyncSession, tenant_id: uuid.UUID, card_ids: set[uuid.UUID]
     ) -> dict[uuid.UUID, ReportCardMetadata]:

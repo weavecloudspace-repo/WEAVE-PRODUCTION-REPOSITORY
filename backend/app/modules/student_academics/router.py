@@ -26,7 +26,6 @@ from app.modules.student_academics.models import (
     TeacherAssignmentState,
 )
 from app.modules.student_academics.progression_service import AcademicProgressionService
-from app.modules.student_academics.result_read_cache import read_staff_results
 from app.modules.student_academics.schemas import (
     AcademicSessionCreate,
     AcademicSessionDeleteRequest,
@@ -691,25 +690,24 @@ async def list_admin_results(
     limit: int = Query(default=100, ge=1, le=100),
 ) -> StudentSubjectResultListResponse:
     response.headers["Cache-Control"] = "private, no-store"
-    return await read_staff_results(
+    items, total = await StudentAcademicService.list_results(
         db,
         current_admin,
-        {
-            "skip": skip,
-            "limit": limit,
-            "student_id": student_id,
-            "class_id": class_id,
-            "teacher_id": teacher_id,
-            "subject_id": subject_id,
-            "teacher_assignment_id": teacher_assignment_id,
-            "academic_session_id": academic_session_id,
-            "academic_term_id": academic_term_id,
-            "status": status,
-            "search": search,
-            "is_complete": is_complete,
-            "has_grade": has_grade,
-        },
+        skip=skip,
+        limit=limit,
+        student_id=student_id,
+        class_id=class_id,
+        teacher_id=teacher_id,
+        subject_id=subject_id,
+        teacher_assignment_id=teacher_assignment_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        status=status,
+        search=search,
+        is_complete=is_complete,
+        has_grade=has_grade,
     )
+    return StudentSubjectResultListResponse(items=items, total=total)
 
 
 @tenant_admin_router.patch(
@@ -836,18 +834,17 @@ async def list_teacher_results(
     limit: int = Query(default=100, ge=1, le=100),
 ) -> StudentSubjectResultListResponse:
     response.headers["Cache-Control"] = "private, no-store"
-    return await read_staff_results(
+    items, total = await StudentAcademicService.list_results(
         db,
         current_teacher,
-        {
-            "class_id": class_id,
-            "teacher_assignment_id": teacher_assignment_id,
-            "academic_session_id": academic_session_id,
-            "academic_term_id": academic_term_id,
-            "skip": skip,
-            "limit": limit,
-        },
+        class_id=class_id,
+        teacher_assignment_id=teacher_assignment_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        skip=skip,
+        limit=limit,
     )
+    return StudentSubjectResultListResponse(items=items, total=total)
 
 
 @student_router.get("/results", response_model=StudentSubjectResultListResponse)
