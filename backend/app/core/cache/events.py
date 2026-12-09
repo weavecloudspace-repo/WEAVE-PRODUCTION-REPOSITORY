@@ -81,8 +81,6 @@ async def flush_cache_invalidation_events(db: AsyncSession) -> int:
         return 0
 
     events = tuple(info.pop(CACHE_INVALIDATION_EVENTS, set()))
-    if not events:
-        return 0
 
     deleted_count = 0
     key_events = [event.value for event in events if event.kind == "key"]
@@ -94,7 +92,19 @@ async def flush_cache_invalidation_events(db: AsyncSession) -> int:
     for pattern in pattern_events:
         deleted_count += await CacheManager.delete_pattern(pattern)
 
+    from app.modules.academic_sync.delivery import flush_academic_changes
+
+    await flush_academic_changes(db)
     return deleted_count
+
+
+async def commit_with_cache_events(db: AsyncSession) -> None:
+    """Native session commit followed by any queued academic invalidations."""
+    await db.commit()
+    from app.modules.academic_sync.delivery import has_pending_academic_changes
+
+    if has_pending_academic_changes(db):
+        await flush_cache_invalidation_events(db)
 
 
 async def invalidate_cache_key_now(*keys: str) -> int:

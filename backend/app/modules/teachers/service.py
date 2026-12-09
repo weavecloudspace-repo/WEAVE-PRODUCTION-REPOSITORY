@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.security import hash_auth_secret, hash_password, verify_password
 from app.config.settings import settings
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -175,7 +176,7 @@ class TeacherAccountService:
             )
             created = True
 
-        await db.commit()
+        await commit_with_cache_events(db)
         await AuthIdentityService.invalidate_after_commit(db)
         await OTPService.generate_otp(
             db,
@@ -251,7 +252,7 @@ class TeacherAccountService:
         for field, value in payload.model_dump().items():
             setattr(account, field, value)
         await TeacherAccountRepository.save(db, account)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(account)
         return TeacherAccountResponse.model_validate(account)
 
@@ -276,7 +277,7 @@ class TeacherAccountService:
         ).items():
             setattr(account, field, value)
         await TeacherAccountRepository.save(db, account)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(account)
         return TeacherAccountResponse.model_validate(account)
 
@@ -335,7 +336,7 @@ class TeacherAccountService:
             teacher_account_id=account.id,
             reason="password_changed",
         )
-        await db.commit()
+        await commit_with_cache_events(db)
 
     @staticmethod
     async def list_memberships(
@@ -466,7 +467,7 @@ class TeacherMembershipService:
         for field, value in update_data.items():
             setattr(membership, field, value)
         await TeacherMembershipRepository.save(db, membership)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(membership)
         return TeacherMembershipResponse.model_validate(membership)
 
@@ -524,7 +525,7 @@ class TeacherMembershipService:
             membership_id=membership.id,
             reason="membership_suspended",
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(membership)
         return TeacherMembershipResponse.model_validate(membership)
 
@@ -563,7 +564,7 @@ class TeacherMembershipService:
             membership_id=membership.id,
             reason="membership_ended",
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await SubscriptionFeatureService.invalidate_tenant_subscription_state(actor.tenant_id)
         await db.refresh(membership)
         return TeacherMembershipResponse.model_validate(membership)
@@ -597,7 +598,7 @@ class TeacherMembershipService:
         membership.ended_at = None
         membership.end_reason = None
         await TeacherMembershipRepository.save(db, membership)
-        await db.commit()
+        await commit_with_cache_events(db)
         await SubscriptionFeatureService.invalidate_tenant_subscription_state(actor.tenant_id)
         await db.refresh(membership)
         return TeacherMembershipResponse.model_validate(membership)
@@ -656,7 +657,7 @@ class TeacherMembershipService:
                 membership.id,
                 missing,
             )
-        await db.commit()
+        await commit_with_cache_events(db)
         return TeacherMembershipResponse.model_validate(membership)
 
 
@@ -705,7 +706,7 @@ class TeacherInvitationService:
         ):
             invitation.status = TeacherInvitationStatus.EXPIRED
             await TeacherInvitationRepository.save(db, invitation)
-            await db.commit()
+            await commit_with_cache_events(db)
 
         tenant = await TenantRepository.get_by_id(db, invitation.tenant_id)
         if tenant is None:
@@ -790,7 +791,7 @@ class TeacherInvitationService:
         )
         invitation = await TeacherInvitationRepository.add(db, invitation)
         tenant = await TenantRepository.get_by_id(db, actor.tenant_id)
-        await db.commit()
+        await commit_with_cache_events(db)
 
         invite_url = f"{settings.FRONTEND_APP_URL.rstrip('/')}/teacher-invitations/{raw_token}"
         if background_tasks is not None:
@@ -827,7 +828,7 @@ class TeacherInvitationService:
         if invitation.expires_at <= _utc_now():
             invitation.status = TeacherInvitationStatus.EXPIRED
             await TeacherInvitationRepository.save(db, invitation)
-            await db.commit()
+            await commit_with_cache_events(db)
             raise BadRequestException("Invitation has expired.")
         if account.email.casefold() != invitation.invited_email.casefold():
             raise ForbiddenException("This invitation belongs to another email address.")
@@ -883,7 +884,7 @@ class TeacherInvitationService:
         invitation.accepted_at = _utc_now()
         invitation.accepted_by_teacher_account_id = account.id
         await TeacherInvitationRepository.save(db, invitation)
-        await db.commit()
+        await commit_with_cache_events(db)
         await SubscriptionFeatureService.invalidate_tenant_subscription_state(invitation.tenant_id)
         membership = await TeacherMembershipRepository.get_by_id(
             db,
@@ -934,6 +935,6 @@ class TeacherInvitationService:
         invitation.status = TeacherInvitationStatus.REVOKED
         invitation.revoked_at = _utc_now()
         await TeacherInvitationRepository.save(db, invitation)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(invitation)
         return TeacherInvitationResponse.model_validate(invitation)

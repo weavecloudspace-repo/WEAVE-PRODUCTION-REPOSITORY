@@ -4,6 +4,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -126,7 +127,7 @@ class SubjectService:
         )
         try:
             created_subject = await SubjectRepository.create_subject(db=db, subject=subject)
-            await db.commit()
+            await commit_with_cache_events(db)
             subject_with_teachers = await SubjectRepository.get_subject_by_id(
                 db=db,
                 tenant_id=actor.tenant_id,
@@ -279,7 +280,7 @@ class SubjectService:
 
         try:
             updated_subject = await SubjectRepository.update_subject(db=db, subject=subject)
-            await db.commit()
+            await commit_with_cache_events(db)
             subject_with_teachers = await SubjectRepository.get_subject_by_id(
                 db=db,
                 tenant_id=actor.tenant_id,
@@ -332,7 +333,7 @@ class SubjectService:
                 await reconcile_current_curriculum_change(
                     db, tenant_id=actor.tenant_id, level_id=level_id
                 )
-        await db.commit()
+        await commit_with_cache_events(db)
         return subject
 
     @staticmethod
@@ -363,7 +364,7 @@ class SubjectService:
         )
         subject.is_active = False
         await SubjectRepository.update_subject(db=db, subject=subject)
-        await db.commit()
+        await commit_with_cache_events(db)
         return subject
 
     @staticmethod
@@ -396,7 +397,7 @@ class SubjectService:
         subject.archived_at = datetime.now(timezone.utc)
         subject.archived_by_admin_id = actor.id
         await SubjectRepository.update_subject(db=db, subject=subject)
-        await db.commit()
+        await commit_with_cache_events(db)
         return subject
 
     @staticmethod
@@ -422,7 +423,7 @@ class SubjectService:
         subject.archived_by_admin_id = None
         subject.is_active = False
         await SubjectRepository.update_subject(db=db, subject=subject)
-        await db.commit()
+        await commit_with_cache_events(db)
         return subject
 
     @staticmethod
@@ -458,7 +459,7 @@ class SubjectService:
         response = SubjectResponse.model_validate(subject)
         try:
             await SubjectRepository.delete_subject(db=db, subject=subject)
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(

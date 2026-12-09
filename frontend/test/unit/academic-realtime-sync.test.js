@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { createAcademicEventDeduper, createAcademicRefreshScheduler, matchesAcademicChange } from "../../src/utils/academicRealtimeScope.js";
+import { createAcademicEventDeduper, createAcademicRefreshScheduler, isOwnAcademicChange, matchesAcademicChange } from "../../src/utils/academicRealtimeScope.js";
 import { reconcileAdminResultDraft } from "../../src/features/academic-admin/academicResultDraft.js";
 import { scoreDraftConflict, scoreFieldState, buildManualScores } from "../../src/pages/teacher/resultsWorkspace.js";
 
@@ -86,4 +86,12 @@ test("drawer, results and published report previews reject obsolete academic req
   const preview = src("components/shared/useReportCardPreview.js");
   assert.match(preview, /if \(controller.signal.aborted\) return/);
   assert.match(preview, /status\).toLowerCase\(\) !== "published"/);
+});
+
+test("only an exact local score-only request echo is ignored", () => {
+  const own = new Set(["our-request"]);
+  assert.equal(isOwnAcademicChange({ origin_request_id: "our-request", roster_changed: false }, own), true);
+  assert.equal(isOwnAcademicChange({ origin_request_id: "other-device", roster_changed: false }, own), false);
+  assert.equal(isOwnAcademicChange({ origin_request_id: "our-request", roster_changed: true }, own), false);
+  assert.equal(isOwnAcademicChange({ origin_request_id: "our-request" }, own), false);
 });

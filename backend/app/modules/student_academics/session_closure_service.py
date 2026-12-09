@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import ConflictException, NotFoundException
 from app.modules.auth_identity.service import AuthIdentityService
 from app.modules.classes.models import AcademicLevelStatus
@@ -388,7 +389,7 @@ class SessionClosureService:
         )
         if session.status == AcademicSessionStatus.CLOSING and existing is not None:
             if existing.status == StudentProgressionRunStatus.PENDING:
-                await db.commit()
+                await commit_with_cache_events(db)
                 queued = await SessionClosureService._enqueue_progression_safely(
                     run=existing,
                     tenant_id=actor.tenant_id,
@@ -482,7 +483,7 @@ class SessionClosureService:
                 "terminal_completion_confirmed": run.terminal_completion_approved,
             },
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(session)
         await db.refresh(run)
 
@@ -556,7 +557,7 @@ class SessionClosureService:
         run.completed_at = None
         run.failure_reason = None
         await StudentProgressionRepository.save_run(db, run)
-        await db.commit()
+        await commit_with_cache_events(db)
         await SessionClosureService._publish_progression_event(
             run=run,
             event_type="academic_session.progression.started",
@@ -668,7 +669,7 @@ class SessionClosureService:
                 )
             ),
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await RealtimePublisher.publish_deferred_after_commit(db)
         await SessionClosureService._publish_progression_event(
             run=run,
@@ -756,7 +757,7 @@ class SessionClosureService:
         run.failure_reason = None
         run.initiated_by_admin_id = actor.id
         await StudentProgressionRepository.save_run(db, run)
-        await db.commit()
+        await commit_with_cache_events(db)
 
         queued = await SessionClosureService._enqueue_progression_safely(
             run=run,
@@ -855,7 +856,7 @@ class SessionClosureService:
                 "for calendar setup and a separate opening step."
             ),
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(session)
         await db.refresh(next_session)
         return SessionClosureFinalizeResponse(

@@ -13,6 +13,7 @@ from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -347,7 +348,7 @@ class ReportCommentService:
             maximum_score=maximum_score,
             preferred_template_id=template.id if payload.is_default else None,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(template)
         return ReportCommentService._template_response(template)
 
@@ -439,7 +440,7 @@ class ReportCommentService:
                 preferred_template_id=preferred,
             )
 
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(template)
         return ReportCommentService._template_response(template)
 
@@ -498,7 +499,7 @@ class ReportCommentService:
                 minimum_score=minimum_score,
                 maximum_score=maximum_score,
             )
-        await db.commit()
+        await commit_with_cache_events(db)
 
     @staticmethod
     async def templates_for_performance(
@@ -755,7 +756,7 @@ class ReportCommentService:
             payload.academic_session_id,
             payload.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(comment)
         return TeacherCommentResponse.model_validate(comment)
 
@@ -1162,7 +1163,7 @@ class ReportCommentService:
             payload.academic_session_id,
             payload.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(override)
         return TeacherCommentOverrideResponse.model_validate(override)
 
@@ -1290,7 +1291,7 @@ class ReportCommentService:
             target.academic_session_id,
             target.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
 
     @staticmethod
     async def effective_teacher_comment(

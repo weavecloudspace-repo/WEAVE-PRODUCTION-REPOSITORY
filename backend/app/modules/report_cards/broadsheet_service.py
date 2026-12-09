@@ -8,9 +8,11 @@ from uuid import UUID
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config.logging import get_logger
+from app.core.cache.redis import get_redis
 from app.core.exceptions import NotFoundException
 from app.core.storage.factory import get_media_storage
-from app.config.logging import get_logger
+from app.modules.academic_sync.cache import cached_authorized_read
 from app.modules.classes.models import AcademicLevel, ArmLabel, ClassRoom
 from app.modules.media.models import (
     MediaAsset,
@@ -42,7 +44,6 @@ from app.modules.students.models import Student, StudentEnrollment
 from app.modules.subjects.models import Subject
 from app.modules.teachers.models import TeacherMembership
 from app.modules.tenant_admins.models import TenantAdmin
-
 
 logger = get_logger(__name__)
 _PASSPORT_URL_EXPIRY_SECONDS = 300
@@ -279,6 +280,15 @@ class TeacherBroadsheetService:
         student_ids: list[UUID] | None = None,
     ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
         await ReportCommentService._require_class_teacher_capability(db, teacher, class_id=class_id)
+        if student_id is not None:
+            return await TeacherBroadsheetService._read_cached_student(
+                db,
+                actor=teacher,
+                class_id=class_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+                student_id=student_id,
+            )
         return await TeacherBroadsheetService._read(
             db,
             tenant_id=teacher.tenant_id,
@@ -300,16 +310,107 @@ class TeacherBroadsheetService:
         academic_term_id: UUID,
         student_id: UUID,
     ) -> TeacherBroadsheetStudentResult:
-        result = await TeacherBroadsheetService._read(
+        return await TeacherBroadsheetService._read_cached_student(
             db,
-            tenant_id=actor.tenant_id,
+            actor=actor,
             class_id=class_id,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
             student_id=student_id,
         )
-        assert isinstance(result, TeacherBroadsheetStudentResult)
-        return result
+
+    @staticmethod
+    async def _read_cached_student(
+        db: AsyncSession,
+        *,
+        actor: TenantAdmin | TeacherMembership,
+        class_id: UUID,
+        academic_session_id: UUID,
+        academic_term_id: UUID,
+        student_id: UUID,
+    ) -> TeacherBroadsheetStudentResult:
+        tenant_id = actor.tenant_id
+        teacher = actor if isinstance(actor, TeacherMembership) else None
+        if get_redis() is None:
+            result = await TeacherBroadsheetService._read(
+                db,
+                tenant_id=tenant_id,
+                teacher=teacher,
+                class_id=class_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+                student_id=student_id,
+            )
+            assert isinstance(result, TeacherBroadsheetStudentResult)
+            return result
+        roster = (
+            TeacherBroadsheetService._scope_students(
+                tenant_id=tenant_id,
+                academic_session_id=academic_session_id,
+                class_id=class_id,
+                teacher=teacher,
+            )
+            .where(Student.id == student_id)
+            .subquery()
+        )
+        # Roster permission and photo ownership are always checked against the
+        # database, even on a hit. A transfer never expands cached access.
+        object_key = (
+            select(MediaAsset.object_key)
+            .where(
+                *TeacherBroadsheetService._current_passport_predicates(tenant_id),
+                MediaAsset.owner_id == roster.c.student_id,
+            )
+            .order_by(MediaAsset.created_at.desc(), MediaAsset.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        # Use the same period validation/error as an uncached read.
+        await TeacherBroadsheetService._period(
+            db,
+            tenant_id=tenant_id,
+            academic_session_id=academic_session_id,
+            academic_term_id=academic_term_id,
+        )
+        student = (await db.execute(select(roster.c.passport_photo_url, object_key))).one_or_none()
+        if student is None:
+            raise NotFoundException("Student not found in this class and academic session.")
+
+        async def load() -> TeacherBroadsheetStudentResult:
+            result = await TeacherBroadsheetService._read(
+                db,
+                tenant_id=tenant_id,
+                teacher=teacher,
+                class_id=class_id,
+                academic_session_id=academic_session_id,
+                academic_term_id=academic_term_id,
+                student_id=student_id,
+                include_passport=False,
+            )
+            assert isinstance(result, TeacherBroadsheetStudentResult)
+            return result
+
+        result = await cached_authorized_read(
+            db=db,
+            tenant_id=tenant_id,
+            domain="broadsheet",
+            actor_role="teacher" if teacher is not None else "tenant_admin",
+            actor_id=actor.id,
+            resource="locked_student",
+            params={
+                "class": class_id,
+                "session": academic_session_id,
+                "term": academic_term_id,
+                "student": student_id,
+            },
+            ttl=300,
+            response_model=TeacherBroadsheetStudentResult,
+            fetch=load,
+        )
+        passport_url = _directory_passport_url(student[0])
+        if passport_url is None and student[1] is not None:
+            passport_url = (await _sign_student_passports({student_id: student[1]})).get(student_id)
+        return result.model_copy(update={"passport_photo_url": passport_url})
 
     @staticmethod
     async def _read(
@@ -322,6 +423,7 @@ class TeacherBroadsheetService:
         teacher: TeacherMembership | None = None,
         student_id: UUID | None = None,
         student_ids: list[UUID] | None = None,
+        include_passport: bool = True,
     ) -> TeacherBroadsheetResponse | TeacherBroadsheetStudentResult:
         period = await TeacherBroadsheetService._period(
             db,
@@ -498,11 +600,13 @@ class TeacherBroadsheetService:
                         maximum_score=row.maximum_score,
                     )
                 )
-        passport_url = _directory_passport_url(student.passport_photo_url)
-        if passport_url is None and student.object_key is not None:
-            passport_url = (await _sign_student_passports({student_id: student.object_key})).get(
-                student_id
-            )
+        passport_url = None
+        if include_passport:
+            passport_url = _directory_passport_url(student.passport_photo_url)
+            if passport_url is None and student.object_key is not None:
+                passport_url = (
+                    await _sign_student_passports({student_id: student.object_key})
+                ).get(student_id)
         return TeacherBroadsheetStudentResult(
             passport_photo_url=passport_url,
             student_name=" ".join(part for part in (student.first_name, student.last_name) if part)

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -248,7 +249,7 @@ class AcademicLevelService:
         )
         try:
             await AcademicLevelRepository.add(db, level)
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(level)
         except IntegrityError as exc:
             await db.rollback()
@@ -326,7 +327,7 @@ class AcademicLevelService:
         level.position = target_position
         level.specialization_required_from_term_position = target_specialization_position
         await AcademicLevelRepository.save(db, level)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(level)
         return AcademicLevelResponse.model_validate(level)
 
@@ -351,7 +352,7 @@ class AcademicLevelService:
             await AcademicLevelService._validate_publication_contract(db, actor.tenant_id, level)
         level.status = AcademicLevelStatus.ACTIVE
         await AcademicLevelRepository.save(db, level)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(level)
         return AcademicLevelResponse.model_validate(level)
 
@@ -379,7 +380,7 @@ class AcademicLevelService:
             )
         level.status = AcademicLevelStatus.INACTIVE
         await AcademicLevelRepository.save(db, level)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(level)
         return AcademicLevelResponse.model_validate(level)
 
@@ -413,7 +414,7 @@ class AcademicLevelService:
         level.archived_at = datetime.now(timezone.utc)
         level.archived_by_admin_id = actor.id
         await AcademicLevelRepository.save(db, level)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(level)
         return AcademicLevelResponse.model_validate(level)
 
@@ -434,7 +435,7 @@ class AcademicLevelService:
         level.archived_at = None
         level.archived_by_admin_id = None
         await AcademicLevelRepository.save(db, level)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(level)
         return AcademicLevelResponse.model_validate(level)
 
@@ -461,7 +462,7 @@ class AcademicLevelService:
             )
         response = AcademicLevelResponse.model_validate(level)
         await AcademicLevelRepository.delete(db, level)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
     purge_setup_level = delete_if_unused
@@ -494,7 +495,7 @@ class ArmLabelService:
             is_active=True,
         )
         await ArmLabelRepository.add(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ArmLabelResponse.model_validate(row)
 
@@ -533,7 +534,7 @@ class ArmLabelService:
         if normalized == row.normalized_label:
             row.label = label
             await ArmLabelRepository.save(db, row)
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(row)
             return ArmLabelResponse.model_validate(row)
 
@@ -551,7 +552,7 @@ class ArmLabelService:
         row.label = label
         row.normalized_label = normalized
         await ArmLabelRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ArmLabelResponse.model_validate(row)
 
@@ -579,7 +580,7 @@ class ArmLabelService:
 
         row.is_active = False
         await ArmLabelRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ArmLabelResponse.model_validate(row)
 
@@ -599,7 +600,7 @@ class ArmLabelService:
 
         row.is_active = True
         await ArmLabelRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ArmLabelResponse.model_validate(row)
 
@@ -629,7 +630,7 @@ class ArmLabelService:
         row.archived_at = datetime.now(timezone.utc)
         row.archived_by_admin_id = actor.id
         await ArmLabelRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ArmLabelResponse.model_validate(row)
 
@@ -649,7 +650,7 @@ class ArmLabelService:
         row.archived_by_admin_id = None
         row.is_active = False
         await ArmLabelRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ArmLabelResponse.model_validate(row)
 
@@ -672,7 +673,7 @@ class ArmLabelService:
 
         response = ArmLabelResponse.model_validate(row)
         await ArmLabelRepository.delete(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
 
@@ -861,7 +862,7 @@ class ClassRoomService:
             admin_id=actor.id,
             requirement=requirement,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         reloaded = await ClassRoomRepository.get_by_id(db, actor.tenant_id, row.id)
         return ClassRoomResponse.model_validate(reloaded or row)
 
@@ -1016,7 +1017,7 @@ class ClassRoomService:
             admin_id=actor.id,
             requirement=requirement,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         reloaded = await ClassRoomRepository.get_by_id(db, actor.tenant_id, row.id)
         return ClassRoomResponse.model_validate(reloaded or row)
 
@@ -1035,7 +1036,7 @@ class ClassRoomService:
         await ClassRoomService._ensure_no_live_dependencies(db, actor.tenant_id, row.id)
         row.is_active = False
         await ClassRoomRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ClassRoomResponse.model_validate(row)
 
@@ -1075,7 +1076,7 @@ class ClassRoomService:
             admin_id=actor.id,
             requirement=requirement,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ClassRoomResponse.model_validate(row)
 
@@ -1096,7 +1097,7 @@ class ClassRoomService:
         row.archived_at = datetime.now(timezone.utc)
         row.archived_by_admin_id = actor.id
         await ClassRoomRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ClassRoomResponse.model_validate(row)
 
@@ -1125,7 +1126,7 @@ class ClassRoomService:
         row.archived_by_admin_id = None
         row.is_active = False
         await ClassRoomRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return ClassRoomResponse.model_validate(row)
 
@@ -1146,7 +1147,7 @@ class ClassRoomService:
 
         response = ClassRoomResponse.model_validate(row)
         await ClassRoomRepository.delete_classroom(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
 

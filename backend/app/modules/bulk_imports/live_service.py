@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -244,7 +245,7 @@ class BulkImportLiveService:
             ),
         )
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             duplicate = await ImportJobRepository.get_confirmed_job_by_fingerprint(
@@ -292,7 +293,7 @@ class BulkImportLiveService:
                         metadata_json=failed_metadata,
                     ),
                 )
-                await db.commit()
+                await commit_with_cache_events(db)
             raise BadRequestException(
                 detail="Could not queue the background import worker."
             ) from exc
@@ -347,7 +348,7 @@ class BulkImportLiveService:
             import_job=import_job,
             job_update=ImportJobUpdate(metadata_json=metadata_json, error_message=None),
         )
-        await db.commit()
+        await commit_with_cache_events(db)
 
         from app.core.queue.arq import enqueue_bulk_import_job
 
@@ -393,7 +394,7 @@ class BulkImportLiveService:
                 metadata_json=metadata_json,
             ),
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await RealtimePublisher.publish_deferred_after_commit(db)
         await _publish_job_event(
             event_type="bulk_import.failed",
@@ -447,7 +448,7 @@ class BulkImportLiveService:
             import_job=import_job,
             job_update=ImportJobUpdate(metadata_json=metadata_json),
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await _publish_job_event(
             event_type="bulk_import.started",
             tenant_id=tenant_id,
@@ -604,7 +605,7 @@ class BulkImportLiveService:
                 # real transaction boundary so the durable sync rows and NOTIFY
                 # calls are guaranteed to participate in this exact commit.
                 await db.run_sync(prepare_cbt_sync_commit)
-                await db.commit()
+                await commit_with_cache_events(db)
                 await _publish_job_event(
                     event_type="bulk_import.progress",
                     tenant_id=tenant_id,
@@ -644,7 +645,7 @@ class BulkImportLiveService:
             if successful_rows > 0:
                 await SubscriptionFeatureService.invalidate_tenant_subscription_state(tenant_id)
 
-            await db.commit()
+            await commit_with_cache_events(db)
             await RealtimePublisher.publish_deferred_after_commit(db)
             await _publish_job_event(
                 event_type=f"bulk_import.{final_status.value}",

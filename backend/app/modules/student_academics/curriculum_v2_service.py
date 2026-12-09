@@ -9,6 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import ConflictException, NotFoundException
 from app.modules.classes.category_catalog import category_supports_departments
 from app.modules.classes.department_repository import AcademicLevelDepartmentRepository
@@ -440,7 +441,7 @@ class AcademicCurriculumService:
             )
 
             await reconcile_current_curriculum_change(db, tenant_id=tenant_id, level_id=level_id)
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(row)
         except IntegrityError as exc:
             await db.rollback()
@@ -523,7 +524,7 @@ class AcademicCurriculumService:
         await reconcile_current_curriculum_change(
             db, tenant_id=tenant_id, level_id=curriculum.academic_level_id
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
 
@@ -552,7 +553,7 @@ class AcademicCurriculumService:
             await reconcile_current_curriculum_change(
                 db, tenant_id=tenant_id, level_id=_curriculum.academic_level_id
             )
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(row)
         return await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
 
@@ -588,7 +589,7 @@ class AcademicCurriculumService:
         await reconcile_current_curriculum_change(
             db, tenant_id=tenant_id, level_id=_curriculum.academic_level_id
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
 
@@ -619,7 +620,7 @@ class AcademicCurriculumService:
             )
         response = await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
         await CurriculumSubjectRepository.delete(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
     @staticmethod
@@ -936,7 +937,7 @@ class AcademicCurriculumService:
         await reconcile_current_curriculum_change(
             db, tenant_id=tenant_id, class_id=class_id, term_id=term_id
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return await AcademicCurriculumService._class_department_response(db, row)
 
@@ -987,7 +988,7 @@ class AcademicCurriculumService:
         await reconcile_current_curriculum_change(
             db, tenant_id=tenant_id, class_id=class_id, term_id=term_id
         )
-        await db.commit()
+        await commit_with_cache_events(db)
 
     @staticmethod
     async def copy_class_departments(
@@ -1097,7 +1098,7 @@ class AcademicCurriculumService:
             copied_rows.append(row)
         await db.flush()
         responses = await AcademicCurriculumService._class_department_responses(db, copied_rows)
-        await db.commit()
+        await commit_with_cache_events(db)
         return ClassTermDepartmentCopyResponse(
             copied=len(copied_rows), skipped=skipped, assignments=responses
         )
@@ -1347,7 +1348,7 @@ class AcademicCurriculumService:
         await reconcile_current_curriculum_change(
             db, tenant_id=tenant_id, level_id=academic_level_id
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return AcademicLevelSpecializationResponse(
             academic_level_id=level.id,
             specialization_required_from_term_position=requested,

@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.cbt.sync.enums import CBTSyncEntityType, CBTSyncOperation
 from app.modules.cbt.sync.recorder import CBTSyncRecorder
@@ -192,7 +193,7 @@ class ElectivePolicyService:
         )
         try:
             db.add(row)
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(row)
         except IntegrityError as exc:
             await db.rollback()
@@ -273,7 +274,7 @@ class ElectivePolicyService:
             )
 
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(group)
         except IntegrityError as exc:
             await db.rollback()
@@ -312,7 +313,7 @@ class ElectivePolicyService:
                 "Deactivate or move active elective subjects before archiving this group."
             )
         group.lifecycle = ElectiveGroupLifecycle.ARCHIVED.value
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(group)
         return ElectiveGroupResponse.model_validate(group)
 
@@ -332,7 +333,7 @@ class ElectivePolicyService:
         )
         if group.lifecycle != ElectiveGroupLifecycle.ACTIVE.value:
             group.lifecycle = ElectiveGroupLifecycle.ACTIVE.value
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(group)
         return ElectiveGroupResponse.model_validate(group)
 
@@ -675,7 +676,7 @@ class ElectivePolicyService:
                 )
             )
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(
@@ -788,7 +789,7 @@ class ElectiveAwareCurriculumService:
                 await reconcile_current_curriculum_change(
                     db, tenant_id=tenant_id, level_id=level_id
                 )
-            await db.commit()
+            await commit_with_cache_events(db)
             await db.refresh(row)
         except IntegrityError as exc:
             await db.rollback()
@@ -895,7 +896,7 @@ class ElectiveAwareCurriculumService:
             await reconcile_current_curriculum_change(
                 db, tenant_id=tenant_id, level_id=curriculum.academic_level_id
             )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         response = await AcademicCurriculumService._curriculum_subject_response(db, row, subject)
         return ElectiveAwareCurriculumService._enrich_subject_response(response, row)

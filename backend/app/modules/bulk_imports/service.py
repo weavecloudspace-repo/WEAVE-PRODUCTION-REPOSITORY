@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -1063,7 +1064,7 @@ class BulkImportService:
             ),
         )
 
-        await db.commit()
+        await commit_with_cache_events(db)
 
         refreshed_job = await ImportJobRepository.get_job_by_id(
             db=db,
@@ -1252,7 +1253,7 @@ class BulkImportService:
         if successful_rows > 0:
             await SubscriptionFeatureService.invalidate_tenant_subscription_state(actor.tenant_id)
 
-        await db.commit()
+        await commit_with_cache_events(db)
         await AuthIdentityService.invalidate_after_commit(db)
 
         refreshed_job = await ImportJobRepository.get_job_by_id(
@@ -1349,7 +1350,7 @@ class BulkImportService:
             )
 
         await ImportJobRepository.delete_job(db=db, import_job=import_job)
-        await db.commit()
+        await commit_with_cache_events(db)
 
     @staticmethod
     async def list_job_errors(

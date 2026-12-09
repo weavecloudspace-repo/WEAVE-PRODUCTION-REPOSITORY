@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import ConflictException, NotFoundException
 from app.modules.classes.department_repository import AcademicLevelDepartmentRepository
 from app.modules.classes.models import AcademicLevelDepartment, AcademicLevelStatus
@@ -232,7 +233,7 @@ async def copy_curriculum(
             await reconcile_current_curriculum_change(
                 db, tenant_id=tenant_id, level_id=target_level_id
             )
-        await db.commit()
+        await commit_with_cache_events(db)
         return {
             "created": len(missing),
             "skipped_existing": len(active) - len(missing),

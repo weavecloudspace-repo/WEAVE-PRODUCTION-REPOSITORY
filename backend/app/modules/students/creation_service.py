@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import flush_cache_invalidation_events
 from app.modules.auth_identity.service import AuthIdentityService
 from app.modules.students.schemas import StudentCreate, StudentDetailResponse
 from app.modules.students.service import StudentService
@@ -30,6 +31,7 @@ class StudentCreationService:
             )
             await db.commit()
             await AuthIdentityService.invalidate_after_commit(db)
+            await flush_cache_invalidation_events(db)
         except Exception:
             await db.rollback()
             AuthIdentityService.discard_pending_invalidations(db)

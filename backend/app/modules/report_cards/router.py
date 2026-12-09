@@ -1,4 +1,4 @@
-from typing import Annotated, TypeAlias
+from typing import Annotated, TypeAlias, TypedDict
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -11,6 +11,7 @@ from app.core.dependencies.route_guards import (
     get_current_tenant_admin,
 )
 from app.core.exceptions import ForbiddenException, NotFoundException
+from app.modules.academic_sync.cache import cached_authorized_read
 from app.modules.parents.models import Parent
 from app.modules.report_cards.models import ReportCardStatus
 from app.modules.report_cards.principal_comment_policy import (
@@ -123,6 +124,18 @@ CurrentParent: TypeAlias = Annotated[Parent, Depends(get_current_parent)]
 CurrentStudent: TypeAlias = Annotated[Student, Depends(get_current_onboarded_student)]
 
 
+class _GeneratedListParams(TypedDict):
+    student_id: UUID | None
+    class_id: UUID | None
+    academic_session_id: UUID | None
+    academic_term_id: UUID | None
+    status: ReportCardStatus | None
+    is_outdated: bool | None
+    search: str | None
+    skip: int
+    limit: int
+
+
 @tenant_admin_router.get("", response_model=ReportCardListResponse)
 async def list_report_cards(
     db: DbSession,
@@ -139,21 +152,64 @@ async def list_report_cards(
     limit: int = Query(default=100, ge=1, le=100),
 ) -> ReportCardListResponse:
     _prevent_report_card_cache(response)
-    items, total = await ReportCardService.list_cards(
-        db,
-        current_admin,
-        student_id=student_id,
-        class_id=class_id,
-        academic_session_id=academic_session_id,
-        academic_term_id=academic_term_id,
-        status=status,
-        is_outdated=is_outdated,
-        search=search,
-        skip=skip,
-        limit=limit,
-    )
-    await _apply_school_branding(db, tenant_id=current_admin.tenant_id, cards=items)
-    return ReportCardListResponse(items=items, total=total)
+    params: _GeneratedListParams = {
+        "student_id": student_id,
+        "class_id": class_id,
+        "academic_session_id": academic_session_id,
+        "academic_term_id": academic_term_id,
+        "status": status,
+        "is_outdated": is_outdated,
+        "search": (search or "").strip() or None,
+        "skip": skip,
+        "limit": limit,
+    }
+
+    async def fetch() -> ReportCardListResponse:
+        items, total = await ReportCardService.list_cards(db, current_admin, **params)
+        return ReportCardListResponse(items=items, total=total)
+
+    fetched_passport_urls: dict[UUID, str | None] | None = None
+
+    async def fetch_without_media() -> ReportCardListResponse:
+        nonlocal fetched_passport_urls
+        page = await fetch()
+        fetched_passport_urls = {
+            item.student_id: item.student_passport_photo_url for item in page.items
+        }
+        return ReportCardListResponse(
+            total=page.total,
+            items=[
+                item.model_copy(update={"student_passport_photo_url": None}) for item in page.items
+            ],
+        )
+
+    # Unbounded search strings and deep page walks are unlikely to be reused.
+    # Preserve those requests directly from PostgreSQL without filling Redis.
+    if params["search"] is not None or skip >= 500:
+        page = await fetch()
+    else:
+        page = await cached_authorized_read(
+            db=db,
+            tenant_id=current_admin.tenant_id,
+            domain="report_cards",
+            actor_role="tenant_admin",
+            actor_id=current_admin.id,
+            resource="generated-list",
+            params=dict(params),
+            ttl=300,
+            response_model=ReportCardListResponse,
+            fetch=fetch_without_media,
+        )
+        passport_urls = fetched_passport_urls
+        if passport_urls is None:
+            passport_urls = await ReportCardRepository.get_listing_passport_urls(
+                db, current_admin.tenant_id, {item.student_id for item in page.items}
+            )
+        for item in page.items:
+            item.student_passport_photo_url = passport_urls.get(item.student_id)
+
+    await _apply_school_branding(db, tenant_id=current_admin.tenant_id, cards=page.items)
+    return page
 
 
 @tenant_admin_router.get("/{report_card_id}", response_model=ReportCardResponse)
@@ -164,8 +220,11 @@ async def get_report_card(
     response: Response,
 ) -> ReportCardResponse:
     _prevent_report_card_cache(response)
-    card = await ReportCardService.get(db, current_admin, report_card_id)
-    return await _brand_detail(db, tenant_id=current_admin.tenant_id, card=card)
+    card = await ReportCardService.get_viewable_card(db, current_admin, report_card_id)
+    detail = await ReportCardService._response(
+        db, card, authorized_reader=("tenant_admin", current_admin.id)
+    )
+    return await _brand_detail(db, tenant_id=current_admin.tenant_id, card=detail)
 
 
 @tenant_admin_router.post("/{report_card_id}/regenerate", response_model=ReportCardResponse)

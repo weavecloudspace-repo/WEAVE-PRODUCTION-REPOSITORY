@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.bulk_imports.models import ImportJobStatus, ImportResourceType
 from app.modules.bulk_imports.optimized_validation import (
@@ -189,7 +190,7 @@ class OptimizedBulkImportService:
                 metadata_json=metadata_json,
             ),
         )
-        await db.commit()
+        await commit_with_cache_events(db)
 
         refreshed_job = await ImportJobRepository.get_job_by_id(
             db=db,

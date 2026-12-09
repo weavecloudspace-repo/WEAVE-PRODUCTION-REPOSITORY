@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ import pytest
 from fastapi import Response
 
 from app.core.exceptions import NotFoundException
+from app.modules.academic_sync import cache
 from app.modules.report_cards import teacher_router
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
 
@@ -114,16 +116,33 @@ def test_teacher_report_card_router_is_read_only():
 
 
 @pytest.mark.asyncio
-async def test_teacher_detail_rechecks_current_class_assignment(tma_world):
+async def test_warm_teacher_detail_still_checks_current_class_assignment(tma_world, monkeypatch):
     world = tma_world
     teacher = world.teachers[0]
     world.rooms[0].teacher_membership_id = teacher.id
     card = await make_card(world, 0)
+    payloads = {}
+
+    async def get_cache(key):
+        return deepcopy(payloads.get(key))
+
+    async def set_cache(key, value, ttl):
+        assert ttl == 300
+        payloads[key] = deepcopy(value)
+
+    async def read_generations(*_):
+        return ("generation",)
+
+    monkeypatch.setattr(cache, "read_generations", read_generations)
+    monkeypatch.setattr(cache, "get_redis", object)
+    monkeypatch.setattr(cache.CacheManager, "get_json", get_cache)
+    monkeypatch.setattr(cache.CacheManager, "set_json", set_cache)
     for _ in range(2):
         response = Response()
         detail = await teacher_router.get_teacher_report_card(card.id, world.db, teacher, response)
         assert detail.id == card.id
         assert response.headers["Cache-Control"] == "no-store"
+    assert list(payloads.values()) == [{"lines": []}]
 
     world.rooms[0].teacher_membership_id = world.teachers[1].id
     await world.db.flush()

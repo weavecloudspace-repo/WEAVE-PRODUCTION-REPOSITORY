@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import ConflictException
 from app.modules.cbt.auth.schemas import AuthenticatedCBTServer
 from app.modules.realtime.publisher import RealtimePublisher
@@ -475,7 +476,7 @@ class CBTResultIngestionService:
             batch,
         )
 
-        await db.commit()
+        await commit_with_cache_events(db)
 
         return CBTResultBulkResponse(
             batch_id=payload.batch_id,
@@ -1353,7 +1354,7 @@ class CBTResultIngestionService:
             )
 
             # Canonical results + ledger commit together.
-            await db.commit()
+            await commit_with_cache_events(db)
 
             # Only newly applied scores are announced. Actor-specific signals
             # contain no marks; clients re-read the authorized subject cards.

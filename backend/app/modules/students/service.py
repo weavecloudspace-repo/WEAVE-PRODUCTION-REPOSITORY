@@ -16,6 +16,7 @@ from app.config.security import (
     verify_password,
 )
 from app.config.settings import settings
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -299,7 +300,7 @@ class StudentService:
                 payload=payload,
                 invitation_source="student_creation",
             )
-            await db.commit()
+            await commit_with_cache_events(db)
             await AuthIdentityService.invalidate_after_commit(db)
         except Exception:
             await db.rollback()
@@ -594,7 +595,7 @@ class StudentService:
             setattr(student, field, value)
         student.profile_status = StudentService._resolve_profile_status(student)
         await StudentRepository.save(db, student)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(student)
         return await StudentService._build_detail_response(db, student)
 
@@ -621,7 +622,7 @@ class StudentService:
             setattr(student, field, value)
         student.profile_status = StudentService._resolve_profile_status(student)
         await StudentRepository.save(db, student)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(student)
         return await StudentService._build_detail_response(db, student)
 
@@ -761,7 +762,7 @@ class StudentAccessCodeService:
             )
         student.password_reset_required = True
         await StudentRepository.save(db, student)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
     @staticmethod
@@ -801,7 +802,7 @@ class StudentAccessCodeService:
         code.used_at = _utc_now()
         await StudentAccessCodeRepository.save(db, code)
         await StudentRepository.save(db, student)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(student)
         return await StudentService._build_detail_response(db, student)
 
@@ -1188,7 +1189,7 @@ class StudentLifecycleService:
                 ),
             )
 
-        await db.commit()
+        await commit_with_cache_events(db)
         await AuthIdentityService.invalidate_after_commit(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
@@ -1343,7 +1344,7 @@ class StudentLifecycleService:
                 )
                 recalculations += 1
 
-        await db.commit()
+        await commit_with_cache_events(db)
         await AuthIdentityService.invalidate_after_commit(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
@@ -1448,7 +1449,7 @@ class StudentLifecycleService:
             actor_type=ActorType.STUDENT,
             actor_id=student.id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await AuthIdentityService.invalidate_after_commit(db)
         await db.refresh(student)
         return await StudentService._build_detail_response(db, student)
@@ -1493,7 +1494,7 @@ class StudentLifecycleService:
                 ),
             )
         await StudentRepository.save(db, student)
-        await db.commit()
+        await commit_with_cache_events(db)
         await AuthIdentityService.invalidate_after_commit(db)
         await db.refresh(student)
         return await StudentService._build_detail_response(db, student)
@@ -1659,7 +1660,7 @@ class StudentLifecycleService:
             actor_id=student.id,
         )
         await StudentRepository.hard_delete(db, student)
-        await db.commit()
+        await commit_with_cache_events(db)
         await AuthIdentityService.invalidate_after_commit(db)
 
 
@@ -1713,7 +1714,7 @@ class StudentParentLinkService:
         ).items():
             setattr(link, field, value)
         await StudentParentLinkRepository.save(db, link)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(link)
         return StudentParentLinkResponse.model_validate(link)
 
@@ -1768,7 +1769,7 @@ class StudentParentLinkRequestService:
             requested_at=_utc_now(),
         )
         request = await StudentParentLinkRequestRepository.add(db, request)
-        await db.commit()
+        await commit_with_cache_events(db)
         return await StudentParentLinkRequestService._detail(db, request)
 
     @staticmethod
@@ -1921,5 +1922,5 @@ class StudentParentLinkRequestService:
                 await ParentInvitationRepository.save(db, invitation)
 
         await StudentParentLinkRequestRepository.save(db, request)
-        await db.commit()
+        await commit_with_cache_events(db)
         return await StudentParentLinkRequestService._detail(db, request)
