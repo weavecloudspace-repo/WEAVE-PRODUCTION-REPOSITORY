@@ -98,7 +98,7 @@ function ResultsPage() {
   }, []);
 
   const fetchAssignment = async ({ quiet = false, refreshRoster = true, controller }) => {
-    if (quiet && savingStudentId) return;
+    if (quiet && savingStudentId) { queueRefresh(refreshRoster); return; }
     refreshRoster = refreshRoster || rosterLoading || rosterRefreshPending.current;
     rosterRequest.current?.abort();
     rosterRefreshPending.current = refreshRoster;

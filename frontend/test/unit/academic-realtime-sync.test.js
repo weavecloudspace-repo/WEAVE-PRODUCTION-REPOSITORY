@@ -78,8 +78,8 @@ test("drawer, results and published report previews reject obsolete academic req
   const drawer = src("pages/teacher/TeacherBroadsheetResultPage.jsx");
   assert.match(drawer, /!controller.signal.aborted/);
   assert.match(drawer, /classId, termId, studentId/);
-  assert.match(drawer, /return \(\) => controller.abort\(\)/);
-  assert.match(drawer, /classId, sessionId, termId, requestKey, version/);
+  assert.match(drawer, /useAcademicRequestQueue\(requestKey/);
+  assert.match(drawer, /loadResult\(\{ quiet: true \}\)/);
   const results = src("pages/teacher/ResultsPage.jsx");
   assert.match(results, /generation === requestGeneration.current/);
   assert.match(results, /generationAtSave !== requestGeneration.current/);

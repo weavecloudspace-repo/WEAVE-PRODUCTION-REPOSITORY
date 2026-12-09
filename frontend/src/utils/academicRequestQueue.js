@@ -41,24 +41,30 @@ export function createAcademicRequestQueue({
       }, remaining);
       return;
     }
-    const options = pending;
+    const { options, resolve } = pending;
     pending = null;
     // Loaders handle request errors in their own UI. Background failures must
     // never leave the queue blocked or cause an unhandled rejection.
-    void start(options).catch(() => {});
+    void start(options).catch(() => {}).finally(resolve);
   }
 
   return {
     request(options = {}) {
       if (stopped) return Promise.resolve();
       if (options.quiet) {
-        pending = {
-          ...pending,
+        if (!pending) {
+          let resolve;
+          const promise = new Promise((done) => { resolve = done; });
+          pending = { options: {}, promise, resolve };
+        }
+        pending.options = {
+          ...pending.options,
           ...options,
-          refreshRoster: Boolean(pending?.refreshRoster || options.refreshRoster),
+          refreshRoster: Boolean(pending.options.refreshRoster || options.refreshRoster),
         };
+        const promise = pending.promise;
         drain();
-        return Promise.resolve();
+        return promise;
       }
       cancelTimer();
       // An explicit user action wins over any earlier request. Pending hints
@@ -68,6 +74,7 @@ export function createAcademicRequestQueue({
     },
     stop() {
       stopped = true;
+      pending?.resolve();
       pending = null;
       cancelTimer();
       active?.abort();

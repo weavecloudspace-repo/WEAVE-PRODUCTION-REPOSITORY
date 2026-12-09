@@ -1,5 +1,6 @@
 import FilterListFeedback from "../../components/shared/FilterListFeedback";
-import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { FileText, MessageSquareWarning, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -101,17 +102,20 @@ export default function AdminStudentBroadsheetPage() {
     search, readiness_status: readinessStatus, offset: page * PAGE_SIZE, limit: PAGE_SIZE,
   }), [classId, levelId, sessionId, termId, search, readinessStatus, page]);
   const requestKey = JSON.stringify(request);
-  const version = useAcademicRefreshVersion({ enabled: Boolean(termId), domains: ["broadsheet"], classId, termId });
-  useEffect(() => {
-    if (!sessionId || !termId) return undefined;
-    const controller = new AbortController();
-    reportCommentService.listAdminBroadsheet(request, { signal: controller.signal })
-      .then((value) => { if (!controller.signal.aborted) setData({ key: requestKey, value }); })
-      .catch((error) => {
-        if (!controller.signal.aborted) setData({ key: requestKey, error: getErrorMessage(error, "Could not load the student Broadsheet.") });
-      });
-    return () => controller.abort();
-  }, [request, requestKey, sessionId, termId, version, loadVersion]);
+  const loadBroadsheet = useAcademicRequestQueue(JSON.stringify([requestKey, loadVersion]), async ({ controller, quiet }) => {
+    if (!sessionId || !termId) return;
+    try {
+      const value = await reportCommentService.listAdminBroadsheet(request, { signal: controller.signal });
+      if (!controller.signal.aborted) setData({ key: requestKey, value });
+    } catch (error) {
+      if (!controller.signal.aborted && (!quiet || [401, 403, 404].includes(error?.response?.status ?? error?.status))) {
+        setData({ key: requestKey, error: getErrorMessage(error, "Could not load the student Broadsheet.") });
+      }
+    }
+  });
+  useEffect(() => { void loadBroadsheet(); }, [loadBroadsheet]);
+  useAcademicRealtime({ enabled: Boolean(termId), domains: ["broadsheet"], classId, termId },
+    () => void loadBroadsheet({ quiet: true }));
 
   const current = data?.key === requestKey ? data : null;
   useDashboardStartupPending(!baseError && (!base || Boolean(sessionId && termId && !current)), "Loading the student Broadsheet...");
@@ -136,12 +140,10 @@ export default function AdminStudentBroadsheetPage() {
   const overrideStudentId = override?.student.student_id;
   const overrideSessionId = override?.sessionId;
   const overrideTermId = override?.termId;
-  const overrideVersion = useAcademicRefreshVersion({ enabled: Boolean(overrideStudentId && overrideTermId && !saving),
-    domains: ["broadsheet"], classId: override?.student.class_id, termId: overrideTermId, studentId: overrideStudentId });
-  useEffect(() => {
-    if (!overrideStudentId || !overrideSessionId || !overrideTermId) return undefined;
-    const controller = new AbortController();
-    reportCommentService.getActiveTeacherCommentOverride({
+  const overrideKey = JSON.stringify([overrideStudentId, overrideSessionId, overrideTermId]);
+  const loadOverride = useAcademicRequestQueue(overrideKey, async ({ controller, quiet }) => {
+    if (!overrideStudentId || !overrideSessionId || !overrideTermId || (quiet && saving)) return;
+    await reportCommentService.getActiveTeacherCommentOverride({
       student_id: overrideStudentId,
       academic_session_id: overrideSessionId,
       academic_term_id: overrideTermId,
@@ -166,8 +168,11 @@ export default function AdminStudentBroadsheetPage() {
           } : null);
         }
       });
-    return () => controller.abort();
-  }, [overrideStudentId, overrideSessionId, overrideTermId, overrideVersion]);
+  });
+  useEffect(() => { void loadOverride(); }, [loadOverride]);
+  useAcademicRealtime({ enabled: Boolean(overrideStudentId && overrideTermId && !saving),
+    domains: ["broadsheet"], classId: override?.student.class_id, termId: overrideTermId, studentId: overrideStudentId },
+    () => void loadOverride({ quiet: true }));
 
   const withdrawOverride = async () => {
     if (!override?.active?.id || override.conflict || !override.confirmWithdrawal) return;

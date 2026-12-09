@@ -1,5 +1,6 @@
 import FilterListFeedback from "../../components/shared/FilterListFeedback";
-import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { Eye, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -30,7 +31,6 @@ function TeacherReportCardList({ onPreview }) {
   const requestedPage = Number(params.get("page") || 1);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage < 1000000
     ? requestedPage : 1;
-  const version = useAcademicRefreshVersion({ domains: ["report_cards"], classId, termId });
   const pageKey = JSON.stringify([classId, sessionId, termId, page]);
   const [filters, setFilters] = useState(null);
   const [result, setResult] = useState(null);
@@ -39,21 +39,18 @@ function TeacherReportCardList({ onPreview }) {
   const updating = Boolean(result && !current);
   const displayed = current ?? (updating && result?.data ? result : null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    reportCardService.getTeacherReportCardFilters({ signal: controller.signal }).then((data) => {
+  const loadFilters = useAcademicRequestQueue("report-card-filters", async ({ controller, quiet }) => {
+    await reportCardService.getTeacherReportCardFilters({ signal: controller.signal }).then((data) => {
       if (!controller.signal.aborted) setFilters({ data });
     }).catch((error) => {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && (!quiet || [401, 403, 404].includes(error?.response?.status ?? error?.status))) {
         setFilters({ error: getErrorMessage(error, "Could not load report card filters.") });
       }
     });
-    return () => controller.abort();
-  }, [version]);
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    reportCardService.listTeacherReportCards({
+  const loadCards = useAcademicRequestQueue(JSON.stringify([pageKey, attempt]), async ({ controller, quiet }) => {
+    await reportCardService.listTeacherReportCards({
       class_id: classId,
       academic_session_id: sessionId,
       academic_term_id: termId,
@@ -62,12 +59,17 @@ function TeacherReportCardList({ onPreview }) {
     }, { signal: controller.signal }).then((data) => {
       if (!controller.signal.aborted) setResult({ key: pageKey, attempt, data });
     }).catch((error) => {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && (!quiet || [401, 403, 404].includes(error?.response?.status ?? error?.status))) {
         setResult({ key: pageKey, attempt, error: getErrorMessage(error, "Could not load report cards.") });
       }
     });
-    return () => controller.abort();
-  }, [classId, sessionId, termId, page, pageKey, version, attempt]);
+  });
+  useEffect(() => { void loadFilters(); }, [loadFilters]);
+  useEffect(() => { void loadCards(); }, [loadCards]);
+  useAcademicRealtime({ domains: ["report_cards"], classId, termId }, () => {
+    void loadFilters({ quiet: true });
+    void loadCards({ quiet: true });
+  });
 
   function updateFilter(key, value) {
     setParams((previous) => {

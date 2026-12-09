@@ -1,4 +1,5 @@
-import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { getErrorMessage } from "../../services/api";
@@ -18,17 +19,8 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
   const requestRef = useRef(null);
 
   const scopedCard = result?.key === requestKey ? result.card : null;
-  const refreshVersion = useAcademicRefreshVersion({
-    enabled: Boolean(cardId && ["admin", "teacher"].includes(role)),
-    domains: ["report_cards"],
-    classId: scopedCard?.class_id,
-    termId: scopedCard?.academic_term_id,
-    studentId: scopedCard?.student_id,
-  });
-
-  useEffect(() => {
-    if (!cardId || (role === "parent" && !childId)) return undefined;
-    const controller = new AbortController();
+  const loadPreview = useAcademicRequestQueue(requestKey, async ({ controller, quiet }) => {
+    if (!cardId || (role === "parent" && !childId)) return;
     requestRef.current = controller;
     const options = { signal: controller.signal };
     const loaders = {
@@ -39,7 +31,7 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
     };
     const request = (loaders[role] || loaders.student)();
 
-    request.then((card) => {
+    await request.then((card) => {
       if (controller.signal.aborted) return;
       if (!card || (role !== "admin" && String(card.status).toLowerCase() !== "published")) {
         setResult({ key: requestKey, error: "This report card is not available." });
@@ -47,12 +39,19 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
       }
       setResult({ key: requestKey, card });
     }).catch((error) => {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && (!quiet || [401, 403, 404].includes(error?.response?.status ?? error?.status))) {
         setResult({ key: requestKey, error: getErrorMessage(error, "Could not load report card.") });
       }
     });
-    return () => controller.abort();
-  }, [cardId, childId, requestKey, role, refreshVersion]);
+  });
+  useEffect(() => { void loadPreview(); }, [loadPreview]);
+  useAcademicRealtime({
+    enabled: Boolean(cardId && ["admin", "teacher"].includes(role)),
+    domains: ["report_cards"],
+    classId: scopedCard?.class_id,
+    termId: scopedCard?.academic_term_id,
+    studentId: scopedCard?.student_id,
+  }, () => void loadPreview({ quiet: true }));
 
   const current = result?.key === requestKey ? result : null;
   const missingChild = Boolean(cardId && role === "parent" && !childId);
