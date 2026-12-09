@@ -111,3 +111,17 @@ test("failed quiet reads release the queue and preserve a final pending refresh"
   await trailing;
   queue.stop();
 });
+
+test("an explicit post-save reconciliation can remain quiet without waiting for the background interval", async () => {
+  const { queue, calls } = fixture();
+  const first = queue.request({ quiet: true });
+  const saved = queue.request({ quiet: true, priority: true });
+  assert.equal(calls[0].signal.aborted, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].quiet, true);
+  calls[0].resolve();
+  await first;
+  calls[1].resolve();
+  await saved;
+  queue.stop();
+});

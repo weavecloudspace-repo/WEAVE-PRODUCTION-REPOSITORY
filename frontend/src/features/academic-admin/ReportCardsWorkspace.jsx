@@ -314,17 +314,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const principalCardId = principalEditor?.card.id;
   const principalRefresh = useRef(null);
   useEffect(() => () => principalRefresh.current?.abort(), [principalCardId]);
-  useAcademicRealtime({
-    enabled: Boolean(principalCardId && !saving),
-    domains: ["report_cards"],
-    classId: principalEditor?.card.class_id,
-    termId: principalEditor?.card.academic_term_id,
-    studentId: principalEditor?.card.student_id,
-  }, () => {
-    principalRefresh.current?.abort();
-    const controller = new AbortController();
+  const loadPrincipal = useAcademicRequestQueue(principalCardId, async ({ controller }) => {
+    if (!principalCardId || saving) return;
     principalRefresh.current = controller;
-    reportCardService.getAdminReportCard(principalCardId, { signal: controller.signal }).then((card) => {
+    await reportCardService.getAdminReportCard(principalCardId, { signal: controller.signal }).then((card) => {
       if (controller.signal.aborted) return;
       setPrincipalEditor((current) => {
         if (current?.card.id !== principalCardId) return current;
@@ -343,6 +336,13 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       });
     }).catch(() => {});
   });
+  useAcademicRealtime({
+    enabled: Boolean(principalCardId && !saving),
+    domains: ["report_cards"],
+    classId: principalEditor?.card.class_id,
+    termId: principalEditor?.card.academic_term_id,
+    studentId: principalEditor?.card.student_id,
+  }, () => void loadPrincipal({ quiet: true }));
 
   useAcademicRealtime({
     enabled: Boolean(filters.class_id && filters.academic_term_id && ["overview", "generate"].includes(activeTab)),

@@ -51,7 +51,7 @@ export function createAcademicRequestQueue({
   return {
     request(options = {}) {
       if (stopped) return Promise.resolve();
-      if (options.quiet) {
+      if (options.quiet && !options.priority) {
         if (!pending) {
           let resolve;
           const promise = new Promise((done) => { resolve = done; });

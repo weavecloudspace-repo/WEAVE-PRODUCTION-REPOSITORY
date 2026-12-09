@@ -374,15 +374,13 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   }, [draftKey]);
   useEffect(() => () => draftRefresh.current?.abort(), [draftKey]);
 
-  const refreshEntryDraft = () => {
-    if (!form.student_id || !form.teacher_assignment_id) return;
-    draftRefresh.current?.abort();
-    const controller = new AbortController();
+  const refreshEntryDraft = useAcademicRequestQueue(draftKey, async ({ controller, quiet }) => {
+    if (!form.student_id || !form.teacher_assignment_id || (quiet && saving)) return;
     draftRefresh.current = controller;
     const assignment = assignments.find((item) => item.id === form.teacher_assignment_id);
     const subjectId = assignment?.subject_id ?? form.serverResult?.subject_id;
     const curriculumId = assignment?.curriculum_subject_id ?? form.serverResult?.curriculum_subject_id;
-    academicService.listAdminResults({
+    await academicService.listAdminResults({
       student_id: form.student_id,
       ...(subjectId ? { subject_id: subjectId } : { teacher_assignment_id: form.teacher_assignment_id }),
       class_id: filters.class_id,
@@ -396,7 +394,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         current.teacher_assignment_id === form.teacher_assignment_id
         ? reconcileAdminResultDraft(current, latest || null) : current);
     }).catch(() => {});
-  };
+  });
 
   useAcademicRealtime({
     enabled: Boolean(filters.class_id && filters.academic_term_id && ["overview", "entry"].includes(activeTab)),
@@ -406,7 +404,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     studentId: activeTab === "entry" ? form.student_id : undefined,
   }, () => {
     if (activeTab === "overview") return void loadResults({ quiet: true });
-    if (!saving) refreshEntryDraft();
+    if (!saving) void refreshEntryDraft({ quiet: true });
   });
 
   useEffect(() => {

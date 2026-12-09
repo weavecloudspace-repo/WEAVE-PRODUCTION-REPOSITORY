@@ -390,14 +390,14 @@ function TeacherStudentCommentsPage() {
         showSuccess("Comment saved as draft.");
       }
       setEditor(null);
-      await reloadBroadsheet({ quiet: true });
+      await reloadBroadsheet({ quiet: true, priority: true });
     } catch (requestError) {
       const error = parseApiError(
         requestError,
         submit ? "Failed to submit teacher comment." : "Failed to save draft.",
       );
       showError(error.message);
-      if (error.status === 409) await reloadBroadsheet({ quiet: true });
+      if (error.status === 409) await reloadBroadsheet({ quiet: true, priority: true });
     } finally {
       setBusy(false);
     }
