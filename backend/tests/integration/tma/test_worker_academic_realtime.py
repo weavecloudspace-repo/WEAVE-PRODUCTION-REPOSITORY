@@ -124,6 +124,7 @@ async def test_worker_result_and_report_changes_reach_redis(
                 )
                 await perform(job, "results", status)
 
+            await w.db.refresh(result)
             await ReportCommentService.save_teacher_comment(
                 w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
             )

@@ -57,7 +57,7 @@ async def test_worker_initializes_and_closes_shared_redis(monkeypatch, module):
     monkeypatch.setattr(module, "connect_redis", connect)
     monkeypatch.setattr(module, "close_redis", close)
     monkeypatch.setattr(module, "initialize_sentry", Mock())
-    monkeypatch.setattr(module.engine, "dispose", dispose)
+    monkeypatch.setattr(module, "engine", Mock(dispose=dispose))
     monkeypatch.setattr(module, "flush_sentry", flush)
 
     await module.WorkerSettings.on_startup({})
