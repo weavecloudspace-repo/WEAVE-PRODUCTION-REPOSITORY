@@ -13,8 +13,6 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache.redis import get_redis
-from app.modules.academic_sync.epochs import read_epochs
 from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.performance_service import resolve_report_performance
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
@@ -56,18 +54,14 @@ class ReportReadinessService:
             "academic_session_id": academic_session_id,
             "academic_term_id": academic_term_id,
         }
-        cache_generation = {}
-        if use_cache and get_redis() is not None:
-            (generation,) = await read_epochs(db, tenant_id, ("readiness",))
-            cache_generation["generation"] = generation
         if use_cache:
-            cached = await ReportReadinessCache.get(**context, **cache_generation)
+            cached = await ReportReadinessCache.get(**context)
             if cached is not None:
                 return ReportReadinessService.snapshot_from_cache(cached)
 
         snapshot = await ReportReadinessService._resolve_from_database(db, **context)
         if use_cache:
-            await ReportReadinessService._cache_snapshot(snapshot, **context, **cache_generation)
+            await ReportReadinessService._cache_snapshot(snapshot, **context)
         return snapshot
 
     @staticmethod
@@ -163,7 +157,6 @@ class ReportReadinessService:
         student_id: uuid.UUID,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
-        generation: str | None = None,
     ) -> None:
         await ReportReadinessCache.set(
             ReportReadinessService.snapshot_payload(snapshot),
@@ -171,5 +164,4 @@ class ReportReadinessService:
             student_id=student_id,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
-            **({"generation": generation} if generation is not None else {}),
         )

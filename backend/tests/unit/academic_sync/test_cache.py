@@ -26,7 +26,7 @@ async def test_old_inflight_read_cannot_seed_new_generation_or_cross_actor_bound
         assert ttl == 60
         entries[key] = data
 
-    async def read_epochs(*_):
+    async def read_generations(*_):
         return epoch
 
     async def fetch():
@@ -39,7 +39,7 @@ async def test_old_inflight_read_cannot_seed_new_generation_or_cross_actor_bound
         return Snapshot(marks=[92])
 
     monkeypatch.setattr(cache, "get_redis", lambda: object())
-    monkeypatch.setattr(cache, "read_epochs", read_epochs)
+    monkeypatch.setattr(cache, "read_generations", read_generations)
     monkeypatch.setattr(cache.CacheManager, "get_json", get_json)
     monkeypatch.setattr(cache.CacheManager, "set_json", set_json)
 

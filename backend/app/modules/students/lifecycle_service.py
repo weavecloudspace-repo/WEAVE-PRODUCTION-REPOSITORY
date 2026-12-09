@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import flush_cache_invalidation_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.auth_identity.models import ActorType, IdentifierType
 from app.modules.auth_identity.schemas import AuthIdentityCreate
@@ -684,6 +685,7 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
         )
         await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
             student=await StudentService._build_detail_response(db, student),
@@ -854,6 +856,7 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
         if commit:
             await db.commit()
             await AuthIdentityService.invalidate_after_commit(db)
+            await flush_cache_invalidation_events(db)
             await db.refresh(student)
         return True
 
@@ -904,6 +907,7 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
         if changed:
             await db.commit()
             await AuthIdentityService.invalidate_after_commit(db)
+            await flush_cache_invalidation_events(db)
         return changed
 
     @staticmethod
@@ -1103,6 +1107,7 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
         )
         await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
             student=await StudentService._build_detail_response(db, student),

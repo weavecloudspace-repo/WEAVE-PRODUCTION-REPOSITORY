@@ -13,6 +13,7 @@ from decimal import Decimal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -329,7 +330,7 @@ class TeacherResultService:
             acting_admin_id=None,
             metadata={"source": "teacher_manual_components"},
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         RealtimePublisher.defer_to_actor(
             db,
             event_type="academic.component_score.updated",

@@ -64,7 +64,7 @@ INIT = """({token, actor, brand, phone}) => {
 
 def jwt(role, *, expired=False, account_scope=False):
     claims = dict(
-        sub=TEST_ID, role=role, exp=int(time.time()) + (-30 if expired else 3600),
+        sub=TEST_ID, sid="fixture-session", role=role, exp=int(time.time()) + (-30 if expired else 3600),
         actor_type=f"{role}_account" if account_scope else ("tenant_admin" if role == "admin" else role),
         tenant_id=None if role == "superadmin" or account_scope else TENANT_ID,
     )

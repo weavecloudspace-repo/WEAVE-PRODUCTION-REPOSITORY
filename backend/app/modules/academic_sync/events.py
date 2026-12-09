@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections import defaultdict
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, text, union
+from sqlalchemy import select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.logging import get_logger
@@ -29,31 +28,12 @@ class AcademicChange:
     term_id: UUID | None
     teacher_id: UUID | None
     student_id: UUID | None
+    roster_changed: bool = False
 
 
-def _uuid(value) -> UUID | None:
-    return UUID(value) if value else None
-
-
-async def collect_academic_changes(db: AsyncSession) -> set[AcademicChange]:
-    raw = await db.scalar(text("SELECT current_setting('weave.academic_changes', true)"))
-    if not raw:
-        return set()
-    return {
-        AcademicChange(
-            UUID(row["tenant_id"]),
-            frozenset(row["domains"]) - {"readiness"},
-            _uuid(row.get("class_id")),
-            _uuid(row.get("term_id")),
-            _uuid(row.get("teacher_id")),
-            _uuid(row.get("student_id")),
-        )
-        for row in json.loads(raw)
-        if row.get("tenant_id")
-    }
-
-
-def _payload(changes: set[AcademicChange], *, with_students: bool = False) -> dict:
+def _payload(
+    changes: set[AcademicChange], *, with_students: bool = False, origin: str | None = None
+) -> dict:
     def ids(attribute: str) -> list[str]:
         values = {getattr(change, attribute) for change in changes}
         return [] if None in values or len(values) > 100 else sorted(map(str, values))
@@ -63,6 +43,8 @@ def _payload(changes: set[AcademicChange], *, with_students: bool = False) -> di
         "domains": sorted({domain for change in changes for domain in change.domains}),
         "class_ids": ids("class_id"),
         "term_ids": ids("term_id"),
+        "roster_changed": any(change.roster_changed for change in changes),
+        "origin_request_id": origin,
     }
     if with_students:
         payload["student_ids"] = ids("student_id")
@@ -77,7 +59,8 @@ async def _teacher_targets(
     broad: set[AcademicChange] = set()
     for change in changes:
         if change.class_id is not None:
-            by_class[change.class_id].add(change)
+            if change.domains != frozenset({"results"}) or change.teacher_id is None:
+                by_class[change.class_id].add(change)
         elif change.teacher_id is None:
             broad.add(change)
         if change.teacher_id is not None:
@@ -123,7 +106,9 @@ async def _teacher_targets(
     return targets
 
 
-async def publish_academic_changes(changes: set[AcademicChange]) -> None:
+async def publish_academic_changes(
+    changes: set[AcademicChange], *, origin: str | None = None
+) -> None:
     from app.config.database import AsyncSessionLocal
 
     tenants: dict[UUID, set[AcademicChange]] = defaultdict(set)
@@ -132,13 +117,13 @@ async def publish_academic_changes(changes: set[AcademicChange]) -> None:
             tenants[change.tenant_id].add(change)
     for tenant_id, scoped in tenants.items():
         try:
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(1):
                 async with AsyncSessionLocal() as db:
                     targets = await _teacher_targets(db, tenant_id, scoped)
                 await RealtimePublisher.to_tenant_admins(
                     event_type=EVENT_TYPE,
                     tenant_id=tenant_id,
-                    data=_payload(scoped, with_students=True),
+                    data=_payload(scoped, with_students=True, origin=origin),
                 )
                 subscriptions = list(targets.items())
                 for start in range(0, len(subscriptions), 16):
@@ -149,7 +134,7 @@ async def publish_academic_changes(changes: set[AcademicChange]) -> None:
                                 actor_type="teacher",
                                 actor_id=teacher_id,
                                 tenant_id=tenant_id,
-                                data=_payload(teacher_changes),
+                                data=_payload(teacher_changes, origin=origin),
                             )
                             for teacher_id, teacher_changes in subscriptions[start : start + 16]
                         )

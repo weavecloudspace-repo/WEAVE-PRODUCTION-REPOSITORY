@@ -365,8 +365,8 @@ export const academicService = {
       `/teachers/academics/results${queryString(params)}`,
       requestOptions,
     ),
-  saveTeacherResult: (payload) =>
-    api.post("/teachers/academics/results", payload),
+  saveTeacherResult: (payload, requestOptions) =>
+    api.post("/teachers/academics/results", payload, requestOptions),
 
   listMyResults: (requestOptions) =>
     api.get("/students/academics/results", requestOptions),

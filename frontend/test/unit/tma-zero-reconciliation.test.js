@@ -24,6 +24,7 @@ test("conflicts identify students and link administrators to filtered academic r
   assert.match(panel, /role === "admin"/);
   assert.match(panel, /academic_session_id: assignment\.academic_session_id/);
   assert.match(results, /searchParams\.get\("search"\)/);
-  assert.match(results, /searchParams\.get\("class_id"\)/);
+  assert.ok(results.includes("readFilterScope(searchParams,"));
+  assert.match(results, /scopeFields = \["class_id", "academic_session_id", "academic_term_id", "subject_id"\]/);
   assert.doesNotMatch(panel, /Student \{issue\.student_id\}/);
 });

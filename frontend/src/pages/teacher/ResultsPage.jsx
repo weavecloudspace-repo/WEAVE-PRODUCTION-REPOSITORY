@@ -1,5 +1,8 @@
+import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
+import { restoreSelection } from "../../utils/workspaceFilters";
 import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { isOwnAcademicChange } from "../../utils/academicRealtimeScope";
 import { LockKeyhole, Save, Search } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
@@ -30,6 +33,8 @@ const studentName = (student) =>
 const scoreKey = (studentId, componentId) => `${studentId}:${componentId}`;
 
 function ResultsPage() {
+  const { saved, remember } = useWorkspaceFilters("teacher-results");
+  const initialFilters = useRef(saved);
   const [assignments, setAssignments] = useState([]);
   const [scheme, setScheme] = useState(null);
   const [session, setSession] = useState(null);
@@ -39,6 +44,8 @@ function ResultsPage() {
   const [resultsByStudent, setResultsByStudent] = useState({});
   const [drafts, setDrafts] = useState({});
   const rosterRequest = useRef(null);
+  const rosterRefreshPending = useRef(false);
+  const ownSaveRequests = useRef(new Set());
   const [savingStudentId, setSavingStudentId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [rosterLoading, setRosterLoading] = useState(false);
@@ -66,7 +73,10 @@ function ResultsPage() {
 
         const nextAssignments = assignmentResponse?.items || [];
         setAssignments(nextAssignments);
-        setSelectedAssignmentId(nextAssignments[0]?.id || "");
+        const initial = initialFilters.current;
+        const assignmentId = restoreSelection(nextAssignments, initial.assignmentId);
+        setSelectedAssignmentId(assignmentId || "");
+        if (assignmentId && assignmentId === initial.assignmentId) setSearch(initial.search || "");
         setScheme(assessmentScheme || null);
         const context = currentAcademicContext(sessionResponse, termResponse);
         setSession(context.session);
@@ -86,9 +96,11 @@ function ResultsPage() {
     };
   }, []);
 
-  const loadAssignment = async ({ quiet = false } = {}) => {
+  const loadAssignment = async ({ quiet = false, refreshRoster = true } = {}) => {
     if (quiet && savingStudentId) return;
+    refreshRoster = refreshRoster || rosterLoading || rosterRefreshPending.current;
     rosterRequest.current?.abort();
+    rosterRefreshPending.current = refreshRoster;
     const controller = new AbortController();
     rosterRequest.current = controller;
     const generation = ++requestGeneration.current;
@@ -104,12 +116,12 @@ function ResultsPage() {
     if (!quiet) { setRosterLoading(true); setError(null); }
     try {
       const [rosterResponse, resultsResponse] = await Promise.all([
-        loadAllItems(
+        refreshRoster ? loadAllItems(
           (params) => academicService.listMyAssignmentStudents(
             selectedAssignmentId, params, { signal: controller.signal },
           ),
           controller.signal,
-        ),
+        ) : Promise.resolve(null),
         loadAllItems(
           (params) => academicService.listTeacherResults({
             ...params,
@@ -121,10 +133,9 @@ function ResultsPage() {
         ),
       ]);
       if (!isCurrent()) return;
-      const nextStudents = rosterResponse;
       const results = resultsResponse;
       const nextResults = Object.fromEntries(results.map((result) => [result.student_id, result]));
-      setStudents(nextStudents);
+      if (rosterResponse !== null) setStudents(rosterResponse);
       setResultsByStudent(nextResults);
       setError(null);
     } catch (err) {
@@ -136,7 +147,11 @@ function ResultsPage() {
       if (!quiet) setDrafts({});
       setError(getErrorMessage(err, "Could not load students and scores."));
     } finally {
-      if (isCurrent()) setRosterLoading(false);
+      if (isCurrent()) {
+        rosterRequest.current = null;
+        rosterRefreshPending.current = false;
+        setRosterLoading(false);
+      }
     }
   };
 
@@ -153,15 +168,27 @@ function ResultsPage() {
   const selectedAssignment = assignments.find(
     (assignment) => assignment.id === selectedAssignmentId,
   );
-  const pendingRefresh = useRef(false);
-  useAcademicRealtime({ enabled: Boolean(selectedAssignmentId && term?.id), domains: ["results"], classId: selectedAssignment?.class_id, termId: term?.id }, () => {
-    if (savingStudentId) pendingRefresh.current = true;
-    else void loadAssignment({ quiet: true });
+  const pendingRefresh = useRef(null);
+  const queueRefresh = (refreshRoster) => {
+    pendingRefresh.current = {
+      refreshRoster: Boolean(refreshRoster || pendingRefresh.current?.refreshRoster),
+    };
+  };
+  useAcademicRealtime({
+    enabled: Boolean(selectedAssignmentId && term?.id),
+    domains: ["results"],
+    classId: selectedAssignment?.class_id,
+    termId: term?.id,
+    ignoreEvent: (data) => isOwnAcademicChange(data, ownSaveRequests.current),
+  }, ({ rosterChanged }) => {
+    if (savingStudentId) queueRefresh(rosterChanged);
+    else void loadAssignment({ quiet: true, refreshRoster: rosterChanged });
   });
   useEffect(() => {
     if (!savingStudentId && pendingRefresh.current) {
-      pendingRefresh.current = false;
-      void loadCurrentAssignment({ quiet: true });
+      const pending = pendingRefresh.current;
+      pendingRefresh.current = null;
+      void loadCurrentAssignment({ quiet: true, ...pending });
     }
   }, [savingStudentId]);
   const draftScores = Object.fromEntries(Object.entries(drafts).map(([key, draft]) => [key, draft.value]));
@@ -189,6 +216,7 @@ function ResultsPage() {
 
   const changeAssignment = (id) => {
     if (id === selectedAssignmentId) return;
+    remember({ assignmentId: id, search: "" });
     requestGeneration.current += 1;
     setStudents([]);
     setResultsByStudent({});
@@ -218,6 +246,7 @@ function ResultsPage() {
     if (!selectedAssignment || !session?.id || !term?.id || savingStudentId || rosterLoading || hasConflict(student.id)) return;
     if (!hasUnsavedResultScores(student.id, components, draftScores, resultsByStudent[student.id])) return;
 
+    if (rosterRequest.current) queueRefresh(rosterRefreshPending.current);
     rosterRequest.current?.abort();
     setSavingStudentId(student.id);
     const generationAtSave = requestGeneration.current;
@@ -225,6 +254,12 @@ function ResultsPage() {
       const componentScores = buildManualScores(student.id, components, draftScores, resultsByStudent[student.id]);
       if (!componentScores.length) return;
 
+      const requestId = globalThis.crypto?.randomUUID?.();
+      if (requestId) {
+        const ids = ownSaveRequests.current;
+        ids.add(requestId);
+        if (ids.size > 100) ids.delete(ids.values().next().value);
+      }
       const saved = await academicService.saveTeacherResult({
         student_id: student.id,
         teacher_assignment_id: selectedAssignment.id,
@@ -233,7 +268,7 @@ function ResultsPage() {
         component_scores: componentScores,
         expected_updated_at: resultsByStudent[student.id]?.updated_at ?? null,
         status: "draft",
-      });
+      }, requestId ? { headers: { "X-Request-ID": requestId } } : undefined);
 
       if (generationAtSave !== requestGeneration.current) return;
       setResultsByStudent((current) => ({ ...current, [student.id]: saved }));
@@ -251,8 +286,11 @@ function ResultsPage() {
         if (currentResult?.student_id === student.id) {
           setResultsByStudent((current) => ({ ...current, [student.id]: currentResult }));
         } else {
-          pendingRefresh.current = true;
+          queueRefresh(false);
         }
+      } else if (generationAtSave === requestGeneration.current) {
+        // The write may have committed even if its HTTP response was lost.
+        queueRefresh(false);
       }
     } finally {
       setSavingStudentId(null);
@@ -459,7 +497,7 @@ function ResultsPage() {
                   aria-label="Search students by name or admission number"
                   placeholder="Search students or admission number"
                   value={search}
-                  onChange={(event) => { setSearch(event.target.value); setPage(0); }}
+                  onChange={(event) => { setSearch(event.target.value); remember({ assignmentId: selectedAssignmentId, search: event.target.value }); setPage(0); }}
                   className="input-base h-10 pl-9"
                 />
               </label>

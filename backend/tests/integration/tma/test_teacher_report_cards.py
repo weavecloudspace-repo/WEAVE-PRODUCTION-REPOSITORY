@@ -130,6 +130,10 @@ async def test_warm_teacher_detail_still_checks_current_class_assignment(tma_wor
         assert ttl == 300
         payloads[key] = deepcopy(value)
 
+    async def read_generations(*_):
+        return ("generation",)
+
+    monkeypatch.setattr(cache, "read_generations", read_generations)
     monkeypatch.setattr(cache, "get_redis", object)
     monkeypatch.setattr(cache.CacheManager, "get_json", get_cache)
     monkeypatch.setattr(cache.CacheManager, "set_json", set_cache)

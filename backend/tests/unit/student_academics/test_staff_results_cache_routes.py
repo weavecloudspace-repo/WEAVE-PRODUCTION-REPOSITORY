@@ -25,7 +25,8 @@ async def test_staff_results_cache_is_scoped_and_requires_fresh_database_guard(m
     actor = actor_class(id=uuid4(), tenant_id=uuid4())
     app = FastAPI()
     app.include_router(router.teacher_router if teacher else router.tenant_admin_router)
-    db_result = SimpleNamespace(scalar_one_or_none=lambda: uuid4())
+    class_scope = uuid4()
+    db_result = SimpleNamespace(scalar_one_or_none=lambda: class_scope)
     db = SimpleNamespace(execute=AsyncMock(return_value=db_result))
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_current_teacher if teacher else get_current_tenant_admin] = (
@@ -38,7 +39,7 @@ async def test_staff_results_cache_is_scoped_and_requires_fresh_database_guard(m
     def write(key, value, _ttl):
         stored[key] = value
 
-    monkeypatch.setattr(cache, "read_epochs", AsyncMock(side_effect=lambda *_: (epoch,)))
+    monkeypatch.setattr(cache, "read_generations", AsyncMock(side_effect=lambda *_: (epoch,)))
     monkeypatch.setattr(cache, "get_redis", object)
     monkeypatch.setattr(result_read_cache, "get_redis", object)
     monkeypatch.setattr(cache.CacheManager, "get_json", AsyncMock(side_effect=stored.get))

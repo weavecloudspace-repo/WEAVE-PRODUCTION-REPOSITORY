@@ -41,7 +41,7 @@ async def _has_current_cache_scope(
     db: AsyncSession,
     actor: TenantAdmin | TeacherMembership,
     filters: ResultReadFilters,
-) -> bool:
+) -> UUID | None:
     """Read scope without trusting a stale cached assignment or term."""
     session_id = filters.get("academic_session_id")
     term_id = filters.get("academic_term_id")
@@ -54,11 +54,12 @@ async def _has_current_cache_scope(
         or (teacher and assignment_id is None)
         or (not teacher and class_id is None)
     ):
-        return False
+        return None
 
     tenant_id = actor.tenant_id
     query = (
-        select(AcademicTerm.id)
+        select(ClassRoom.id)
+        .select_from(AcademicTerm)
         .join(
             AcademicSession,
             and_(
@@ -94,7 +95,7 @@ async def _has_current_cache_scope(
     if teacher and class_id is not None:
         query = query.where(ClassRoom.id == class_id)
     query = query.where(ClassRoom.is_active.is_(True), ClassRoom.archived_at.is_(None))
-    return (await db.execute(query)).scalar_one_or_none() is not None
+    return (await db.execute(query)).scalar_one_or_none()
 
 
 async def read_staff_results(
@@ -114,18 +115,19 @@ async def read_staff_results(
         get_redis() is None
         or (filters.get("search") or "").strip()
         or filters.get("skip", 0) >= 500
-        or not await _has_current_cache_scope(db, actor, filters)
     ):
+        return await fetch()
+    class_id = await _has_current_cache_scope(db, actor, filters)
+    if class_id is None:
         return await fetch()
     return await cached_authorized_read(
         db=db,
         tenant_id=actor.tenant_id,
         domain="results",
-        scopes=("results",),
         actor_role="teacher" if isinstance(actor, TeacherMembership) else "tenant_admin",
         actor_id=actor.id,
         resource="staff-list",
-        params=dict(filters),
+        params={**filters, "_cache_class_id": class_id},
         ttl=60,
         response_model=StudentSubjectResultListResponse,
         fetch=fetch,

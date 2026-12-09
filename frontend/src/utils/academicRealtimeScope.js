@@ -7,6 +7,11 @@ export function matchesAcademicChange(data, { domains, classId, termId, studentI
     && includesScope(data.student_ids, studentId);
 }
 
+export function isOwnAcademicChange(data, requestIds) {
+  return data?.roster_changed === false && Boolean(data.origin_request_id)
+    && requestIds.has(data.origin_request_id);
+}
+
 export function createAcademicEventDeduper(maximum = 100) {
   const seen = new Set();
   return (id) => {

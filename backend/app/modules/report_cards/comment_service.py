@@ -13,6 +13,7 @@ from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -347,7 +348,7 @@ class ReportCommentService:
             maximum_score=maximum_score,
             preferred_template_id=template.id if payload.is_default else None,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(template)
         return ReportCommentService._template_response(template)
 
@@ -439,7 +440,7 @@ class ReportCommentService:
                 preferred_template_id=preferred,
             )
 
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(template)
         return ReportCommentService._template_response(template)
 
@@ -498,7 +499,7 @@ class ReportCommentService:
                 minimum_score=minimum_score,
                 maximum_score=maximum_score,
             )
-        await db.commit()
+        await commit_with_cache_events(db)
 
     @staticmethod
     async def templates_for_performance(
@@ -755,7 +756,7 @@ class ReportCommentService:
             payload.academic_session_id,
             payload.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(comment)
         return TeacherCommentResponse.model_validate(comment)
 
@@ -770,15 +771,11 @@ class ReportCommentService:
         include_student: bool = False,
     ) -> list[TeacherCommentReadState]:
         """Shared teacher read path. Only the roster endpoint fetches student display fields."""
-        from app.modules.report_cards.overview_batch import (
-            capture_readiness_generation,
-            resolve_result_readiness_batch,
-        )
+        from app.modules.report_cards.overview_batch import resolve_result_readiness_batch
 
         if not class_ids:
             return []
         tenant_id = teacher.tenant_id
-        generation = await capture_readiness_generation(db, tenant_id)
         # Match the same enrollment, class and academic period as the report's
         # effective override. The teacher sees only whether it exists, not audit text.
         has_admin_override = (
@@ -836,7 +833,6 @@ class ReportCommentService:
             tenant_id=tenant_id,
             student_ids=set(enrollments),
             enrollments=enrollments,
-            cache_generation=generation,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
@@ -1167,7 +1163,7 @@ class ReportCommentService:
             payload.academic_session_id,
             payload.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(override)
         return TeacherCommentOverrideResponse.model_validate(override)
 
@@ -1295,7 +1291,7 @@ class ReportCommentService:
             target.academic_session_id,
             target.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
 
     @staticmethod
     async def effective_teacher_comment(

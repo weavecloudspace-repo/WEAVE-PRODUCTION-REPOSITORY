@@ -28,8 +28,8 @@ def report_cache(monkeypatch):
     generations = {}
     redis_enabled = [True]
 
-    async def read_epochs(db, tenant_id, scopes):
-        assert scopes == ("report_cards",)
+    async def read_generations(tenant_id, scopes):
+        assert scopes[0] == "report_cards"
         return (generations.get(tenant_id, "initial"),)
 
     async def write(key, value, ttl):
@@ -40,7 +40,7 @@ def report_cache(monkeypatch):
         return deepcopy(payloads.get(key))
 
     monkeypatch.setattr(cache, "get_redis", lambda: object() if redis_enabled[0] else None)
-    monkeypatch.setattr(cache, "read_epochs", read_epochs)
+    monkeypatch.setattr(cache, "read_generations", read_generations)
     monkeypatch.setattr(cache.CacheManager, "get_json", read)
     monkeypatch.setattr(cache.CacheManager, "set_json", write)
     return SimpleNamespace(payloads=payloads, generations=generations, redis_enabled=redis_enabled)

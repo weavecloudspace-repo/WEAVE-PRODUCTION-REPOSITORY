@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import ConflictException, ForbiddenException
 from app.modules.cbt.auth.schemas import AuthenticatedCBTActor, AuthenticatedCBTServer
 from app.modules.cbt.enums import CBTResultIngestionOutcome, CBTResultIngestionStatus
@@ -172,7 +173,7 @@ class CBTResultRollbackService:
                 for student in targets
             ]
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return await cls.response(db, operation)
 
     @staticmethod
@@ -367,7 +368,7 @@ class CBTResultRollbackService:
             operation.completed_at = datetime.now(timezone.utc)
         else:
             operation.status = "processing"
-        await db.commit()
+        await commit_with_cache_events(db)
         if item.status == "completed":
             await RealtimePublisher.publish_deferred_after_commit(db)
 

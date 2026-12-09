@@ -1,3 +1,5 @@
+import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
+import { readFilterScope, replaceFilterScope } from "../../utils/workspaceFilters";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { reconcileAdminResultDraft } from "./academicResultDraft";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
@@ -104,6 +106,14 @@ const badgeVariant = (status) => {
 function ResultsWorkspace({ activeTab, onContextChange }) {
   const { showSuccess, showError, showWarning } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { saved, remember } = useWorkspaceFilters("admin-results");
+  const scopeFields = ["class_id", "academic_session_id", "academic_term_id", "subject_id"];
+  const [initialFilters] = useState(() => {
+    const initial = readFilterScope(searchParams, activeTab === "overview" ? saved : {}, scopeFields);
+    // Older links from TMA reconciliation can include an admission number.
+    return { ...initial, search: searchParams.get("search") ?? initial.search };
+  });
+  const baselineLoaded = useRef(false);
   const [sessions, setSessions] = useState([]);
   const [terms, setTerms] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -119,10 +129,8 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const [results, setResults] = useState([]);
   const [resultTotal, setResultTotal] = useState(0);
   const [resultPage, setResultPage] = useState(0);
-  const [resultSearch, setResultSearch] = useState(() => searchParams.get("search") || "");
-  const [appliedResultSearch, setAppliedResultSearch] = useState(
-    () => (searchParams.get("search") || "").trim(),
-  );
+  const [resultSearch, setResultSearch] = useState(initialFilters.search || "");
+  const [appliedResultSearch, setAppliedResultSearch] = useState((initialFilters.search || "").trim());
   const resultsRequestVersion = useRef(0);
 
   useEffect(() => {
@@ -133,13 +141,13 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const [entryResults, setEntryResults] = useState([]);
   const [entryResultsLoading, setEntryResultsLoading] = useState(false);
   const [entryResultsError, setEntryResultsError] = useState("");
-  const [filters, setFilters] = useState(() => ({
-    class_id: searchParams.get("class_id") || "",
-    academic_session_id: searchParams.get("academic_session_id") || "",
-    academic_term_id: searchParams.get("academic_term_id") || "",
-    status: "",
-    subject_id: searchParams.get("subject_id") || "",
-  }));
+  const [filters, setFilters] = useState({
+    class_id: "",
+    academic_session_id: "",
+    academic_term_id: "",
+    status: ["draft", "submitted", "approved", "locked"].includes(initialFilters.status) ? initialFilters.status : "",
+    subject_id: "",
+  });
   const [form, setForm] = useState(BLANK_FORM);
   const draftRefresh = useRef(null);
   const [pendingAction, setPendingAction] = useState(null);
@@ -196,11 +204,16 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       setTerms(nextTerms);
       setClasses(nextClasses);
       setAssessmentConfig(configResponse || null);
+      const restoreInitialFilters = !baselineLoaded.current;
+      baselineLoaded.current = true;
       setFilters((current) => {
-        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, current);
+        const requested = restoreInitialFilters ? initialFilters : current;
+        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, requested);
+        const classId = nextClasses.some((item) => item.id === requested.class_id) ? requested.class_id : nextClasses[0]?.id || "";
         return {
           ...current,
-          class_id: current.class_id || nextClasses[0]?.id || "",
+          class_id: classId,
+          subject_id: classId === requested.class_id ? requested.subject_id || "" : "",
           academic_session_id: session?.id || "",
           academic_term_id: term?.id || "",
         };
@@ -213,7 +226,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     } finally {
       setLoading(false);
     }
-  }, [onContextChange, showError]);
+  }, [initialFilters, onContextChange, showError]);
 
   useEffect(() => {
     const classId = filters.class_id;
@@ -558,6 +571,10 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const totalMaximum = limitsConfigured ? Number(assessmentConfig.total_maximum_score) : null;
 
   const updateFilters = (patch) => {
+    if (activeTab === "overview") {
+      remember({ ...filters, search: resultSearch, ...patch });
+      replaceFilterScope(searchParams, setSearchParams, scopeFields, patch);
+    }
     resultsRequestVersion.current++;
     setPendingAction(null);
     setReopenTarget(null);
@@ -1029,7 +1046,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         }
         items={results}
         searchValue={resultSearch}
-        onSearchChange={(value) => { setResultPage(0); setResultSearch(value); }}
+        onSearchChange={(value) => { setResultPage(0); setResultSearch(value); remember({ ...filters, search: value }); replaceFilterScope(searchParams, setSearchParams, [], {}, { removeSearch: true }); }}
         loading={loading}
         updating={resultsUpdating}
         updateLabel="Updating results…"

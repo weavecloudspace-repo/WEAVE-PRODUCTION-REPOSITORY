@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.modules.academic_sync.cache import cached_authorized_read
 from app.modules.auth_identity.models import ActorType
@@ -727,7 +728,7 @@ class ReportCardService:
             payload.academic_session_id,
             payload.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         generated = [
             await ReportCardService.get(db, actor, report_card_id)
             for report_card_id in generated_ids
@@ -769,7 +770,7 @@ class ReportCardService:
                 academic_term_id,
             )
         if commit:
-            await db.commit()
+            await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
@@ -933,7 +934,7 @@ class ReportCardService:
                 card.academic_session_id,
                 card.academic_term_id,
             )
-        await db.commit()
+        await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
@@ -960,7 +961,7 @@ class ReportCardService:
         card.principal_comment = principal_text
         card.principal_comment_source_template_id = template_id
         await ReportCardRepository.save(db, card)
-        await db.commit()
+        await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
@@ -1338,7 +1339,7 @@ class ReportCardService:
         card.published_by = actor.id
         await ReportCardRepository.save(db, card)
         if commit:
-            await db.commit()
+            await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
