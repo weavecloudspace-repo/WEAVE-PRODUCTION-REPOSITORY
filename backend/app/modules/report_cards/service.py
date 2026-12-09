@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
+from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
@@ -1565,6 +1566,7 @@ class ReportCardService:
         academic_term_id: uuid.UUID | None = None,
         status: ReportCardStatus | None = None,
         is_outdated: bool | None = None,
+        record_state: Literal["current", "outdated", "superseded"] | None = None,
         search: str | None = None,
         skip: int = 0,
         limit: int = 100,
@@ -1590,6 +1592,7 @@ class ReportCardService:
             academic_term_id=academic_term_id,
             status=status,
             is_outdated=is_outdated,
+            record_state=record_state,
             published_only=published_only,
             search=search,
         )

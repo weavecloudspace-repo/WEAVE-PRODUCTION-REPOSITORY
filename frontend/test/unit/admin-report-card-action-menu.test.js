@@ -74,3 +74,12 @@ test("superseded snapshots are read-only regardless of previous status", () => {
   assert.equal(reportCardDisplayStatus({ status: "archived", is_outdated: true }), "archived");
   assert.deepEqual(labels("archived"), ["Preview"]);
 });
+
+test("record state filters are sent to the server and distinguish all three states", async () => {
+  const workspace = await readFile(new URL("../../src/features/academic-admin/ReportCardsWorkspace.jsx", import.meta.url), "utf8");
+  assert.match(workspace, /record_state: filters.record_state \|\| undefined/);
+  for (const state of ["current", "outdated", "superseded"]) {
+    assert.match(workspace, new RegExp('value: "' + state + '"'));
+  }
+  assert.doesNotMatch(workspace, /is_outdated:\s*filters.record_state/);
+});

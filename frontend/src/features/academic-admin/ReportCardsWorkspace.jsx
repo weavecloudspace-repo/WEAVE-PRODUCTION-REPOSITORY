@@ -159,7 +159,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     academic_session_id: "",
     academic_term_id: "",
     status: ["draft", "published", "archived"].includes(initialFilters.status) ? initialFilters.status : "",
-    record_state: ["current", "outdated"].includes(initialFilters.record_state) ? initialFilters.record_state : "",
+    record_state: ["current", "outdated", "superseded"].includes(initialFilters.record_state) ? initialFilters.record_state : "",
   });
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [principalMode, setPrincipalMode] = useState("default");
@@ -285,12 +285,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
         status: filters.status || undefined,
-        is_outdated:
-          filters.record_state === "outdated"
-            ? true
-            : filters.record_state === "current"
-              ? false
-              : undefined,
+        record_state: filters.record_state || undefined,
         search: appliedCardSearch || undefined,
         skip: cardPage * CARD_PAGE_SIZE,
         limit: CARD_PAGE_SIZE,
@@ -813,9 +808,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               onChange={(value) => updateFilters({ record_state: value })}
               options={[
                 { value: "current", label: "Current" },
-                { value: "outdated", label: "Outdated / superseded" },
+                { value: "outdated", label: "Outdated" },
+                { value: "superseded", label: "Superseded" },
               ]}
-              placeholder="Current + outdated"
+              placeholder="All record states"
               clearable
             />
           </div>

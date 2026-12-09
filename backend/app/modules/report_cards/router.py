@@ -1,4 +1,4 @@
-from typing import Annotated, TypeAlias, TypedDict
+from typing import Annotated, Literal, TypeAlias, TypedDict
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -131,6 +131,7 @@ class _GeneratedListParams(TypedDict):
     academic_term_id: UUID | None
     status: ReportCardStatus | None
     is_outdated: bool | None
+    record_state: Literal["current", "outdated", "superseded"] | None
     search: str | None
     skip: int
     limit: int
@@ -150,6 +151,7 @@ async def list_report_cards(
     search: str | None = Query(default=None, max_length=100),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
+    record_state: Annotated[Literal["current", "outdated", "superseded"] | None, Query()] = None,
 ) -> ReportCardListResponse:
     _prevent_report_card_cache(response)
     params: _GeneratedListParams = {
@@ -159,6 +161,7 @@ async def list_report_cards(
         "academic_term_id": academic_term_id,
         "status": status,
         "is_outdated": is_outdated,
+        "record_state": record_state,
         "search": (search or "").strip() or None,
         "skip": skip,
         "limit": limit,

@@ -1,5 +1,6 @@
 import uuid
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy import and_, exists, func, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -143,6 +144,7 @@ class ReportCardRepository:
         academic_term_id: uuid.UUID | None = None,
         status: ReportCardStatus | None = None,
         is_outdated: bool | None = None,
+        record_state: Literal["current", "outdated", "superseded"] | None = None,
         published_only: bool = False,
         search: str | None = None,
     ) -> tuple[list[ReportCard], int]:
@@ -164,7 +166,17 @@ class ReportCardRepository:
             filters.append(ReportCard.academic_session_id == academic_session_id)
         if academic_term_id is not None:
             filters.append(ReportCard.academic_term_id == academic_term_id)
-        if is_outdated is not None:
+        if record_state == "superseded":
+            filters.append(ReportCard.superseded_at.is_not(None))
+        elif record_state in ("current", "outdated"):
+            filters.extend(
+                [
+                    ReportCard.superseded_at.is_(None),
+                    ReportCard.status.in_([ReportCardStatus.DRAFT, ReportCardStatus.PUBLISHED]),
+                    ReportCard.is_outdated.is_(record_state == "outdated"),
+                ]
+            )
+        elif is_outdated is not None:
             filters.append(ReportCard.is_outdated.is_(is_outdated))
 
         search_term = (search or "").strip()

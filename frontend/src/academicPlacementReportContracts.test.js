@@ -86,7 +86,9 @@ test("report-card workspace uses authoritative readiness and audited teacher ove
   assert.match(override, /Audit reason/);
   assert.match(workspace, /apply_default_principal_template/);
   assert.match(workspace, /principal_template_id/);
-  assert.match(workspace, /Create editable revision/);
+  assert.match(workspace, /reportCardActionOptions\(card.status, reportActionFlags\(card\)\)/);
+  const actions = readSource("features", "academic-admin", "reportCardActionOptions.js");
+  assert.match(actions, /Create editable revision/);
   assert.match(workspace, /Regenerate draft/);
   assert.doesNotMatch(workspace, /generate_for_class/);
 });

@@ -11,6 +11,7 @@ from app.core.exceptions import NotFoundException
 from app.modules.academic_sync import cache
 from app.modules.report_cards import teacher_router
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
+from app.modules.report_cards.repository import ReportCardRepository
 
 
 async def make_card(world, room, *, version=1, status=ReportCardStatus.PUBLISHED, superseded=False):
@@ -148,3 +149,38 @@ async def test_warm_teacher_detail_still_checks_current_class_assignment(tma_wor
     await world.db.flush()
     with pytest.raises(NotFoundException):
         await teacher_router.get_teacher_report_card(card.id, world.db, teacher, Response())
+
+
+@pytest.mark.asyncio
+async def test_admin_record_state_filters_distinguish_current_outdated_and_superseded(tma_world):
+    world = tma_world
+    current = await make_card(world, 0)
+    outdated = await make_card(world, 0)
+    outdated.is_outdated = True
+    superseded = await make_card(world, 0, superseded=True)
+    archived = await make_card(world, 0, status=ReportCardStatus.ARCHIVED, superseded=True)
+    draft = await make_card(world, 0, status=ReportCardStatus.DRAFT)
+    await make_card(world, 1)
+    await world.db.flush()
+
+    scope = {
+        "class_id": world.rooms[0].id,
+        "academic_session_id": world.session.id,
+        "academic_term_id": world.term.id,
+    }
+    for state, expected in (
+        ("current", {current.id, draft.id}),
+        ("outdated", {outdated.id}),
+        ("superseded", {superseded.id, archived.id}),
+    ):
+        rows, total = await ReportCardRepository.list_cards(
+            world.db, world.tenant.id, record_state=state, **scope
+        )
+        assert {row.id for row in rows} == expected
+        assert total == len(expected)
+        page, page_total = await ReportCardRepository.list_cards(
+            world.db, world.tenant.id, record_state=state, limit=1, **scope
+        )
+        assert len(page) == 1
+        assert page[0].id in expected
+        assert page_total == len(expected)

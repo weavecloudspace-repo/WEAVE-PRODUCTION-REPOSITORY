@@ -198,7 +198,9 @@ async def test_existing_revision_draft_returns_conflict(monkeypatch):
         StudentRepository, "get_student_by_id", AsyncMock(return_value=SimpleNamespace())
     )
     monkeypatch.setattr(
-        ReportCardRepository, "get_current_draft", AsyncMock(return_value=SimpleNamespace(id=uuid4()))
+        ReportCardRepository,
+        "get_current_draft",
+        AsyncMock(return_value=SimpleNamespace(id=uuid4())),
     )
     create = AsyncMock()
     monkeypatch.setattr(ReportCardService, "_create_card_from_results", create)
