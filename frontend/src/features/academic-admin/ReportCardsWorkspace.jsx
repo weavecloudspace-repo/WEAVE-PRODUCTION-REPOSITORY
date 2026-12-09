@@ -1,3 +1,4 @@
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   ArrowLeft,
@@ -137,6 +138,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [cardSearch, setCardSearch] = useState("");
   const [appliedCardSearch, setAppliedCardSearch] = useState("");
   const cardRequestVersion = useRef(0);
+  const overviewRequestVersion = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setAppliedCardSearch(cardSearch.trim()), 250);
@@ -218,12 +220,13 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     }
   }, [onContextChange, showError]);
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async ({ quiet = false } = {}) => {
+    const version = ++overviewRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setOverview(null);
       return;
     }
-    setOverviewLoading(true);
+    if (!quiet) setOverviewLoading(true);
     try {
       const response = await reportCardService.getClassOverview({
         class_id: filters.class_id,
@@ -231,12 +234,13 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         academic_term_id: filters.academic_term_id,
         limit: READINESS_PAGE_SIZE,
       });
-      setOverview(response);
+      if (version === overviewRequestVersion.current) setOverview(response);
     } catch (requestError) {
+      if (version !== overviewRequestVersion.current || quiet) return;
       setOverview(null);
       showError(getErrorMessage(requestError, "Could not load report readiness."));
     } finally {
-      setOverviewLoading(false);
+      if (version === overviewRequestVersion.current) setOverviewLoading(false);
     }
   }, [
     filters.academic_session_id,
@@ -245,7 +249,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     showError,
   ]);
 
-  const loadCards = useCallback(async () => {
+  const loadCards = useCallback(async ({ quiet = false } = {}) => {
     const requestVersion = ++cardRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setCards([]);
@@ -272,7 +276,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setCards(asItems(response));
       setCardTotal(Number(response?.total || 0));
     } catch (requestError) {
-      if (requestVersion !== cardRequestVersion.current) return;
+      if (requestVersion !== cardRequestVersion.current || quiet) return;
       setCards([]);
       setCardTotal(0);
       showError(getErrorMessage(requestError, "Could not load report cards."));
@@ -281,16 +285,61 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     }
   }, [cardPage, cardsKey, filters, appliedCardSearch, showError]);
 
+  const principalCardId = principalEditor?.card.id;
+  const principalRefresh = useRef(null);
+  useEffect(() => () => principalRefresh.current?.abort(), [principalCardId]);
+  useAcademicRealtime({
+    enabled: Boolean(principalCardId && !saving),
+    domains: ["report_cards"],
+    classId: principalEditor?.card.class_id,
+    termId: principalEditor?.card.academic_term_id,
+    studentId: principalEditor?.card.student_id,
+  }, () => {
+    principalRefresh.current?.abort();
+    const controller = new AbortController();
+    principalRefresh.current = controller;
+    reportCardService.getAdminReportCard(principalCardId, { signal: controller.signal }).then((card) => {
+      if (controller.signal.aborted) return;
+      setPrincipalEditor((current) => {
+        if (current?.card.id !== principalCardId) return current;
+        const prior = current.card;
+        const dirty = current.comment !== (prior.principal_comment || "") ||
+          current.template_id !== (prior.principal_comment_source_template_id || "");
+        const changed = prior.principal_comment !== card.principal_comment ||
+          prior.principal_comment_source_template_id !== card.principal_comment_source_template_id ||
+          prior.average_score !== card.average_score;
+        return {
+          ...current, card,
+          conflict: current.conflict || card.status !== "draft" || (dirty && changed),
+          comment: dirty ? current.comment : card.principal_comment || "",
+          template_id: dirty ? current.template_id : card.principal_comment_source_template_id || "",
+        };
+      });
+    }).catch(() => {});
+  });
+
+  useAcademicRealtime({
+    enabled: Boolean(filters.class_id && filters.academic_term_id && ["overview", "generate"].includes(activeTab)),
+    domains: ["report_cards", "broadsheet"],
+    classId: filters.class_id,
+    termId: filters.academic_term_id,
+  }, () => {
+    if (activeTab === "overview" && !preview.cardId) void loadCards({ quiet: true });
+    void loadOverview({ quiet: true });
+  });
+
   useEffect(() => {
     loadBase();
   }, [loadBase]);
 
   useEffect(() => {
     loadCards();
+    return () => { cardRequestVersion.current += 1; };
   }, [loadCards]);
 
   useEffect(() => {
     if (["overview", "generate"].includes(activeTab)) loadOverview();
+    return () => { overviewRequestVersion.current += 1; };
   }, [activeTab, loadOverview]);
 
   useEffect(() => {
@@ -325,8 +374,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
 
   const updateFilters = (patch) => {
-    if ("academic_session_id" in patch || "academic_term_id" in patch) {
-      // Do not present the previous period's rows under the newly selected period.
+    if ("class_id" in patch || "academic_session_id" in patch || "academic_term_id" in patch) {
+      // Do not present the previous class or period under the new selection.
+      overviewRequestVersion.current++;
+      setOverview(null);
       cardRequestVersion.current++;
       setCards([]);
       setCardTotal(0);
@@ -449,7 +500,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   const savePrincipalComment = async (event) => {
     event.preventDefault();
-    if (!principalEditor) return;
+    if (!principalEditor || principalEditor.conflict) return;
     const allowedTemplateIds = new Set(principalEditorTemplateOptions.map((item) => item.value));
     const selectedTemplate = templates.find(
       (item) => item.id === principalEditor.template_id && allowedTemplateIds.has(item.id),
@@ -463,6 +514,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       showWarning("Choose a matching saved comment or enter a principal comment.");
       return;
     }
+    principalRefresh.current?.abort();
     setSaving("principal");
     try {
       const updated = await reportCardService.updatePrincipalComment(principalEditor.card.id, {
@@ -786,9 +838,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary"
               />
             </label>
+            {principalEditor.conflict ? <p role="status" className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-text">
+              This report or comment changed while you were editing. Your draft is kept here. Copy any wording you want to keep, then reopen the latest report before saving.
+            </p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setPrincipalEditor(null)}>Cancel</Button>
-              <Button type="submit" disabled={saving === "principal"}>{saving === "principal" ? "Saving..." : "Save principal comment"}</Button>
+              <Button type="submit" disabled={saving === "principal" || principalEditor.conflict}>{saving === "principal" ? "Saving..." : "Save principal comment"}</Button>
             </div>
           </form>
         ) : null}

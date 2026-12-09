@@ -59,6 +59,7 @@ from app.modules.student_academics.repository import (
     StudentAcademicRepository,
     result_display_name,
 )
+from app.modules.student_academics.result_version import require_expected_result_version
 from app.modules.student_academics.schemas import (
     AcademicSessionCreate,
     AcademicSessionDependencyPreview,
@@ -2766,6 +2767,7 @@ class StudentAcademicService:
             term.id,
             lock=True,
         )
+        require_expected_result_version(payload, existing)
         if (
             existing is not None
             and existing.status not in StudentAcademicService._RESULT_EDITABLE_STATUSES

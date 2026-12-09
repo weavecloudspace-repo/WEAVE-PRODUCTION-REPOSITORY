@@ -1,3 +1,4 @@
+import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { FileText, MessageSquareWarning, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -98,7 +99,8 @@ export default function AdminStudentBroadsheetPage() {
     class_id: classId, academic_level_id: levelId, academic_session_id: sessionId, academic_term_id: termId,
     search, readiness_status: readinessStatus, offset: page * PAGE_SIZE, limit: PAGE_SIZE,
   }), [classId, levelId, sessionId, termId, search, readinessStatus, page]);
-  const requestKey = JSON.stringify([request, loadVersion]);
+  const requestKey = JSON.stringify(request);
+  const version = useAcademicRefreshVersion({ enabled: Boolean(termId), domains: ["broadsheet"], classId, termId });
   useEffect(() => {
     if (!sessionId || !termId) return undefined;
     const controller = new AbortController();
@@ -108,7 +110,7 @@ export default function AdminStudentBroadsheetPage() {
         if (!controller.signal.aborted) setData({ key: requestKey, error: getErrorMessage(error, "Could not load the student Broadsheet.") });
       });
     return () => controller.abort();
-  }, [request, requestKey, sessionId, termId]);
+  }, [request, requestKey, sessionId, termId, version, loadVersion]);
 
   const current = data?.key === requestKey ? data : null;
   useDashboardStartupPending(!baseError && (!base || Boolean(sessionId && termId && !current)), "Loading the student Broadsheet...");
@@ -133,6 +135,8 @@ export default function AdminStudentBroadsheetPage() {
   const overrideStudentId = override?.student.student_id;
   const overrideSessionId = override?.sessionId;
   const overrideTermId = override?.termId;
+  const overrideVersion = useAcademicRefreshVersion({ enabled: Boolean(overrideStudentId && overrideTermId && !saving),
+    domains: ["broadsheet"], classId: override?.student.class_id, termId: overrideTermId, studentId: overrideStudentId });
   useEffect(() => {
     if (!overrideStudentId || !overrideSessionId || !overrideTermId) return undefined;
     const controller = new AbortController();
@@ -143,7 +147,13 @@ export default function AdminStudentBroadsheetPage() {
     }, { signal: controller.signal })
       .then((active) => {
         if (!controller.signal.aborted) {
-          setOverride((current) => current ? { ...current, active, loading: false } : null);
+          setOverride((current) => {
+            if (!current) return null;
+            const changed = !current.loading && (current.active?.id !== active?.id ||
+              current.active?.comment_text !== active?.comment_text);
+            const editing = current.comment_text || current.reason || current.confirmWithdrawal;
+            return { ...current, active, loading: false, loadError: "", conflict: current.conflict || Boolean(changed && editing) };
+          });
         }
       })
       .catch((error) => {
@@ -156,10 +166,10 @@ export default function AdminStudentBroadsheetPage() {
         }
       });
     return () => controller.abort();
-  }, [overrideStudentId, overrideSessionId, overrideTermId]);
+  }, [overrideStudentId, overrideSessionId, overrideTermId, overrideVersion]);
 
   const withdrawOverride = async () => {
-    if (!override?.active?.id || !override.confirmWithdrawal) return;
+    if (!override?.active?.id || override.conflict || !override.confirmWithdrawal) return;
     setSaving(true);
     try {
       await reportCommentService.withdrawTeacherCommentOverride(override.active.id);
@@ -176,7 +186,7 @@ export default function AdminStudentBroadsheetPage() {
   const submitOverride = async (event) => {
     event.preventDefault();
     if (
-      !override || override.loading || override.loadError || override.confirmWithdrawal
+      !override || override.conflict || override.loading || override.loadError || override.confirmWithdrawal
       || !override.comment_text.trim() || override.reason.trim().length < 3
     ) return;
     setSaving(true);

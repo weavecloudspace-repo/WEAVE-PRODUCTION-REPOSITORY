@@ -99,3 +99,15 @@ test("pending CBT and non-draft rows cannot save; confirmed split theory can", (
     assert.deepEqual(buildManualScores("student", [manual, hybrid], drafts, result), []);
   }
 });
+
+test("teacher saves only dirty fields, retaining an explicit clear", () => {
+  const other = { id: "ca2", name: "CA2", maximum_score: 50, is_examinable: false };
+  const result = { status: "draft", components: [
+    { assessment_component_id: "ca1", score: 10 },
+    { assessment_component_id: "ca2", score: 15 },
+  ] };
+  assert.deepEqual(buildManualScores("student", [manual, other], { "student:ca1": "10" }, result), []);
+  assert.deepEqual(buildManualScores("student", [manual, other], { "student:ca1": "" }, result), [
+    { assessment_component_id: "ca1", score: null },
+  ]);
+});

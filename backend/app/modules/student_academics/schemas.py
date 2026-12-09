@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.utils.normalization import normalize_class_name, normalize_grade
 from app.core.utils.validators import validate_academic_session_name
@@ -403,6 +403,8 @@ class StudentSubjectResultUpsert(InputBase):
     academic_term_id: uuid.UUID
     component_scores: list[StudentAssessmentScoreUpsert] = Field(default_factory=list)
     status: AcademicResultStatus = AcademicResultStatus.DRAFT
+    # Omitted = legacy write; explicit null = this result must not exist yet.
+    expected_updated_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def validate_result(self):

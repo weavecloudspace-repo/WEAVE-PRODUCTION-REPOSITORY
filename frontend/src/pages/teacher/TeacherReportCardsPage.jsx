@@ -1,3 +1,4 @@
+import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
 import { Eye, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -28,6 +29,7 @@ function TeacherReportCardList({ onPreview }) {
   const requestedPage = Number(params.get("page") || 1);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage < 1000000
     ? requestedPage : 1;
+  const version = useAcademicRefreshVersion({ domains: ["report_cards"], classId, termId });
   const pageKey = JSON.stringify([classId, sessionId, termId, page]);
   const [filters, setFilters] = useState(null);
   const [result, setResult] = useState(null);
@@ -43,7 +45,7 @@ function TeacherReportCardList({ onPreview }) {
       }
     });
     return () => controller.abort();
-  }, []);
+  }, [version]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,7 +63,7 @@ function TeacherReportCardList({ onPreview }) {
       }
     });
     return () => controller.abort();
-  }, [classId, sessionId, termId, page, pageKey]);
+  }, [classId, sessionId, termId, page, pageKey, version]);
 
   function updateFilter(key, value) {
     setParams((previous) => {

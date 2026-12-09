@@ -1,6 +1,8 @@
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { reconcileAdminResultDraft } from "./academicResultDraft";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ArrowLeft, ClipboardList, LockKeyhole, Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import {
@@ -139,6 +141,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     subject_id: searchParams.get("subject_id") || "",
   }));
   const [form, setForm] = useState(BLANK_FORM);
+  const draftRefresh = useRef(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [reopenTarget, setReopenTarget] = useState(null);
   const [reopenReason, setReopenReason] = useState("");
@@ -308,7 +311,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     }
   }, [filters.class_id, showError]);
 
-  const loadResults = useCallback(async () => {
+  const loadResults = useCallback(async ({ quiet = false } = {}) => {
     const requestVersion = ++resultsRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setResults([]);
@@ -330,7 +333,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       setResults(asItems(response));
       setResultTotal(Number(response?.total || 0));
     } catch (requestError) {
-      if (requestVersion !== resultsRequestVersion.current) return;
+      if (requestVersion !== resultsRequestVersion.current || quiet) return;
       setResults([]);
       setResultTotal(0);
       showError(getErrorMessage(requestError, "Could not load results."));
@@ -338,6 +341,50 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       if (requestVersion === resultsRequestVersion.current) setSettledResultsKey(resultsKey);
     }
   }, [filters, resultPage, appliedResultSearch, resultsKey, showError]);
+
+  const draftKey = JSON.stringify([activeTab, filters.class_id, filters.academic_session_id,
+    filters.academic_term_id, form.student_id, form.teacher_assignment_id]);
+  const draftSaveGeneration = useRef(0);
+  useLayoutEffect(() => {
+    draftSaveGeneration.current += 1;
+    return () => { draftSaveGeneration.current += 1; };
+  }, [draftKey]);
+  useEffect(() => () => draftRefresh.current?.abort(), [draftKey]);
+
+  const refreshEntryDraft = () => {
+    if (!form.student_id || !form.teacher_assignment_id) return;
+    draftRefresh.current?.abort();
+    const controller = new AbortController();
+    draftRefresh.current = controller;
+    const assignment = assignments.find((item) => item.id === form.teacher_assignment_id);
+    const subjectId = assignment?.subject_id ?? form.serverResult?.subject_id;
+    const curriculumId = assignment?.curriculum_subject_id ?? form.serverResult?.curriculum_subject_id;
+    academicService.listAdminResults({
+      student_id: form.student_id,
+      ...(subjectId ? { subject_id: subjectId } : { teacher_assignment_id: form.teacher_assignment_id }),
+      class_id: filters.class_id,
+      academic_session_id: filters.academic_session_id,
+      academic_term_id: filters.academic_term_id,
+      limit: subjectId ? PAGE_SIZE : 1,
+    }, { signal: controller.signal }).then((response) => {
+      if (controller.signal.aborted) return;
+      const latest = asItems(response).find((item) => !curriculumId || item.curriculum_subject_id === curriculumId);
+      setForm((current) => current.student_id === form.student_id &&
+        current.teacher_assignment_id === form.teacher_assignment_id
+        ? reconcileAdminResultDraft(current, latest || null) : current);
+    }).catch(() => {});
+  };
+
+  useAcademicRealtime({
+    enabled: Boolean(filters.class_id && filters.academic_term_id && ["overview", "entry"].includes(activeTab)),
+    domains: ["results"],
+    classId: filters.class_id,
+    termId: filters.academic_term_id,
+    studentId: activeTab === "entry" ? form.student_id : undefined,
+  }, () => {
+    if (activeTab === "overview") return void loadResults({ quiet: true });
+    if (!saving) refreshEntryDraft();
+  });
 
   useEffect(() => {
     loadBase();
@@ -350,6 +397,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
 
   useEffect(() => {
     loadResults();
+    return () => { resultsRequestVersion.current += 1; };
   }, [loadResults]);
 
   useEffect(() => {
@@ -502,8 +550,9 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const totalMaximum = limitsConfigured ? Number(assessmentConfig.total_maximum_score) : null;
 
   const updateFilters = (patch) => {
-    if ("academic_session_id" in patch || "academic_term_id" in patch) {
-      // Do not present the previous period's rows under the newly selected period.
+    if ("class_id" in patch || "academic_session_id" in patch || "academic_term_id" in patch) {
+      // Do not present the previous class or period under the new selection.
+      draftRefresh.current?.abort();
       resultsRequestVersion.current++;
       setResults([]);
       setResultTotal(0);
@@ -546,6 +595,8 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   };
 
   const saveDraft = async ({ addMore = false } = {}) => {
+    if (saving || form.conflictBlocked || form.conflicts?.length) return;
+    draftRefresh.current?.abort();
     if (!periodEditable) {
       showWarning("Results can only be edited in the current open session and term.");
       return;
@@ -556,6 +607,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       }
       return;
     }
+    const generation = ++draftSaveGeneration.current;
     setSaving("result");
     try {
       const savedResult = await academicService.saveAdminResult({
@@ -564,10 +616,13 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
         component_scores: buildAdminComponentScores(assessmentConfig.components, form),
+        expected_updated_at: form.serverResult?.updated_at ?? null,
         status: "draft",
       });
+      if (generation !== draftSaveGeneration.current) return;
       showSuccess(form.result_id ? "Draft result updated." : "Draft result created.");
       await loadResults();
+      if (generation !== draftSaveGeneration.current) return;
       if (addMore && !form.result_id) {
         setEntryResults((current) => [
           savedResult,
@@ -580,6 +635,13 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       }
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not save result draft."));
+      if (generation === draftSaveGeneration.current &&
+          requestError?.response?.data?.conflict_code === "result_version_mismatch") {
+        setForm((current) => current.student_id === form.student_id &&
+          current.teacher_assignment_id === form.teacher_assignment_id
+          ? { ...current, conflictBlocked: true } : current);
+        refreshEntryDraft();
+      }
     } finally {
       setSaving("");
     }
@@ -588,6 +650,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const editResult = (item) => {
     setForm({
       result_id: item.id,
+      serverResult: item,
       student_id: item.student_id || "",
       teacher_assignment_id: item.teacher_assignment_id || "",
       component_scores: Object.fromEntries(
@@ -660,7 +723,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         value={filters.class_id}
         onChange={(value) => updateFilters({ class_id: value, subject_id: "" })}
         options={classOptions}
-        disabled={Boolean(form.result_id)}
+        disabled={saving === "result" || Boolean(form.result_id)}
         required
       />
       <SelectControl
@@ -671,7 +734,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
           updateFilters({ academic_session_id: value, academic_term_id: nextTerm?.id || "" });
         }}
         options={sessionOptions}
-        disabled={Boolean(form.result_id)}
+        disabled={saving === "result" || Boolean(form.result_id)}
         required
       />
       <SelectControl
@@ -679,7 +742,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         value={filters.academic_term_id}
         onChange={(value) => updateFilters({ academic_term_id: value })}
         options={termOptions}
-        disabled={Boolean(form.result_id)}
+        disabled={saving === "result" || Boolean(form.result_id)}
         required
       />
     </div>
@@ -732,6 +795,10 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                   setForm((current) => ({
                     ...current,
                     student_id: value,
+                    serverResult: null,
+                    conflicts: [],
+                    conflictBlocked: false,
+                    serverAppeared: false,
                     teacher_assignment_id: "",
                     component_scores: {},
                     hybrid_parts: {},
@@ -741,7 +808,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                   }));
                 }}
                 options={studentOptions}
-                disabled={!periodEditable || !limitsConfigured || Boolean(form.result_id)}
+                disabled={saving === "result" || !periodEditable || !limitsConfigured || Boolean(form.result_id)}
                 required
               />
               <SelectControl
@@ -753,6 +820,10 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                   setForm((current) => ({
                     ...current,
                     teacher_assignment_id: value,
+                    serverResult: prior || null,
+                    conflicts: [],
+                    conflictBlocked: false,
+                    serverAppeared: false,
                     component_scores: prior ? Object.fromEntries((prior.components || []).map((part) => [
                       part.assessment_component_id, part.is_hybrid ? (part.theory_score ?? "") : (part.score ?? ""),
                     ])) : componentScoresForAssignment(entryResults, assignment),
@@ -777,6 +848,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                           : "No eligible subjects available"
                 }
                 disabled={
+                  saving === "result" ||
                   !periodEditable ||
                   !limitsConfigured ||
                   Boolean(form.result_id) ||
@@ -825,14 +897,14 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                         <Input label={`CBT (0–${part.cbt_maximum_score})`} type="number" min="0"
                           max={part.cbt_maximum_score} step="0.01"
                           value={form.cbt_changes?.[component.id] ?? part.cbt_score}
-                          disabled={!periodEditable || !limitsConfigured}
+                          disabled={saving === "result" || !periodEditable || !limitsConfigured}
                           onChange={(event) => setForm((current) => ({
                             ...current, cbt_changes: { ...current.cbt_changes, [component.id]: event.target.value },
                           }))} />
                         {form.cbt_changes?.[component.id] !== undefined &&
                           Number(form.cbt_changes[component.id]) !== Number(part.cbt_score) ? (
                           <Input label="Reason for CBT correction" value={form.correction_reasons?.[component.id] || ""}
-                            disabled={!periodEditable || !limitsConfigured}
+                            disabled={saving === "result" || !periodEditable || !limitsConfigured}
                             onChange={(event) => setForm((current) => ({
                               ...current, correction_reasons: { ...current.correction_reasons, [component.id]: event.target.value },
                             }))} />
@@ -841,7 +913,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                           <Input label={`Theory (0–${part.theory_maximum_score})`} type="number"
                             min="0" max={part.theory_maximum_score} step="0.01"
                             value={form.component_scores?.[component.id] ?? ""}
-                            disabled={!periodEditable || !limitsConfigured}
+                            disabled={saving === "result" || !periodEditable || !limitsConfigured}
                             onChange={(event) => setForm((current) => ({
                               ...current, component_scores: { ...current.component_scores, [component.id]: event.target.value },
                             }))} />
@@ -854,13 +926,19 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                   <Input key={component.id} label={`${component.name} (0–${component.maximum_score})`}
                     type="number" min="0" max={component.maximum_score}
                     value={form.component_scores?.[component.id] ?? ""}
-                    disabled={!periodEditable || !limitsConfigured}
+                    disabled={saving === "result" || !periodEditable || !limitsConfigured}
                     onChange={(event) => setForm((current) => ({
                       ...current, component_scores: { ...current.component_scores, [component.id]: event.target.value },
                     }))} />
                 );
               })}
             </div>
+            {form.conflictBlocked || form.conflicts?.length ? (
+              <p role="status" className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-text">
+                Scores changed or were locked on the server. Your entries are kept here, but cannot be saved over the new record.
+                Copy any entries you need, then reopen the result to review the latest version.
+              </p>
+            ) : null}
             <div className="rounded-xl border border-border/70 bg-surface-muted/30 px-3 py-2 text-sm text-text-muted">
               Combined score: <span className="font-semibold text-text">{scoreTotal}</span>
               {totalMaximum != null ? ` / ${totalMaximum}` : ""}
@@ -868,7 +946,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                disabled={!periodEditable || !limitsConfigured || saving === "result"}
+                disabled={!periodEditable || !limitsConfigured || saving === "result" || form.conflictBlocked || Boolean(form.conflicts?.length)}
                 onClick={() => saveDraft({ addMore: false })}
               >
                 {saving === "result"
@@ -881,7 +959,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={!periodEditable || !limitsConfigured || saving === "result"}
+                  disabled={!periodEditable || !limitsConfigured || saving === "result" || form.conflictBlocked || Boolean(form.conflicts?.length)}
                   onClick={() => saveDraft({ addMore: true })}
                 >
                   Create & Add More

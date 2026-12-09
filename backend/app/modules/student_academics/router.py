@@ -6,7 +6,7 @@ from datetime import date
 from typing import Annotated, TypeAlias
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import (
@@ -26,6 +26,7 @@ from app.modules.student_academics.models import (
     TeacherAssignmentState,
 )
 from app.modules.student_academics.progression_service import AcademicProgressionService
+from app.modules.student_academics.result_read_cache import read_staff_results
 from app.modules.student_academics.schemas import (
     AcademicSessionCreate,
     AcademicSessionDeleteRequest,
@@ -672,6 +673,7 @@ async def upsert_student_result(
 
 @tenant_admin_router.get("/results", response_model=StudentSubjectResultListResponse)
 async def list_admin_results(
+    response: Response,
     db: DbSession,
     current_admin: CurrentTenantAdmin,
     student_id: UUID | None = Query(default=None),
@@ -688,24 +690,26 @@ async def list_admin_results(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
 ) -> StudentSubjectResultListResponse:
-    items, total = await StudentAcademicService.list_results(
+    response.headers["Cache-Control"] = "private, no-store"
+    return await read_staff_results(
         db,
         current_admin,
-        skip=skip,
-        limit=limit,
-        student_id=student_id,
-        class_id=class_id,
-        teacher_id=teacher_id,
-        subject_id=subject_id,
-        teacher_assignment_id=teacher_assignment_id,
-        academic_session_id=academic_session_id,
-        academic_term_id=academic_term_id,
-        status=status,
-        search=search,
-        is_complete=is_complete,
-        has_grade=has_grade,
+        {
+            "skip": skip,
+            "limit": limit,
+            "student_id": student_id,
+            "class_id": class_id,
+            "teacher_id": teacher_id,
+            "subject_id": subject_id,
+            "teacher_assignment_id": teacher_assignment_id,
+            "academic_session_id": academic_session_id,
+            "academic_term_id": academic_term_id,
+            "status": status,
+            "search": search,
+            "is_complete": is_complete,
+            "has_grade": has_grade,
+        },
     )
-    return StudentSubjectResultListResponse(items=items, total=total)
 
 
 @tenant_admin_router.patch(
@@ -821,6 +825,7 @@ async def list_teacher_terms(
 
 @teacher_router.get("/results", response_model=StudentSubjectResultListResponse)
 async def list_teacher_results(
+    response: Response,
     db: DbSession,
     current_teacher: CurrentTeacher,
     class_id: UUID | None = Query(default=None),
@@ -830,17 +835,19 @@ async def list_teacher_results(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
 ) -> StudentSubjectResultListResponse:
-    items, total = await StudentAcademicService.list_results(
+    response.headers["Cache-Control"] = "private, no-store"
+    return await read_staff_results(
         db,
         current_teacher,
-        class_id=class_id,
-        teacher_assignment_id=teacher_assignment_id,
-        academic_session_id=academic_session_id,
-        academic_term_id=academic_term_id,
-        skip=skip,
-        limit=limit,
+        {
+            "class_id": class_id,
+            "teacher_assignment_id": teacher_assignment_id,
+            "academic_session_id": academic_session_id,
+            "academic_term_id": academic_term_id,
+            "skip": skip,
+            "limit": limit,
+        },
     )
-    return StudentSubjectResultListResponse(items=items, total=total)
 
 
 @student_router.get("/results", response_model=StudentSubjectResultListResponse)

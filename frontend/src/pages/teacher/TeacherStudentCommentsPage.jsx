@@ -1,3 +1,4 @@
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -229,7 +230,18 @@ function TeacherStudentCommentsPage() {
       }
     } catch (requestError) {
       if (!controller.signal.aborted) {
-        setError(parseApiError(requestError, "Failed to load student comment readiness.").message);
+        const parsed = parseApiError(requestError, "Failed to load student comment readiness.");
+        setError(parsed.message);
+        if ([401, 403, 404].includes(parsed.status)) {
+          setRosterData(null);
+          setPortraitState(null);
+          // Keep only the teacher's unsaved wording, not unavailable roster
+          // or grade details, and make the editor read-only.
+          setEditor((current) => current && ({
+            text: current.text, sourceTemplateId: "", inaccessible: true,
+            row: { academic_ready: false },
+          }));
+        }
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -243,6 +255,9 @@ function TeacherStudentCommentsPage() {
     reloadBroadsheet();
     return () => rosterRequest.current?.abort();
   }, [reloadBroadsheet]);
+
+  useAcademicRealtime({ enabled: Boolean(classId && termId), domains: ["broadsheet"], classId, termId },
+    () => void reloadBroadsheet({ quiet: true }));
 
   useEffect(() => {
     const onFinished = ({ detail }) => {
@@ -314,6 +329,10 @@ function TeacherStudentCommentsPage() {
   }, [classId, sessionId, termId, studentList, portraitRequestKey]);
 
   const portraitUrls = portraitState?.key === portraitRequestKey ? portraitState.urls : null;
+  const editorCurrentRow = editor && rows.find(({ student_id }) => student_id === editor.row.student_id);
+  const editorConflict = Boolean(editor?.inaccessible || (editor && scopedRoster && (!editorCurrentRow ||
+    JSON.stringify([editor.row.comment, editor.row.academic_ready, editor.row.average]) !==
+    JSON.stringify([editorCurrentRow.comment, editorCurrentRow.academic_ready, editorCurrentRow.average]))));
   const editorTemplateOptions = useMemo(() => {
     return activeCommentTemplatesForScore(templates, editor?.row?.average)
       .sort((left, right) => Number(right.is_default) - Number(left.is_default))
@@ -345,13 +364,14 @@ function TeacherStudentCommentsPage() {
   };
 
   const save = async (submit) => {
-    if (!editor || !editor.text.trim() || !editor.row.academic_ready) return;
+    if (!editor || editorConflict || !editor.text.trim() || !editor.row.academic_ready) return;
     setBusy(true);
     const payload = {
       academic_session_id: sessionId,
       academic_term_id: termId,
       comment_text: editor.text.trim(),
       source_template_id: editor.sourceTemplateId || null,
+      expected_updated_at: editor.row.comment?.updated_at ?? null,
     };
     try {
       if (submit) {
@@ -364,12 +384,12 @@ function TeacherStudentCommentsPage() {
       setEditor(null);
       await reloadBroadsheet({ quiet: true });
     } catch (requestError) {
-      showError(
-        parseApiError(
-          requestError,
-          submit ? "Failed to submit teacher comment." : "Failed to save draft.",
-        ).message,
+      const error = parseApiError(
+        requestError,
+        submit ? "Failed to submit teacher comment." : "Failed to save draft.",
       );
+      showError(error.message);
+      if (error.status === 409) await reloadBroadsheet({ quiet: true });
     } finally {
       setBusy(false);
     }
@@ -568,7 +588,7 @@ function TeacherStudentCommentsPage() {
       />
       <Modal
         open={Boolean(editor)}
-        title={editor ? `Teacher comment · ${editor.row.student_name || editor.row.admission_number}` : "Teacher comment"}
+        title={editor && !editor.inaccessible ? `Teacher comment · ${editor.row.student_name || editor.row.admission_number}` : "Teacher comment"}
         description="Only saved comments covering this student's overall-performance percentage are shown. Review the final wording before submission."
         onClose={() => !busy && setEditor(null)}
         closeOnOverlay={!busy}
@@ -599,9 +619,12 @@ function TeacherStudentCommentsPage() {
             {!editor.row.academic_ready ? (
               <div className="rounded-xl border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-amber-800">This older draft is preserved for review but remains read-only until all expected results are finalized and locked.</div>
             ) : null}
+            {editorConflict ? <p role="status" className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-text">
+              The saved comment or result readiness changed. Your draft remains here. Copy any wording you want to keep, then close and reopen the editor before saving.
+            </p> : null}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button type="button" variant="outline" disabled={busy || !editor.text.trim() || !editor.row.academic_ready} onClick={() => save(false)}>{busy ? "Saving..." : "Save Draft"}</Button>
-              <Button type="button" disabled={busy || !editor.text.trim() || !editor.row.academic_ready} onClick={() => save(true)}>
+              <Button type="button" variant="outline" disabled={busy || editorConflict || !editor.text.trim() || !editor.row.academic_ready} onClick={() => save(false)}>{busy ? "Saving..." : "Save Draft"}</Button>
+              <Button type="button" disabled={busy || editorConflict || !editor.text.trim() || !editor.row.academic_ready} onClick={() => save(true)}>
                 <CheckCircle2 className="h-4 w-4" /> {busy ? "Submitting..." : "Submit"}
               </Button>
             </div>
