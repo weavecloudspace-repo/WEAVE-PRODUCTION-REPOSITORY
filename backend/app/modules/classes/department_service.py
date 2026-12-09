@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.core.utils.normalization import normalize_display_text
 from app.modules.classes.category_catalog import category_supports_departments
@@ -75,7 +76,7 @@ class DepartmentPoolService:
             is_active=True,
         )
         await CanonicalDepartmentRepository.add(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return DepartmentPoolService._response(row)
 
@@ -133,7 +134,7 @@ class DepartmentPoolService:
         row.name = name
         row.normalized_name = normalized
         await CanonicalDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return DepartmentPoolService._response(row)
 
@@ -160,7 +161,7 @@ class DepartmentPoolService:
             )
         row.is_active = False
         await CanonicalDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return DepartmentPoolService._response(row)
 
@@ -179,7 +180,7 @@ class DepartmentPoolService:
             raise ConflictException("Restore this department before activating it")
         row.is_active = True
         await CanonicalDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return DepartmentPoolService._response(row)
 
@@ -208,7 +209,7 @@ class DepartmentPoolService:
         row.archived_by_admin_id = actor.id
         row.is_active = False
         await CanonicalDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return DepartmentPoolService._response(row)
 
@@ -229,7 +230,7 @@ class DepartmentPoolService:
         row.archived_by_admin_id = None
         row.is_active = False
         await CanonicalDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return DepartmentPoolService._response(row)
 
@@ -252,7 +253,7 @@ class DepartmentPoolService:
             )
         response = DepartmentPoolService._response(row)
         await CanonicalDepartmentRepository.delete(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
     @staticmethod
@@ -308,7 +309,7 @@ class DepartmentPoolService:
             is_active=True,
         )
         await AcademicLevelDepartmentRepository.add(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         row = await AcademicLevelDepartmentRepository.get_by_id(db, actor.tenant_id, row.id)
         return DepartmentPoolService._link_response(row)
 
@@ -369,7 +370,7 @@ class DepartmentPoolService:
             )
         row.is_active = False
         await AcademicLevelDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         row = await AcademicLevelDepartmentRepository.get_by_id(db, actor.tenant_id, row.id)
         return DepartmentPoolService._link_response(row)
 
@@ -389,7 +390,7 @@ class DepartmentPoolService:
             )
         row.is_active = True
         await AcademicLevelDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         row = await AcademicLevelDepartmentRepository.get_by_id(db, actor.tenant_id, row.id)
         return DepartmentPoolService._link_response(row)
 
@@ -416,7 +417,7 @@ class DepartmentPoolService:
         row.archived_at = datetime.now(timezone.utc)
         row.archived_by_admin_id = actor.id
         await AcademicLevelDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         row = await AcademicLevelDepartmentRepository.get_by_id(db, actor.tenant_id, row.id)
         return DepartmentPoolService._link_response(row)
 
@@ -435,7 +436,7 @@ class DepartmentPoolService:
         row.archived_by_admin_id = None
         row.is_active = False
         await AcademicLevelDepartmentRepository.save(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         row = await AcademicLevelDepartmentRepository.get_by_id(db, actor.tenant_id, row.id)
         return DepartmentPoolService._link_response(row)
 
@@ -456,5 +457,5 @@ class DepartmentPoolService:
             )
         response = DepartmentPoolService._link_response(row)
         await AcademicLevelDepartmentRepository.delete(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response

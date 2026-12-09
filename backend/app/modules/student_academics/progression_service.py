@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import ConflictException, NotFoundException
 from app.modules.auth_identity.models import ActorType
 from app.modules.auth_identity.service import AuthIdentityService
@@ -110,7 +111,7 @@ class AcademicProgressionService:
                 new_status=session.status.value,
                 acting_admin_id=actor.id,
             )
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(

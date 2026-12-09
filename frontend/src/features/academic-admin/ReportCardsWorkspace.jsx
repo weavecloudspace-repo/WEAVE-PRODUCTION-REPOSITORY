@@ -1,3 +1,7 @@
+import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
+import { readFilterScope, replaceFilterScope } from "../../utils/workspaceFilters";
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   ArrowLeft,
@@ -9,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import ReportCardStudentSearch from "./ReportCardStudentSearch";
 import ReportCardActionMenu from "./ReportCardActionMenu";
+import { reportCardActionOptions, reportCardDisplayStatus } from "./reportCardActionOptions.js";
 
 import {
   loadAcademicResultPeriods,
@@ -126,6 +131,12 @@ function StatusBadge({ value }) {
 function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const { showSuccess, showError, showWarning } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { saved, remember } = useWorkspaceFilters("admin-report-cards");
+  const scopeFields = ["class_id", "academic_session_id", "academic_term_id"];
+  const [initialFilters] = useState(() => readFilterScope(
+    searchParams, activeTab === "overview" ? saved : {}, scopeFields,
+  ));
+  const baselineLoaded = useRef(false);
   const [sessions, setSessions] = useState([]);
   const [terms, setTerms] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -134,21 +145,22 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [cards, setCards] = useState([]);
   const [cardTotal, setCardTotal] = useState(0);
   const [cardPage, setCardPage] = useState(0);
-  const [cardSearch, setCardSearch] = useState("");
-  const [appliedCardSearch, setAppliedCardSearch] = useState("");
+  const [cardSearch, setCardSearch] = useState(initialFilters.search || "");
+  const [appliedCardSearch, setAppliedCardSearch] = useState((initialFilters.search || "").trim());
   const cardRequestVersion = useRef(0);
+  const overviewRequestVersion = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setAppliedCardSearch(cardSearch.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [cardSearch]);
-  const [filters, setFilters] = useState(() => ({
-    class_id: searchParams.get("class_id") || "",
-    academic_session_id: searchParams.get("academic_session_id") || "",
-    academic_term_id: searchParams.get("academic_term_id") || "",
-    status: "",
-    record_state: "",
-  }));
+  const [filters, setFilters] = useState({
+    class_id: "",
+    academic_session_id: "",
+    academic_term_id: "",
+    status: ["draft", "published", "archived"].includes(initialFilters.status) ? initialFilters.status : "",
+    record_state: ["current", "outdated", "superseded"].includes(initialFilters.record_state) ? initialFilters.record_state : "",
+  });
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [principalMode, setPrincipalMode] = useState("default");
   const [principalTemplateId, setPrincipalTemplateId] = useState("");
@@ -163,9 +175,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [error, setError] = useState("");
   const [settledCardsKey, setSettledCardsKey] = useState("");
+  const settledCardsRef = useRef("");
+  const [cardsListError, setCardsListError] = useState("");
   const cardsKey = filters.class_id && filters.academic_session_id && filters.academic_term_id
     ? JSON.stringify([filters, cardPage, appliedCardSearch])
     : "";
+  const cardsUpdating = Boolean(cardsKey && settledCardsKey !== cardsKey);
   useDashboardStartupPending(
     preview.cardId ? preview.loading : loading || Boolean(!error && activeTab === "overview" && cardsKey && settledCardsKey !== cardsKey),
     "Loading report cards...",
@@ -199,11 +214,15 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setTerms(nextTerms);
       setClasses(nextClasses);
       setTemplates(asItems(templateResponse).filter((item) => item.status === "active"));
+      const restoreInitialFilters = !baselineLoaded.current;
+      baselineLoaded.current = true;
       setFilters((current) => {
-        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, current);
+        const requested = restoreInitialFilters ? initialFilters : current;
+        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, requested);
+        const classId = nextClasses.some((item) => item.id === requested.class_id) ? requested.class_id : nextClasses[0]?.id || "";
         return {
           ...current,
-          class_id: nextClasses.some((item) => item.id === current.class_id) ? current.class_id : nextClasses[0]?.id || "",
+          class_id: classId,
           academic_session_id: session?.id || "",
           academic_term_id: term?.id || "",
         };
@@ -216,27 +235,30 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     } finally {
       setLoading(false);
     }
-  }, [onContextChange, showError]);
+  }, [initialFilters, onContextChange, showError]);
 
-  const loadOverview = useCallback(async () => {
+  const fetchOverview = useCallback(async ({ quiet = false, signal } = {}) => {
+    const version = ++overviewRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setOverview(null);
+      setOverviewLoading(false);
       return;
     }
-    setOverviewLoading(true);
+    if (!quiet) setOverviewLoading(true);
     try {
       const response = await reportCardService.getClassOverview({
         class_id: filters.class_id,
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
         limit: READINESS_PAGE_SIZE,
-      });
-      setOverview(response);
+      }, { signal });
+      if (!signal?.aborted && version === overviewRequestVersion.current) setOverview(response);
     } catch (requestError) {
+      if (signal?.aborted || version !== overviewRequestVersion.current || quiet) return;
       setOverview(null);
       showError(getErrorMessage(requestError, "Could not load report readiness."));
     } finally {
-      setOverviewLoading(false);
+      if (!signal?.aborted && version === overviewRequestVersion.current) setOverviewLoading(false);
     }
   }, [
     filters.academic_session_id,
@@ -245,7 +267,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     showError,
   ]);
 
-  const loadCards = useCallback(async () => {
+  const overviewKey = JSON.stringify([activeTab, filters.class_id, filters.academic_session_id, filters.academic_term_id]);
+  const loadOverview = useAcademicRequestQueue(overviewKey, fetchOverview);
+
+  const fetchCards = useCallback(async ({ quiet = false, signal } = {}) => {
+    const backgroundRefresh = quiet && settledCardsRef.current === cardsKey;
+    if (!backgroundRefresh) setCardsListError("");
     const requestVersion = ++cardRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setCards([]);
@@ -258,28 +285,70 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
         status: filters.status || undefined,
-        is_outdated:
-          filters.record_state === "outdated"
-            ? true
-            : filters.record_state === "current"
-              ? false
-              : undefined,
+        record_state: filters.record_state || undefined,
         search: appliedCardSearch || undefined,
         skip: cardPage * CARD_PAGE_SIZE,
         limit: CARD_PAGE_SIZE,
-      });
-      if (requestVersion !== cardRequestVersion.current) return;
+      }, { signal });
+      if (signal?.aborted || requestVersion !== cardRequestVersion.current) return;
       setCards(asItems(response));
       setCardTotal(Number(response?.total || 0));
     } catch (requestError) {
-      if (requestVersion !== cardRequestVersion.current) return;
+      if (signal?.aborted || requestVersion !== cardRequestVersion.current || backgroundRefresh) return;
       setCards([]);
       setCardTotal(0);
-      showError(getErrorMessage(requestError, "Could not load report cards."));
+      setCardsListError(getErrorMessage(requestError, "Could not load report cards."));
     } finally {
-      if (requestVersion === cardRequestVersion.current) setSettledCardsKey(cardsKey);
+      if (!signal?.aborted && requestVersion === cardRequestVersion.current) {
+        settledCardsRef.current = cardsKey;
+        setSettledCardsKey(cardsKey);
+      }
     }
-  }, [cardPage, cardsKey, filters, appliedCardSearch, showError]);
+  }, [cardPage, cardsKey, filters, appliedCardSearch]);
+  const loadCards = useAcademicRequestQueue(cardsKey, fetchCards);
+
+  const principalCardId = principalEditor?.card.id;
+  const principalRefresh = useRef(null);
+  useEffect(() => () => principalRefresh.current?.abort(), [principalCardId]);
+  const loadPrincipal = useAcademicRequestQueue(principalCardId, async ({ controller }) => {
+    if (!principalCardId || saving) return;
+    principalRefresh.current = controller;
+    await reportCardService.getAdminReportCard(principalCardId, { signal: controller.signal }).then((card) => {
+      if (controller.signal.aborted) return;
+      setPrincipalEditor((current) => {
+        if (current?.card.id !== principalCardId) return current;
+        const prior = current.card;
+        const dirty = current.comment !== (prior.principal_comment || "") ||
+          current.template_id !== (prior.principal_comment_source_template_id || "");
+        const changed = prior.principal_comment !== card.principal_comment ||
+          prior.principal_comment_source_template_id !== card.principal_comment_source_template_id ||
+          prior.average_score !== card.average_score;
+        return {
+          ...current, card,
+          conflict: current.conflict || Boolean(card.superseded_at) || card.status !== "draft" || (dirty && changed),
+          comment: dirty ? current.comment : card.principal_comment || "",
+          template_id: dirty ? current.template_id : card.principal_comment_source_template_id || "",
+        };
+      });
+    }).catch(() => {});
+  });
+  useAcademicRealtime({
+    enabled: Boolean(principalCardId && !saving),
+    domains: ["report_cards"],
+    classId: principalEditor?.card.class_id,
+    termId: principalEditor?.card.academic_term_id,
+    studentId: principalEditor?.card.student_id,
+  }, () => void loadPrincipal({ quiet: true }));
+
+  useAcademicRealtime({
+    enabled: Boolean(filters.class_id && filters.academic_term_id && ["overview", "generate"].includes(activeTab)),
+    domains: ["report_cards", "broadsheet"],
+    classId: filters.class_id,
+    termId: filters.academic_term_id,
+  }, () => {
+    if (activeTab === "overview" && !preview.cardId) void loadCards({ quiet: true });
+    void loadOverview({ quiet: true });
+  });
 
   useEffect(() => {
     loadBase();
@@ -287,10 +356,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   useEffect(() => {
     loadCards();
+    return () => { cardRequestVersion.current += 1; };
   }, [loadCards]);
 
   useEffect(() => {
     if (["overview", "generate"].includes(activeTab)) loadOverview();
+    return () => { overviewRequestVersion.current += 1; };
   }, [activeTab, loadOverview]);
 
   useEffect(() => {
@@ -325,11 +396,14 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
 
   const updateFilters = (patch) => {
-    if ("academic_session_id" in patch || "academic_term_id" in patch) {
-      // Do not present the previous period's rows under the newly selected period.
-      cardRequestVersion.current++;
-      setCards([]);
-      setCardTotal(0);
+    if (activeTab === "overview") {
+      remember({ ...filters, search: cardSearch, ...patch });
+      replaceFilterScope(searchParams, setSearchParams, scopeFields, patch);
+    }
+    cardRequestVersion.current++;
+    if ("class_id" in patch || "academic_session_id" in patch || "academic_term_id" in patch) {
+      overviewRequestVersion.current++;
+      setOverview(null);
     }
     setCardPage(0);
     resetSingleCreate();
@@ -395,7 +469,15 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     }
   };
 
+  const refreshLifecycleConflict = async (requestError) => {
+    if (![404, 409].includes(requestError?.response?.status ?? requestError?.status)) return false;
+    setRevisionTarget(null);
+    await Promise.all([loadCards(), loadOverview(), preview.cardId ? preview.refresh() : null]);
+    return true;
+  };
+
   const publish = async (card) => {
+    if (!canActOnReport(card, "publish")) return;
     setSaving(card.id);
     try {
       await reportCardService.publishReportCard(card.id);
@@ -404,12 +486,14 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not publish report card."));
+      await refreshLifecycleConflict(requestError);
     } finally {
       setSaving("");
     }
   };
 
   const regenerate = async (card) => {
+    if (!canActOnReport(card, "revise")) return;
     setSaving(card.id);
     try {
       const replacement = await reportCardService.regenerateReportCard(card.id);
@@ -423,6 +507,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not create the replacement report draft."));
+      await refreshLifecycleConflict(requestError);
     } finally {
       setSaving("");
     }
@@ -439,7 +524,24 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       .map(cardPeriodKey),
   );
 
+  // Both the list and the preview may have refreshed while a confirmation
+  // dialog was open. Supersession is irreversible, so any known historical
+  // snapshot must win over an older actionable snapshot of the same ID.
+  const reportActionFlags = (card) => ({
+    outdated: card.is_outdated,
+    superseded: Boolean(card.superseded_at),
+    hasRevisionDraft: periodsWithDraft.has(cardPeriodKey(card)),
+    busy: saving === card.id,
+  });
+  const canActOnReport = (card, action) => {
+    if (!card || saving) return false;
+    const snapshots = [card, cards.find((item) => item.id === card.id), previewCard?.id === card.id ? previewCard : null].filter(Boolean);
+    return snapshots.every((snapshot) =>
+      reportCardActionOptions(snapshot.status, reportActionFlags(snapshot)).some((option) => option.key === action && !option.disabled));
+  };
+
   const openPrincipalEditor = (card) => {
+    if (!canActOnReport(card, "editComment")) return;
     setPrincipalEditor({
       card,
       template_id: card.principal_comment_source_template_id || "",
@@ -449,7 +551,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   const savePrincipalComment = async (event) => {
     event.preventDefault();
-    if (!principalEditor) return;
+    if (!principalEditor || principalEditor.conflict || !canActOnReport(principalEditor.card, "editComment")) return;
     const allowedTemplateIds = new Set(principalEditorTemplateOptions.map((item) => item.value));
     const selectedTemplate = templates.find(
       (item) => item.id === principalEditor.template_id && allowedTemplateIds.has(item.id),
@@ -463,6 +565,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       showWarning("Choose a matching saved comment or enter a principal comment.");
       return;
     }
+    principalRefresh.current?.abort();
     setSaving("principal");
     try {
       const updated = await reportCardService.updatePrincipalComment(principalEditor.card.id, {
@@ -475,6 +578,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       await loadCards();
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not update the principal comment."));
+      if (await refreshLifecycleConflict(requestError)) {
+        setPrincipalEditor((current) => current ? { ...current, conflict: true } : null);
+      }
     } finally {
       setSaving("");
     }
@@ -484,36 +590,28 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     <ReportCardActionMenu
       studentLabel={card.student_name || card.admission_number || "student"}
       status={card.status}
-      outdated={card.is_outdated}
-      hasRevisionDraft={periodsWithDraft.has(cardPeriodKey(card))}
-      busy={saving === card.id}
+      {...reportActionFlags(card)}
       onPreview={() => preview.open(card.id)}
       onEditComment={() => openPrincipalEditor(card)}
       onPublish={() => publish(card)}
-      onRevise={() => setRevisionTarget(card)}
+      onRevise={() => { if (canActOnReport(card, "revise")) setRevisionTarget(card); }}
     />
   );
 
   const previewActions = (card) => (
     <>
-      {card.status === "draft" && (
-        <>
-          <Button type="button" variant="outline" onClick={() => openPrincipalEditor(card)}>Edit principal comment</Button>
-          <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
-            Regenerate draft
-          </Button>
-          {!card.is_outdated && (
-            <Button type="button" variant="success" disabled={saving === card.id} onClick={() => publish(card)}>
-              <CheckCircle2 className="h-4 w-4" /> {saving === card.id ? "Publishing..." : "Publish official version"}
-            </Button>
-          )}
-        </>
-      )}
-      {card.status === "published" && !periodsWithDraft.has(cardPeriodKey(card)) && (
-        <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
-          Create editable revision
+      {reportCardActionOptions(card.status, reportActionFlags(card)).filter((option) => option.key !== "preview").map(({ key, label }) => (
+        <Button key={key} type="button" variant={key === "publish" ? "success" : "outline"}
+          disabled={!canActOnReport(card, key)}
+          onClick={() => {
+            if (!canActOnReport(card, key)) return;
+            if (key === "editComment") openPrincipalEditor(card);
+            if (key === "publish") void publish(card);
+            if (key === "revise") setRevisionTarget(card);
+          }}>
+          {key === "publish" ? <><CheckCircle2 className="h-4 w-4" /> Publish official version</> : key === "editComment" ? "Edit principal comment" : label}
         </Button>
-      )}
+      ))}
     </>
   );
 
@@ -711,15 +809,16 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               options={[
                 { value: "current", label: "Current" },
                 { value: "outdated", label: "Outdated" },
+                { value: "superseded", label: "Superseded" },
               ]}
-              placeholder="Current + outdated"
+              placeholder="All record states"
               clearable
             />
           </div>
 
           <div className="mb-4">{contextSummary}</div>
           <RecordList
-            title={`Report cards${loading ? "" : ` (${cardTotal})`}`}
+            title={`Report cards${loading || cardsUpdating ? "" : ` (${cardTotal})`}`}
             description="Drafts can be edited, regenerated and published. Published reports stay immutable; create an editable revision when corrections are required."
             actions={
               <Button type="button" onClick={() => selectView("generate")}>
@@ -728,8 +827,16 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             }
             items={cards}
             searchValue={cardSearch}
-            onSearchChange={(value) => { setCardPage(0); setCardSearch(value); }}
+            onSearchChange={(value) => { setCardPage(0); setCardSearch(value); remember({ ...filters, search: value }); }}
             loading={loading}
+            updating={cardsUpdating}
+            updateLabel="Updating report cards…"
+            error={cardsUpdating ? "" : cardsListError}
+            onRetry={() => {
+              settledCardsRef.current = "";
+              setSettledCardsKey("");
+              void loadCards();
+            }}
             emptyIcon={FileText}
             emptyTitle="No report cards found"
             emptyDescription="No generated report cards match the selected class, period and lifecycle filters."
@@ -744,13 +851,13 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 card.status === "draft" && !card.principal_comment ? " · No principal comment" : ""
               }`
             }
-            renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
+            renderStatus={reportCardDisplayStatus}
             renderActions={rowActions}
-            renderInspector={(card) => <ReportInspector card={card} actions={rowActions(card)} />}
+            renderInspector={(card, updating) => <ReportInspector card={card} actions={updating ? null : rowActions(card)} />}
           />
 
           <div className="mt-4">
-            <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} />
+            <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} disabled={cardsUpdating || Boolean(cardsListError)} />
           </div>
 
 
@@ -786,9 +893,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary"
               />
             </label>
+            {principalEditor.conflict ? <p role="status" className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-text">
+              This report or comment changed while you were editing. Your draft is kept here. Copy any wording you want to keep, then reopen the latest report before saving.
+            </p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setPrincipalEditor(null)}>Cancel</Button>
-              <Button type="submit" disabled={saving === "principal"}>{saving === "principal" ? "Saving..." : "Save principal comment"}</Button>
+              <Button type="submit" disabled={principalEditor.conflict || !canActOnReport(principalEditor.card, "editComment")}>{saving === "principal" ? "Saving..." : "Save principal comment"}</Button>
             </div>
           </form>
         ) : null}
@@ -813,7 +923,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               <Button type="button" variant="outline" disabled={saving === revisionTarget.id} onClick={() => setRevisionTarget(null)}>
                 Cancel
               </Button>
-              <Button type="button" disabled={saving === revisionTarget.id} onClick={() => regenerate(revisionTarget)}>
+              <Button type="button" disabled={!canActOnReport(revisionTarget, "revise")} onClick={() => regenerate(revisionTarget)}>
                 {saving === revisionTarget.id
                   ? "Creating..."
                   : revisionTarget.status === "published"
@@ -829,7 +939,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             <span className="font-semibold text-text">
               {revisionTarget.student_name || revisionTarget.admission_number || "Student"}
             </span>{" "}
-            · Version {revisionTarget.version || 1} · {humanize(revisionTarget.status)}
+            · Version {revisionTarget.version || 1} · {humanize(reportCardDisplayStatus(revisionTarget))}
+            {!saving && !canActOnReport(revisionTarget, "revise") ? (
+              <p role="status" className="mt-2 text-warning">This report is no longer eligible for revision. Close this dialog and open the latest report.</p>
+            ) : null}
           </div>
         ) : null}
       </Modal>
@@ -837,15 +950,15 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
 }
 
-function Pager({ page, total, pageSize, onPage }) {
+function Pager({ page, total, pageSize, onPage, disabled = false }) {
   const first = total === 0 ? 0 : page * pageSize + 1;
   const last = Math.min(total, (page + 1) * pageSize);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-text-muted">
-      <span>Showing {first}–{last} of {total}</span>
+      <span>{!disabled ? `Showing ${first}–${last} of ${total}` : ""}</span>
       <div className="flex gap-2">
-        <Button type="button" size="small" variant="outline" disabled={page <= 0} onClick={() => onPage(Math.max(0, page - 1))}>Previous</Button>
-        <Button type="button" size="small" variant="outline" disabled={(page + 1) * pageSize >= total} onClick={() => onPage(page + 1)}>Next</Button>
+        <Button type="button" size="small" variant="outline" disabled={disabled || page <= 0} onClick={() => onPage(Math.max(0, page - 1))}>Previous</Button>
+        <Button type="button" size="small" variant="outline" disabled={disabled || (page + 1) * pageSize >= total} onClick={() => onPage(page + 1)}>Next</Button>
       </div>
     </div>
   );
@@ -860,7 +973,7 @@ function ReportInspector({ card, actions }) {
             <p className="font-semibold text-text">{card.student_name || card.admission_number || "Student"}</p>
             <p className="mt-1 text-xs text-text-muted">Version {card.version || 1}</p>
           </div>
-          <StatusBadge value={card.is_outdated ? "outdated" : card.status} />
+          <StatusBadge value={reportCardDisplayStatus(card)} />
         </div>
       </div>
       <div className="divide-y divide-border/70">

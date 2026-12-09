@@ -1,5 +1,12 @@
-export function reportCardActionOptions(status, { outdated, hasRevisionDraft, busy } = {}) {
+export function reportCardDisplayStatus(card) {
+  if (card.superseded_at) return "superseded";
+  if (card.status === "archived") return "archived";
+  return card.is_outdated ? "outdated" : card.status;
+}
+
+export function reportCardActionOptions(status, { outdated, superseded, hasRevisionDraft, busy } = {}) {
   const options = [{ key: "preview", label: "Preview" }];
+  if (superseded) return options;
   if (status === "draft") {
     options.push({ key: "editComment", label: "Edit comment" });
     if (!outdated) options.push({ key: "publish", label: "Publish", disabled: busy });

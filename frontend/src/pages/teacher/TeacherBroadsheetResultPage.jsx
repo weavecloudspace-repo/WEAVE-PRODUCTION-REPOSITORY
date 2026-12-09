@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import Modal from "../../components/ui/Modal";
@@ -21,38 +23,43 @@ function BroadsheetResultContent({ role, studentId, classId, sessionId, termId, 
   const result = loaded?.key === requestKey ? loaded.value : null;
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    setLoaded(null);
-    setError("");
+  const previousKey = useRef(null);
+  const loadResult = useAcademicRequestQueue(requestKey, async ({ controller, quiet }) => {
+    const changed = previousKey.current !== requestKey;
+    previousKey.current = requestKey;
+    if (changed) {
+      setLoaded(null);
+      setError("");
+    }
     if (!studentId || !classId || !sessionId || !termId) {
       setError("Select a class, session, and term on the broadsheet to view a student’s result.");
       setLoading(false);
       return;
     }
-    const controller = new AbortController();
-    setLoading(true);
+    if (changed) setLoading(true);
     const load = role === "admin"
       ? reportCommentService.getAdminBroadsheetStudent
       : reportCommentService.getTeacherBroadsheetStudent;
-    load(
+    await load(
       studentId,
       { class_id: classId, academic_session_id: sessionId, academic_term_id: termId },
       { signal: controller.signal },
     )
       .then((response) => {
-        if (!controller.signal.aborted) setLoaded({ key: requestKey, value: response });
+        if (!controller.signal.aborted) { setLoaded({ key: requestKey, value: response }); setError(""); }
       })
       .catch((requestError) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && (!quiet || [401, 403, 404].includes(requestError?.response?.status ?? requestError?.status))) {
           setError(parseApiError(requestError, "Could not load this student’s result.").message);
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-    return () => controller.abort();
-  }, [role, studentId, classId, sessionId, termId, requestKey]);
+  });
+  useEffect(() => { void loadResult(); }, [loadResult]);
+  useAcademicRealtime({ enabled: Boolean(studentId && classId && termId), domains: ["broadsheet", "results"], classId: role === "admin" ? undefined : classId, termId, studentId },
+    () => void loadResult({ quiet: true }));
 
   return (
       <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5">

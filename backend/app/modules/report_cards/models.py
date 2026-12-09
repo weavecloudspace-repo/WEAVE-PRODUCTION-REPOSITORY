@@ -37,6 +37,14 @@ class ReportCard(BaseModel):
     __table_args__ = (
         Index("ix_report_cards_tenant_student", "tenant_id", "student_id"),
         Index("ix_report_cards_tenant_status", "tenant_id", "status"),
+        Index(
+            "ix_report_cards_class_period_status",
+            "tenant_id",
+            "class_id",
+            "academic_session_id",
+            "academic_term_id",
+            "status",
+        ),
         UniqueConstraint(
             "tenant_id",
             "student_id",

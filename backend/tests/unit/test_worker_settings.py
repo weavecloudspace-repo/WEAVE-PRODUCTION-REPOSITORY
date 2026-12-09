@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
 from app.config.settings import Settings, settings
+from app.core.queue import general_worker, heavy_worker
 from app.core.queue.arq import GENERAL_QUEUE_NAME, HEAVY_QUEUE_NAME
 from app.core.queue.general_worker import WorkerSettings as GeneralWorkerSettings
 from app.core.queue.heavy_worker import WorkerSettings as HeavyWorkerSettings
@@ -40,3 +45,24 @@ def test_heavy_worker_registration_imports_cleanly() -> None:
     assert Settings.model_fields["HEAVY_WORKER_MAX_JOBS"].default == 1
     assert HeavyWorkerSettings.job_timeout == 3600
     assert HeavyWorkerSettings.health_check_key
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("module", [general_worker, heavy_worker])
+async def test_worker_initializes_and_closes_shared_redis(monkeypatch, module):
+    connect = AsyncMock()
+    close = AsyncMock()
+    dispose = AsyncMock()
+    flush = AsyncMock()
+    monkeypatch.setattr(module, "connect_redis", connect)
+    monkeypatch.setattr(module, "close_redis", close)
+    monkeypatch.setattr(module, "initialize_sentry", Mock())
+    monkeypatch.setattr(module, "engine", Mock(dispose=dispose))
+    monkeypatch.setattr(module, "flush_sentry", flush)
+
+    await module.WorkerSettings.on_startup({})
+    connect.assert_awaited_once_with()
+    await module.WorkerSettings.on_shutdown({})
+    close.assert_awaited_once_with()
+    dispose.assert_awaited_once_with()
+    flush.assert_awaited_once_with()

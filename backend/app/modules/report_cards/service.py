@@ -4,11 +4,20 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
+from typing import Literal
 
+from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
+from app.core.cache.events import commit_with_cache_events
+from app.core.exceptions import (
+    BadRequestException,
+    ConflictException,
+    ForbiddenException,
+    NotFoundException,
+)
+from app.modules.academic_sync.cache import cached_authorized_read
 from app.modules.auth_identity.models import ActorType
 from app.modules.classes.models import (
     AcademicLevel,
@@ -73,6 +82,10 @@ from app.modules.subjects.repository import SubjectRepository
 from app.modules.teachers.repository import TeacherRepository
 from app.modules.tenant_admins.models import TenantAdmin
 from app.modules.tma.academic_guard import TMAAcademicGuard
+
+
+class _ReportCardLinesSnapshot(BaseModel):
+    lines: list[ReportCardSubjectLineResponse]
 
 
 BULK_REPORT_GENERATION_BATCH_SIZE = 50
@@ -721,7 +734,7 @@ class ReportCardService:
             payload.academic_session_id,
             payload.academic_term_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         generated = [
             await ReportCardService.get(db, actor, report_card_id)
             for report_card_id in generated_ids
@@ -763,7 +776,7 @@ class ReportCardService:
                 academic_term_id,
             )
         if commit:
-            await db.commit()
+            await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
@@ -884,8 +897,13 @@ class ReportCardService:
         existing = await ReportCardRepository.get_by_id(
             db, actor.tenant_id, report_card_id, lock=True
         )
-        if existing is None or existing.superseded_at is not None:
+        if existing is None:
             raise NotFoundException("Report card not found.")
+        if existing.superseded_at is not None:
+            raise ConflictException(
+                "This report version has been superseded. Open the latest report to continue.",
+                payload={"conflict_code": "report_card_superseded"},
+            )
         if existing.status == ReportCardStatus.ARCHIVED:
             raise BadRequestException("Archived report cards cannot be regenerated.")
 
@@ -905,7 +923,10 @@ class ReportCardService:
             existing.academic_term_id,
         )
         if current_draft is not None and current_draft.id != existing.id:
-            raise BadRequestException("A replacement draft already exists.")
+            raise ConflictException(
+                "A replacement draft already exists. Open the existing draft to continue.",
+                payload={"conflict_code": "report_card_revision_exists"},
+            )
 
         card = await ReportCardService._create_card_from_results(
             db,
@@ -927,7 +948,7 @@ class ReportCardService:
                 card.academic_session_id,
                 card.academic_term_id,
             )
-        await db.commit()
+        await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
@@ -938,8 +959,13 @@ class ReportCardService:
         payload: ReportCardPrincipalCommentUpdate,
     ) -> ReportCardResponse:
         card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id, lock=True)
-        if card is None or card.superseded_at is not None:
+        if card is None:
             raise NotFoundException("Report card not found.")
+        if card.superseded_at is not None:
+            raise ConflictException(
+                "This report version has been superseded. Open the latest report to continue.",
+                payload={"conflict_code": "report_card_superseded"},
+            )
         if card.status != ReportCardStatus.DRAFT:
             raise BadRequestException("Published report revisions are immutable.")
 
@@ -954,7 +980,7 @@ class ReportCardService:
         card.principal_comment = principal_text
         card.principal_comment_source_template_id = template_id
         await ReportCardRepository.save(db, card)
-        await db.commit()
+        await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
@@ -1249,7 +1275,12 @@ class ReportCardService:
         card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id, lock=True)
         if card is None:
             raise NotFoundException("Report card not found.")
-        if card.status != ReportCardStatus.DRAFT or card.superseded_at is not None:
+        if card.superseded_at is not None:
+            raise ConflictException(
+                "This report version has been superseded. Open the latest report to continue.",
+                payload={"conflict_code": "report_card_superseded"},
+            )
+        if card.status != ReportCardStatus.DRAFT:
             raise BadRequestException("Only the current draft can be published.")
         if card.is_outdated:
             raise BadRequestException(
@@ -1332,7 +1363,7 @@ class ReportCardService:
         card.published_by = actor.id
         await ReportCardRepository.save(db, card)
         if commit:
-            await db.commit()
+            await commit_with_cache_events(db)
         return await ReportCardService.get(db, actor, card.id)
 
     @staticmethod
@@ -1351,7 +1382,12 @@ class ReportCardService:
             raise ForbiddenException("You cannot view report cards for this student.")
 
     @staticmethod
-    async def _response(db: AsyncSession, card: ReportCard) -> ReportCardResponse:
+    async def _response(
+        db: AsyncSession,
+        card: ReportCard,
+        *,
+        authorized_reader: tuple[str, uuid.UUID] | None = None,
+    ) -> ReportCardResponse:
         student = await StudentRepository.get_student_by_id(
             db,
             card.tenant_id,
@@ -1367,12 +1403,40 @@ class ReportCardService:
             card.tenant_id,
             card.academic_term_id,
         )
-        lines = await ReportCardRepository.list_lines(db, card.tenant_id, card.id)
-        components = await ReportCardRepository.list_line_components_batch(
-            db,
-            card.tenant_id,
-            [line.id for line in lines],
-        )
+
+        async def fetch_lines() -> _ReportCardLinesSnapshot:
+            lines = await ReportCardRepository.list_lines(db, card.tenant_id, card.id)
+            components = await ReportCardRepository.list_line_components_batch(
+                db, card.tenant_id, [line.id for line in lines]
+            )
+            return _ReportCardLinesSnapshot(
+                lines=ReportCardService._serialize_subject_lines(lines, components)
+            )
+
+        if authorized_reader is None:
+            snapshot = await fetch_lines()
+        else:
+            role, actor_id = authorized_reader
+            snapshot = await cached_authorized_read(
+                db=db,
+                tenant_id=card.tenant_id,
+                domain="report_cards",
+                actor_role=role,
+                actor_id=actor_id,
+                resource="generated-subject-lines",
+                params={
+                    "report_card_id": card.id,
+                    "academic_session_id": card.academic_session_id,
+                    "academic_term_id": card.academic_term_id,
+                    "class_id": card.class_id,
+                    "student_id": card.student_id,
+                    "version": card.version,
+                },
+                ttl=300,
+                response_model=_ReportCardLinesSnapshot,
+                fetch=fetch_lines,
+            )
+
         metadata = ReportCardMetadata(
             student_name=(
                 report_student_name(student.first_name, student.last_name) if student else None
@@ -1382,7 +1446,7 @@ class ReportCardService:
             academic_session_name=session.name if session else None,
             academic_term_name=term.name.value if term else None,
         )
-        return ReportCardService._assemble_response(card, metadata, lines, components)
+        return ReportCardService._build_response(card, metadata, snapshot.lines)
 
     @staticmethod
     def _assemble_response(
@@ -1392,7 +1456,16 @@ class ReportCardService:
         components: dict[uuid.UUID, list[ReportCardSubjectComponent]],
     ) -> ReportCardResponse:
         """Serialize stored issuance snapshots without issuing database queries."""
-        response_lines = [
+        return ReportCardService._build_response(
+            card, metadata, ReportCardService._serialize_subject_lines(lines, components)
+        )
+
+    @staticmethod
+    def _serialize_subject_lines(
+        lines: list[ReportCardSubjectLine],
+        components: dict[uuid.UUID, list[ReportCardSubjectComponent]],
+    ) -> list[ReportCardSubjectLineResponse]:
+        return [
             ReportCardSubjectLineResponse(
                 id=line.id,
                 subject_id=line.subject_id,
@@ -1409,6 +1482,13 @@ class ReportCardService:
             )
             for line in lines
         ]
+
+    @staticmethod
+    def _build_response(
+        card: ReportCard,
+        metadata: ReportCardMetadata,
+        response_lines: list[ReportCardSubjectLineResponse],
+    ) -> ReportCardResponse:
         return ReportCardResponse(
             id=card.id,
             tenant_id=card.tenant_id,
@@ -1486,6 +1566,7 @@ class ReportCardService:
         academic_term_id: uuid.UUID | None = None,
         status: ReportCardStatus | None = None,
         is_outdated: bool | None = None,
+        record_state: Literal["current", "outdated", "superseded"] | None = None,
         search: str | None = None,
         skip: int = 0,
         limit: int = 100,
@@ -1511,6 +1592,7 @@ class ReportCardService:
             academic_term_id=academic_term_id,
             status=status,
             is_outdated=is_outdated,
+            record_state=record_state,
             published_only=published_only,
             search=search,
         )

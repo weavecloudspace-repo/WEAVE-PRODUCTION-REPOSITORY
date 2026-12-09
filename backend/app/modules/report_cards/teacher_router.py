@@ -257,7 +257,9 @@ async def get_teacher_report_card(
     _prevent_report_card_cache(response)
     card = await _assigned_published_card(db, teacher, report_card_id)
     return await _brand_detail(
-        db, tenant_id=teacher.tenant_id, card=await ReportCardService._response(db, card)
+        db,
+        tenant_id=teacher.tenant_id,
+        card=await ReportCardService._response(db, card, authorized_reader=("teacher", teacher.id)),
     )
 
 

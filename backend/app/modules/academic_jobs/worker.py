@@ -235,8 +235,8 @@ async def _step(tenant_id: UUID, job_id: UUID, revision: int) -> tuple[str, int]
         # delivery may only hold the incremented revision after commit.
         await db.commit()
         try:
-            await RealtimePublisher.publish_deferred_after_commit(db)
             await flush_cache_invalidation_events(db)
+            await RealtimePublisher.publish_deferred_after_commit(db)
         except Exception:
             logger.warning("Academic job post-commit notifications unavailable")
         state, version = job.status, job.revision

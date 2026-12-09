@@ -198,8 +198,8 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
                 {cleanText(card.academic_session_name, "Session")} · {cleanText(card.academic_term_name, "Term")} · Version {card.version ?? 1}
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                <Badge variant={card.status === "published" ? "success" : "default"}>{cleanText(card.status)}</Badge>
-                {card.is_outdated && <Badge variant="warning">Outdated</Badge>}
+                <Badge variant={card.status === "published" && !card.superseded_at ? "success" : "default"}>{cleanText(card.status)}</Badge>
+                {card.superseded_at ? <Badge variant="default">Superseded</Badge> : card.is_outdated && card.status !== "archived" ? <Badge variant="warning">Outdated</Badge> : null}
               </div>
             </div>
             {studentPhoto && (

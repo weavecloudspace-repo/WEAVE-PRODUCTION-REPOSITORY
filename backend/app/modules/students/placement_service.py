@@ -14,6 +14,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events, flush_cache_invalidation_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.classes.models import (
     AcademicLevel,
@@ -280,6 +281,7 @@ class StudentPlacementService:
             student_id=student_id,
             academic_session_id=academic_session_id,
         )
+        await flush_cache_invalidation_events(db)
 
     @staticmethod
     async def _correct_same_day_placement(
@@ -403,7 +405,7 @@ class StudentPlacementService:
                 )
             placed_ids.append(student.id)
 
-        await db.commit()
+        await commit_with_cache_events(db)
         return StudentClassPlacementResponse(
             placed_student_ids=placed_ids,
             target_class_id=target_class.id,
@@ -523,7 +525,7 @@ class StudentPlacementService:
                     },
                 ),
             )
-            await db.commit()
+            await commit_with_cache_events(db)
         else:
             await AcademicResultContinuityService.apply(
                 db,
@@ -660,7 +662,7 @@ class StudentPlacementService:
                 academic_session_id=academic_session_id,
             )
         else:
-            await db.commit()
+            await commit_with_cache_events(db)
         return report
 
     @staticmethod
@@ -771,7 +773,7 @@ class StudentPlacementService:
                     },
                 ),
             )
-            await db.commit()
+            await commit_with_cache_events(db)
             return await StudentService.get_student_profile(db, actor, student.id)
 
         await StudentPlacementService._invalidate_derived_context(
@@ -953,7 +955,7 @@ class StudentPlacementService:
                     },
                 ),
             )
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(
@@ -1024,7 +1026,7 @@ class StudentPlacementService:
                 metadata_json={"student_id": str(student.id)},
             ),
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         if identity_deactivated:
             await AuthIdentityService.invalidate_after_commit(db)
         return await StudentService.get_student_profile(db, actor, student.id)

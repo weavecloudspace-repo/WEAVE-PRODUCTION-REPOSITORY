@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -5,11 +6,14 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.exceptions import BadRequestException
+from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.report_cards.models import ReportCardStatus
 from app.modules.report_cards.ranking_policy import _dense_rank
 from app.modules.report_cards.repository import ReportCardRepository
-from app.modules.report_cards.schemas import ReportCardGenerateRequest
+from app.modules.report_cards.schemas import (
+    ReportCardGenerateRequest,
+    ReportCardPrincipalCommentUpdate,
+)
 from app.modules.report_cards.service import ReportCardService
 from app.modules.students.repository import StudentRepository
 
@@ -141,3 +145,68 @@ async def test_outdated_draft_cannot_be_published(monkeypatch):
 
     with pytest.raises(BadRequestException, match="must be regenerated"):
         await ReportCardService.publish(AsyncMock(), actor, draft.id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["regenerate", "publish", "update_principal_comment"])
+@pytest.mark.parametrize("status", [ReportCardStatus.PUBLISHED, ReportCardStatus.ARCHIVED])
+async def test_superseded_report_rejects_mutation_with_conflict(monkeypatch, action, status):
+    actor = SimpleNamespace(id=uuid4(), tenant_id=uuid4())
+    card = SimpleNamespace(id=uuid4(), status=status, superseded_at=datetime.now(timezone.utc))
+    lookup = AsyncMock(return_value=card)
+    monkeypatch.setattr(ReportCardService, "_lock_academic_evidence", AsyncMock())
+    monkeypatch.setattr(ReportCardRepository, "get_by_id", lookup)
+    args = [AsyncMock(), actor, card.id]
+    if action == "update_principal_comment":
+        args.append(ReportCardPrincipalCommentUpdate(principal_comment="Keep this wording."))
+
+    with pytest.raises(ConflictException, match="superseded") as error:
+        await getattr(ReportCardService, action)(*args)
+
+    assert error.value.status_code == 409
+    assert error.value.payload["conflict_code"] == "report_card_superseded"
+    lookup.assert_awaited_once_with(args[0], actor.tenant_id, card.id, lock=True)
+
+
+@pytest.mark.asyncio
+async def test_missing_report_still_returns_not_found(monkeypatch):
+    actor = SimpleNamespace(id=uuid4(), tenant_id=uuid4())
+    monkeypatch.setattr(ReportCardService, "_lock_academic_evidence", AsyncMock())
+    monkeypatch.setattr(ReportCardRepository, "get_by_id", AsyncMock(return_value=None))
+
+    with pytest.raises(NotFoundException) as error:
+        await ReportCardService.regenerate(AsyncMock(), actor, uuid4())
+
+    assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_existing_revision_draft_returns_conflict(monkeypatch):
+    actor = SimpleNamespace(id=uuid4(), tenant_id=uuid4())
+    card = SimpleNamespace(
+        id=uuid4(),
+        student_id=uuid4(),
+        academic_session_id=uuid4(),
+        academic_term_id=uuid4(),
+        status=ReportCardStatus.PUBLISHED,
+        superseded_at=None,
+        is_outdated=True,
+    )
+    monkeypatch.setattr(ReportCardService, "_lock_academic_evidence", AsyncMock())
+    monkeypatch.setattr(ReportCardRepository, "get_by_id", AsyncMock(return_value=card))
+    monkeypatch.setattr(
+        StudentRepository, "get_student_by_id", AsyncMock(return_value=SimpleNamespace())
+    )
+    monkeypatch.setattr(
+        ReportCardRepository,
+        "get_current_draft",
+        AsyncMock(return_value=SimpleNamespace(id=uuid4())),
+    )
+    create = AsyncMock()
+    monkeypatch.setattr(ReportCardService, "_create_card_from_results", create)
+
+    with pytest.raises(ConflictException, match="replacement draft already exists") as error:
+        await ReportCardService.regenerate(AsyncMock(), actor, card.id)
+
+    assert error.value.payload["conflict_code"] == "report_card_revision_exists"
+    create.assert_not_awaited()

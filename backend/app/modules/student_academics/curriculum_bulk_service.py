@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import ConflictException, NotFoundException
 from app.modules.student_academics.curriculum_models import (
     CurriculumSubject,
@@ -106,7 +107,7 @@ async def add_curriculum_subjects(
             )
 
             await reconcile_current_curriculum_change(db, tenant_id=tenant_id, level_id=level_id)
-        await db.commit()
+        await commit_with_cache_events(db)
     except IntegrityError as exc:
         await db.rollback()
         raise ConflictException(

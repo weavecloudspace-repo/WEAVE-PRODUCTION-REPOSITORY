@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.student_academics.assessment_repository import AssessmentRepository
 from app.modules.student_academics.assessment_schemas import (
@@ -72,7 +73,7 @@ class AssessmentService:
                         **item.model_dump(),
                     )
                 )
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(
@@ -102,7 +103,7 @@ class AssessmentService:
         scheme = await AssessmentService._draft(db, tenant_id, scheme_id)
         scheme.name = payload.name
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException("Assessment scheme names must be unique.") from exc
@@ -123,7 +124,7 @@ class AssessmentService:
             )
         )
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(
@@ -151,7 +152,7 @@ class AssessmentService:
         for field, value in changes.items():
             setattr(component, field, value)
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException("Component names must be unique in the scheme.") from exc
@@ -167,7 +168,7 @@ class AssessmentService:
             raise NotFoundException("Assessment component not found.")
         await db.delete(component)
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException("The component is referenced and cannot be removed.") from exc
@@ -194,7 +195,7 @@ class AssessmentService:
             await db.flush()
             for index, component_id in enumerate(payload.component_ids):
                 by_id[component_id].position = index
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(
@@ -227,7 +228,7 @@ class AssessmentService:
         scheme.status = AssessmentSchemeStatus.ACTIVE
         scheme.activated_at = datetime.now(timezone.utc)
         try:
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(

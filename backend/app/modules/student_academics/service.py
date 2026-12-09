@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -59,6 +60,7 @@ from app.modules.student_academics.repository import (
     StudentAcademicRepository,
     result_display_name,
 )
+from app.modules.student_academics.result_version import require_expected_result_version
 from app.modules.student_academics.schemas import (
     AcademicSessionCreate,
     AcademicSessionDependencyPreview,
@@ -602,7 +604,7 @@ class StudentAcademicService:
             new_status=row.status.value,
             acting_admin_id=acting_admin_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return row
 
     @staticmethod
@@ -650,7 +652,7 @@ class StudentAcademicService:
         for field, value in update_data.items():
             setattr(row, field, value)
         row = await StudentAcademicRepository.save_academic_session(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         return row
 
     @staticmethod
@@ -696,7 +698,7 @@ class StudentAcademicService:
             acting_admin_id=acting_admin_id,
         )
         await StudentAcademicRepository.delete_academic_session(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
     @staticmethod
@@ -752,7 +754,7 @@ class StudentAcademicService:
             new_status=term.status.value,
             acting_admin_id=acting_admin_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         from app.modules.subscriptions.cache import invalidate_tenant_subscription_cache
 
         await invalidate_tenant_subscription_cache(tenant_id)
@@ -796,7 +798,7 @@ class StudentAcademicService:
         for field, value in update_data.items():
             setattr(term, field, value)
         term = await StudentAcademicRepository.save_academic_term(db, term)
-        await db.commit()
+        await commit_with_cache_events(db)
         return term
 
     @staticmethod
@@ -903,7 +905,7 @@ class StudentAcademicService:
             raise ConflictException(
                 "Another academic term is currently open. Close it first."
             ) from exc
-        await db.commit()
+        await commit_with_cache_events(db)
         from app.modules.subscriptions.cache import invalidate_tenant_subscription_cache
 
         await invalidate_tenant_subscription_cache(tenant_id)
@@ -941,7 +943,7 @@ class StudentAcademicService:
             new_status=term.status.value,
             acting_admin_id=admin_id,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return term
 
     @staticmethod
@@ -990,7 +992,7 @@ class StudentAcademicService:
             acting_admin_id=admin_id,
         )
         await TermPlanEntitlementService.close_for_term(db, tenant_id, term.id)
-        await db.commit()
+        await commit_with_cache_events(db)
         from app.modules.subscriptions.cache import invalidate_tenant_subscription_cache
 
         await invalidate_tenant_subscription_cache(tenant_id)
@@ -1031,7 +1033,7 @@ class StudentAcademicService:
             acting_admin_id=admin_id,
             reason=reason,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return term
 
     @staticmethod
@@ -1113,7 +1115,7 @@ class StudentAcademicService:
             acting_admin_id=acting_admin_id,
         )
         await StudentAcademicRepository.delete_academic_term(db, term)
-        await db.commit()
+        await commit_with_cache_events(db)
         return response
 
     # ------------------------------------------------------------------
@@ -1154,7 +1156,7 @@ class StudentAcademicService:
         row = await StudentAcademicRepository.create_grading_scale(
             db, GradingScale(tenant_id=tenant_id, **payload.model_dump())
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return row
 
@@ -1184,7 +1186,7 @@ class StudentAcademicService:
         for field, value in update_data.items():
             setattr(row, field, value)
         row = await StudentAcademicRepository.save_grading_scale(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return row
 
@@ -1207,7 +1209,7 @@ class StudentAcademicService:
         )
         row.is_active = True
         row = await StudentAcademicRepository.save_grading_scale(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return row
 
@@ -1223,7 +1225,7 @@ class StudentAcademicService:
             return row
         row.is_active = False
         row = await StudentAcademicRepository.save_grading_scale(db, row)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(row)
         return row
 
@@ -1759,7 +1761,7 @@ class StudentAcademicService:
         )
         await db.flush()
         if commit:
-            await db.commit()
+            await commit_with_cache_events(db)
         return await StudentAcademicService._build_teacher_assignment_response(db, assignment)
 
     @staticmethod
@@ -1788,7 +1790,7 @@ class StudentAcademicService:
                     commit=False,
                 )
                 assignment_ids.append(response.id)
-            await db.commit()
+            await commit_with_cache_events(db)
         except Exception:
             await db.rollback()
             raise
@@ -1957,7 +1959,7 @@ class StudentAcademicService:
             acting_admin_id=acting_admin_id,
             reason=payload.reason,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return await StudentAcademicService._build_teacher_assignment_response(db, assignment)
 
     @staticmethod
@@ -2070,7 +2072,7 @@ class StudentAcademicService:
                 acting_admin_id=acting_admin_id,
                 reason=payload.reason,
             )
-            await db.commit()
+            await commit_with_cache_events(db)
             return await StudentAcademicService._build_teacher_assignment_response(db, current)
         await StudentAcademicService._ensure_backdated_assignment_change_safe(
             db,
@@ -2136,7 +2138,7 @@ class StudentAcademicService:
             acting_admin_id=acting_admin_id,
             reason=payload.reason,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return await StudentAcademicService._build_teacher_assignment_response(db, replacement)
 
     @staticmethod
@@ -2278,7 +2280,7 @@ class StudentAcademicService:
             predecessor.teacher_membership_id = payload.teacher_membership_id
             predecessor.effective_to = assignment.effective_to
             predecessor = await StudentAcademicRepository.save_teacher_assignment(db, predecessor)
-            await db.commit()
+            await commit_with_cache_events(db)
             return await StudentAcademicService._build_teacher_assignment_response(db, predecessor)
 
         proposed_end = assignment.effective_to
@@ -2327,7 +2329,7 @@ class StudentAcademicService:
             acting_admin_id=acting_admin_id,
             reason=payload.reason,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         return await StudentAcademicService._build_teacher_assignment_response(db, assignment)
 
     @staticmethod
@@ -2398,7 +2400,7 @@ class StudentAcademicService:
             if predecessor is not None and predecessor.effective_to >= date.today():
                 predecessor.effective_to = None
                 await StudentAcademicRepository.save_teacher_assignment(db, predecessor)
-            await db.commit()
+            await commit_with_cache_events(db)
         except IntegrityError as exc:
             await db.rollback()
             raise ConflictException(
@@ -2766,6 +2768,7 @@ class StudentAcademicService:
             term.id,
             lock=True,
         )
+        require_expected_result_version(payload, existing)
         if (
             existing is not None
             and existing.status not in StudentAcademicService._RESULT_EDITABLE_STATUSES
@@ -2958,7 +2961,7 @@ class StudentAcademicService:
             acting_admin_id=actor.id if isinstance(actor, TenantAdmin) else None,
             metadata={"hybrid_cbt_corrections": corrections} if corrections else None,
         )
-        await db.commit()
+        await commit_with_cache_events(db)
         from app.modules.realtime.publisher import RealtimePublisher
 
         RealtimePublisher.defer_to_actor(

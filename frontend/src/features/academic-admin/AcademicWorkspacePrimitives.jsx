@@ -1,3 +1,4 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -430,6 +431,8 @@ export function RecordList({
   listClassName,
   showInspector = true,
   loading = false,
+  updating = false,
+  updateLabel = "Updating records…",
   error = "",
   onRetry,
   recordLabel = "Record",
@@ -473,7 +476,7 @@ export function RecordList({
       {!hideSearch ? (
         <div className="mb-3 flex items-end gap-3">
           <Input label={`Search ${title}`} value={effectiveQuery} onChange={(event) => serverSearch ? onSearchChange(event.target.value) : setQuery(event.target.value)} />
-          <span className="shrink-0 pb-3 text-xs text-text-muted" role="status">{items.length} of {records.length}</span>
+          <span className="shrink-0 pb-3 text-xs text-text-muted" role="status">{!updating ? `${items.length} of ${records.length}` : ""}</span>
         </div>
       ) : null}
       {error ? (
@@ -481,9 +484,11 @@ export function RecordList({
           <p>{error}</p>
           {onRetry ? <Button type="button" variant="outline" onClick={onRetry}>Retry loading</Button> : null}
         </div>
-      ) : loading ? <p role="status" className="text-sm text-text-muted">Loading records…</p> : items.length === 0 ? (
-        <EmptyState icon={emptyIcon} title={emptyTitle} description={emptyDescription} />
-      ) : (
+      ) : loading ? <p role="status" className="text-sm text-text-muted">Loading records…</p> : (
+        <FilterListFeedback updating={updating} label={updateLabel}>
+        {items.length === 0 ? (!updating ? (
+          <EmptyState icon={emptyIcon} title={emptyTitle} description={emptyDescription} />
+        ) : null) : (
         <div
           className={cn(
             "grid gap-4",
@@ -510,7 +515,7 @@ export function RecordList({
                   {items.map((item) => {
                     const status = renderStatus?.(item);
                     const showEdit =
-                      showDefaultEditAction &&
+                      !updating && showDefaultEditAction &&
                       Boolean(onEdit) &&
                       (canEdit ? canEdit(item) : true);
                     const selected = String(item.id) === String(selectedItem?.id);
@@ -546,7 +551,7 @@ export function RecordList({
                         </td>
                         <td className="px-4 py-3 align-top">
                           <div className="flex flex-wrap justify-end gap-2">
-                            {renderActions ? renderActions(item) : null}
+                            {!updating && renderActions ? renderActions(item) : null}
                             {showEdit ? (
                               <Button
                                 type="button"
@@ -602,7 +607,7 @@ export function RecordList({
                     ) : null}
                     {showEdit || renderActions ? (
                       <div className="mt-auto flex flex-wrap gap-2 pt-4">
-                        {renderActions ? renderActions(item) : null}
+                        {!updating && renderActions ? renderActions(item) : null}
                         {showEdit ? (
                           <Button
                             type="button"
@@ -624,7 +629,7 @@ export function RecordList({
           {showInspector && selectedItem ? (
             <aside className="hidden min-w-0 xl:block xl:sticky xl:top-4 xl:self-start">
               {renderInspector ? (
-                renderInspector(selectedItem)
+                renderInspector(selectedItem, updating)
               ) : (
                 <DefaultRecordInspector
                   item={selectedItem}
@@ -632,8 +637,8 @@ export function RecordList({
                   renderMeta={renderMeta}
                   renderDescription={renderDescription}
                   renderStatus={renderStatus}
-                  renderActions={renderActions}
-                  onEdit={onEdit}
+                  renderActions={updating ? undefined : renderActions}
+                  onEdit={updating ? undefined : onEdit}
                   canEdit={canEdit}
                   showDefaultEditAction={showDefaultEditAction}
                 />
@@ -641,6 +646,8 @@ export function RecordList({
             </aside>
           ) : null}
         </div>
+        )}
+        </FilterListFeedback>
       )}
     </WorkspacePanel>
   );

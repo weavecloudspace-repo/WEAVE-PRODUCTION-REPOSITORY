@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.events import commit_with_cache_events
 from app.core.exceptions import (
     BadRequestException,
     ForbiddenException,
@@ -51,7 +52,7 @@ class TeacherPatchService:
         for field, value in update_data.items():
             setattr(account, field, value)
         await TeacherAccountRepository.save(db, account)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(account)
         return TeacherAccountResponse.model_validate(account)
 
@@ -96,6 +97,6 @@ class TeacherPatchService:
         for field, value in update_data.items():
             setattr(membership, field, value)
         await TeacherMembershipRepository.save(db, membership)
-        await db.commit()
+        await commit_with_cache_events(db)
         await db.refresh(membership)
         return TeacherMembershipResponse.model_validate(membership)

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.report_cards.comment_models import (
     CommentTemplateOwnerType,
@@ -89,6 +89,7 @@ class TeacherCommentWrite(InputBase):
     academic_term_id: uuid.UUID
     comment_text: str = Field(min_length=1, max_length=2000)
     source_template_id: uuid.UUID | None = None
+    expected_updated_at: AwareDatetime | None = None
 
 
 class TeacherCommentResponse(OutputBase):

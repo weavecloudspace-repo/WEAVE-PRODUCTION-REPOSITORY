@@ -16,6 +16,7 @@ from app.config.database import AsyncSessionLocal, engine  # noqa: E402
 from app.config.logging import get_logger  # noqa: E402
 from app.config.sentry import flush_sentry, initialize_sentry  # noqa: E402
 from app.config.settings import settings  # noqa: E402
+from app.core.cache.redis import close_redis, connect_redis  # noqa: E402
 from app.core.queue.sentry import capture_worker_exceptions  # noqa: E402
 from app.core.queue.arq import HEAVY_QUEUE_NAME, get_arq_redis_settings  # noqa: E402
 from app.modules.cbt.results.rollback_worker import (
@@ -356,25 +357,29 @@ async def poll_tma_draft_media_cleanup(ctx: dict[str, Any]) -> dict[str, int]:
 
 
 async def startup(ctx: dict[str, Any]) -> None:
-    """Initialize optional monitoring for this worker process."""
+    """Initialize monitoring and the shared Redis client for committed writes."""
 
     _ = ctx
 
     initialize_sentry(
         service="worker-heavy",
     )
+    await connect_redis()
     logger.info("Heavy worker started with %d execution slots.", settings.HEAVY_WORKER_MAX_JOBS)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
-    """Dispose the worker's database and monitoring resources."""
+    """Dispose the worker's Redis, database and monitoring resources."""
 
     _ = ctx
 
     try:
-        await engine.dispose()
+        await close_redis()
     finally:
-        await flush_sentry()
+        try:
+            await engine.dispose()
+        finally:
+            await flush_sentry()
 
 
 class WorkerSettings:

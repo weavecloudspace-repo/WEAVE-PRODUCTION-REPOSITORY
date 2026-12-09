@@ -12,6 +12,7 @@ export default function ReportCardActionMenu({
   studentLabel,
   status,
   outdated,
+  superseded,
   hasRevisionDraft,
   busy,
   onPreview,
@@ -24,7 +25,7 @@ export default function ReportCardActionMenu({
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
   const focusLast = useRef(false);
-  const options = reportCardActionOptions(status, { outdated, hasRevisionDraft, busy });
+  const options = reportCardActionOptions(status, { outdated, superseded, hasRevisionDraft, busy });
   const callbacks = { preview: onPreview, editComment: onEditComment, publish: onPublish, revise: onRevise };
 
   useEffect(() => {
@@ -115,7 +116,7 @@ export default function ReportCardActionMenu({
             </button>
           );
         })}
-        {status === "published" && hasRevisionDraft ? (
+        {status === "published" && !superseded && hasRevisionDraft ? (
           <p role="presentation" className="border-t border-border/60 px-3 py-2 text-xs font-semibold text-text-muted">
             Revision draft exists
           </p>

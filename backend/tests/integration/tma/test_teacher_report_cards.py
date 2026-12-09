@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -7,8 +8,10 @@ import pytest
 from fastapi import Response
 
 from app.core.exceptions import NotFoundException
+from app.modules.academic_sync import cache
 from app.modules.report_cards import teacher_router
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
+from app.modules.report_cards.repository import ReportCardRepository
 
 
 async def make_card(world, room, *, version=1, status=ReportCardStatus.PUBLISHED, superseded=False):
@@ -111,3 +114,73 @@ async def test_teacher_report_card_scope_and_pagination(tma_world):
 
 def test_teacher_report_card_router_is_read_only():
     assert {method for route in teacher_router.router.routes for method in route.methods} == {"GET"}
+
+
+@pytest.mark.asyncio
+async def test_warm_teacher_detail_still_checks_current_class_assignment(tma_world, monkeypatch):
+    world = tma_world
+    teacher = world.teachers[0]
+    world.rooms[0].teacher_membership_id = teacher.id
+    card = await make_card(world, 0)
+    payloads = {}
+
+    async def get_cache(key):
+        return deepcopy(payloads.get(key))
+
+    async def set_cache(key, value, ttl):
+        assert ttl == 300
+        payloads[key] = deepcopy(value)
+
+    async def read_generations(*_):
+        return ("generation",)
+
+    monkeypatch.setattr(cache, "read_generations", read_generations)
+    monkeypatch.setattr(cache, "get_redis", object)
+    monkeypatch.setattr(cache.CacheManager, "get_json", get_cache)
+    monkeypatch.setattr(cache.CacheManager, "set_json", set_cache)
+    for _ in range(2):
+        response = Response()
+        detail = await teacher_router.get_teacher_report_card(card.id, world.db, teacher, response)
+        assert detail.id == card.id
+        assert response.headers["Cache-Control"] == "no-store"
+    assert list(payloads.values()) == [{"lines": []}]
+
+    world.rooms[0].teacher_membership_id = world.teachers[1].id
+    await world.db.flush()
+    with pytest.raises(NotFoundException):
+        await teacher_router.get_teacher_report_card(card.id, world.db, teacher, Response())
+
+
+@pytest.mark.asyncio
+async def test_admin_record_state_filters_distinguish_current_outdated_and_superseded(tma_world):
+    world = tma_world
+    current = await make_card(world, 0)
+    outdated = await make_card(world, 0)
+    outdated.is_outdated = True
+    superseded = await make_card(world, 0, superseded=True)
+    archived = await make_card(world, 0, status=ReportCardStatus.ARCHIVED, superseded=True)
+    draft = await make_card(world, 0, status=ReportCardStatus.DRAFT)
+    await make_card(world, 1)
+    await world.db.flush()
+
+    scope = {
+        "class_id": world.rooms[0].id,
+        "academic_session_id": world.session.id,
+        "academic_term_id": world.term.id,
+    }
+    for state, expected in (
+        ("current", {current.id, draft.id}),
+        ("outdated", {outdated.id}),
+        ("superseded", {superseded.id, archived.id}),
+    ):
+        rows, total = await ReportCardRepository.list_cards(
+            world.db, world.tenant.id, record_state=state, **scope
+        )
+        assert {row.id for row in rows} == expected
+        assert total == len(expected)
+        page, page_total = await ReportCardRepository.list_cards(
+            world.db, world.tenant.id, record_state=state, limit=1, **scope
+        )
+        assert len(page) == 1
+        assert page[0].id in expected
+        assert page_total == len(expected)

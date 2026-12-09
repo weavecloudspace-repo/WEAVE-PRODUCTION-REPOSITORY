@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
+import { restoreSelection } from "../../utils/workspaceFilters";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   CheckSquare,
@@ -59,7 +61,9 @@ const rosterTabs = [
 ];
 
 function StudentsPage() {
-  const [activeTab, setActiveTab] = useState("subject");
+  const { saved, remember } = useWorkspaceFilters("teacher-students");
+  const initialFilters = useRef(saved);
+  const [activeTab, setActiveTab] = useState(saved.activeTab === "class" ? "class" : "subject");
   const [classTeacherClasses, setClassTeacherClasses] = useState([]);
   const [subjectAssignments, setSubjectAssignments] = useState([]);
   const [selectedClassId, setSelectedClassId] = useState("");
@@ -86,9 +90,13 @@ function StudentsPage() {
         const assignments = assignmentResponse?.items || [];
         setClassTeacherClasses(classes);
         setSubjectAssignments(assignments);
-        setSelectedClassId(classes[0]?.id || "");
-        setSelectedSubjectId(assignments[0]?.subject_id || "");
-        setSelectedAssignmentId(assignments[0]?.id || "");
+        const initial = initialFilters.current;
+        const subjectId = restoreSelection(assignments, initial.subjectId, (item) => item.subject_id);
+        const scopedAssignments = assignments.filter((item) => item.subject_id === subjectId);
+        setSelectedClassId(restoreSelection(classes, initial.classId) || "");
+        setSelectedSubjectId(subjectId || "");
+        setSelectedAssignmentId(restoreSelection(scopedAssignments, initial.assignmentId) || "");
+        if (!classes.length) setActiveTab("subject");
       } catch (err) {
         if (mounted)
           setError(getErrorMessage(err, "Could not load teacher rosters."));
@@ -250,7 +258,7 @@ function StudentsPage() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => { setActiveTab(tab.id); remember({ activeTab: tab.id }); }}
                   className={cn(
                     "relative z-10 flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition sm:text-sm",
                     isActive
@@ -283,7 +291,12 @@ function StudentsPage() {
                   <SelectField
                     label="Subject"
                     value={selectedSubjectId}
-                    onChange={setSelectedSubjectId}
+                    onChange={(id) => {
+                      setSelectedSubjectId(id);
+                      const assignmentId = subjectAssignments.find((item) => item.subject_id === id)?.id || "";
+                      setSelectedAssignmentId(assignmentId);
+                      remember({ subjectId: id, assignmentId });
+                    }}
                   >
                     {subjectOptions.map((subject) => (
                       <option key={subject.id} value={subject.id}>
@@ -294,7 +307,7 @@ function StudentsPage() {
                   <SelectField
                     label="Class for that subject"
                     value={selectedAssignmentId}
-                    onChange={setSelectedAssignmentId}
+                    onChange={(id) => { setSelectedAssignmentId(id); remember({ subjectId: selectedSubjectId, assignmentId: id }); }}
                   >
                     {filteredAssignments.map((assignment) => (
                       <option key={assignment.id} value={assignment.id}>
@@ -330,7 +343,7 @@ function StudentsPage() {
                   <SelectField
                     label="Class you oversee"
                     value={selectedClassId}
-                    onChange={setSelectedClassId}
+                    onChange={(id) => { setSelectedClassId(id); remember({ classId: id }); }}
                   >
                     {classTeacherClasses.map((item) => (
                       <option key={item.id} value={item.id}>
