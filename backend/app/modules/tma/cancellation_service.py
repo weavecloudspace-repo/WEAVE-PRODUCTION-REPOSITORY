@@ -388,6 +388,7 @@ class TMACancellationService:
         )
         complete_results = []
         for result in results.values():
+            result.updated_at = now  # Reversing a zero can leave the parent total unchanged.
             components = components_by_result.get(result.id, [])
             result.total_score = sum(
                 (row.score for _, row in components if row is not None), Decimal("0")

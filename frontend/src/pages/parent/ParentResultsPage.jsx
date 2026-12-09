@@ -1,3 +1,4 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { averageResultMaximum, formatScoreWithMaximum } from "../../utils/scoreDisplay.js";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { useEffect, useMemo, useState } from "react";
@@ -194,7 +195,7 @@ function ParentResultsPage() {
             </div>
 
             {isLoadingResults ? (
-              <LoadingState label="Loading subject results..." />
+              <FilterListFeedback updating label="Updating subject results…" />
             ) : childResults.length === 0 ? (
               <EmptyState
                 icon={FileText}

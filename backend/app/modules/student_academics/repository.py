@@ -32,6 +32,7 @@ from app.modules.student_academics.models import (
 from app.modules.students.models import Student, StudentEnrollment
 from app.modules.subjects.models import Subject
 from app.modules.teachers.models import TeacherAccount, TeacherMembership
+from app.shared.mixins import utc_now
 from app.shared.score_ranges import score_range_match_expression
 
 FINALIZED_RESULT_STATUSES = (AcademicResultStatus.LOCKED,)
@@ -594,6 +595,8 @@ class StudentAcademicRepository:
     # ------------------------------------------------------------------
     @staticmethod
     async def upsert_result(db: AsyncSession, result: StudentSubjectResult) -> StudentSubjectResult:
+        # Child score changes can leave the total and other parent fields unchanged.
+        result.updated_at = utc_now()
         return await StudentAcademicRepository._save(db, result)
 
     @staticmethod
@@ -609,6 +612,9 @@ class StudentAcademicRepository:
         if not results:
             return []
 
+        version = utc_now()
+        for result in results:
+            result.updated_at = version
         db.add_all(results)
         await db.flush()
         return results
@@ -920,7 +926,7 @@ class StudentAcademicRepository:
             StudentSubjectResult.academic_term_id == academic_term_id,
         )
         if lock:
-            query = query.with_for_update()
+            query = query.with_for_update().execution_options(populate_existing=True)
         return (await db.execute(query)).scalar_one_or_none()
 
     @staticmethod

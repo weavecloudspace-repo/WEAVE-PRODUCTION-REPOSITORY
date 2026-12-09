@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { getErrorMessage } from "../../services/api";
 import { reportCardService } from "../../services/reportCardService";
@@ -14,10 +15,21 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
   const childId = role === "parent" ? params.get("preview_child") : null;
   const requestKey = cardId ? JSON.stringify([role, cardId, childId]) : "";
   const [result, setResult] = useState(null);
+  const requestRef = useRef(null);
+
+  const scopedCard = result?.key === requestKey ? result.card : null;
+  const refreshVersion = useAcademicRefreshVersion({
+    enabled: Boolean(cardId && ["admin", "teacher"].includes(role)),
+    domains: ["report_cards"],
+    classId: scopedCard?.class_id,
+    termId: scopedCard?.academic_term_id,
+    studentId: scopedCard?.student_id,
+  });
 
   useEffect(() => {
     if (!cardId || (role === "parent" && !childId)) return undefined;
     const controller = new AbortController();
+    requestRef.current = controller;
     const options = { signal: controller.signal };
     const loaders = {
       admin: () => reportCardService.getAdminReportCard(cardId, options),
@@ -40,7 +52,7 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
       }
     });
     return () => controller.abort();
-  }, [cardId, childId, requestKey, role]);
+  }, [cardId, childId, requestKey, role, refreshVersion]);
 
   const current = result?.key === requestKey ? result : null;
   const missingChild = Boolean(cardId && role === "parent" && !childId);
@@ -60,7 +72,10 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
     }
   };
   const updateCard = (card) => {
-    if (card?.id === cardId) setResult({ key: requestKey, card });
+    if (card?.id === cardId) {
+      requestRef.current?.abort();
+      setResult({ key: requestKey, card });
+    }
   };
 
   return {

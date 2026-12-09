@@ -15,7 +15,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.redis import get_redis
 from app.core.exceptions import ConflictException, NotFoundException
+from app.modules.academic_sync.epochs import read_epochs
 from app.modules.classes.models import ClassRoom
 from app.modules.report_cards.cache import ReportReadinessCache
 from app.modules.report_cards.comment_models import (
@@ -374,6 +376,13 @@ async def _teacher_statuses(
     return statuses, override_authors
 
 
+async def capture_readiness_generation(db: AsyncSession, tenant_id: uuid.UUID) -> str | None:
+    if get_redis() is None:
+        return None
+    (generation,) = await read_epochs(db, tenant_id, ("readiness",))
+    return generation
+
+
 async def resolve_result_readiness_batch(
     db: AsyncSession,
     *,
@@ -384,6 +393,7 @@ async def resolve_result_readiness_batch(
     enrollments: dict[uuid.UUID, StudentEnrollment],
     use_cache: bool = True,
     skip_unresolvable: bool = False,
+    cache_generation: str | None = None,
 ) -> dict[uuid.UUID, StudentResultReadiness]:
     """Share readiness derivation and existing Redis keys across overview and teacher reads."""
     if not student_ids:
@@ -393,8 +403,11 @@ async def resolve_result_readiness_batch(
         "academic_session_id": academic_session_id,
         "academic_term_id": academic_term_id,
     }
+    generation_arg = {"generation": cache_generation} if cache_generation is not None else {}
     cached = (
-        await ReportReadinessCache.get_many(student_ids=student_ids, **cache_context)
+        await ReportReadinessCache.get_many(
+            student_ids=student_ids, **cache_context, **generation_arg
+        )
         if use_cache
         else {}
     )
@@ -417,6 +430,7 @@ async def resolve_result_readiness_batch(
         await ReportReadinessCache.set_many(
             {key: ReportReadinessService.snapshot_payload(value) for key, value in cold.items()},
             **cache_context,
+            **generation_arg,
         )
     snapshots.update(cold)
     return snapshots
@@ -435,6 +449,7 @@ class ReportOverviewBatch:
         if not student_ids:
             return {}
         tenant_id = actor.tenant_id
+        generation = await capture_readiness_generation(db, tenant_id)
         enrollments = await _enrollments(db, tenant_id, student_ids, academic_session_id)
         snapshots = await resolve_result_readiness_batch(
             db,
@@ -443,6 +458,7 @@ class ReportOverviewBatch:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
             enrollments=enrollments,
+            cache_generation=generation,
         )
         statuses, override_authors = await _teacher_statuses(
             db, tenant_id, academic_session_id, academic_term_id, snapshots, enrollments

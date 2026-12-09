@@ -48,17 +48,20 @@ export function hasUnsavedResultScores(studentId, components, drafts, result = n
 }
 
 export function buildManualScores(studentId, components, drafts, result = null) {
-  return editableResultComponents(components, result).map((component) => {
-    const raw = drafts[`${studentId}:${component.id}`];
-    const score = raw === "" || raw == null ? null : Number(raw);
+  return editableResultComponents(components, result).flatMap((component) => {
     const part = (result?.components || []).find((item) => item.assessment_component_id === component.id);
+    const key = `${studentId}:${component.id}`;
+    if (!Object.hasOwn(drafts, key)) return [];
+    const score = normalizedScore(drafts[key]);
+    const stored = normalizedScore(component.is_hybrid ? part?.theory_score : part?.score);
+    if (part && score === stored) return [];
     const maximum = component.is_hybrid ? Number(part.theory_maximum_score) : Number(component.maximum_score);
     if (score !== null && (!Number.isFinite(score) || score < 0 || score > maximum)) {
       throw new Error(`${component.name} must be between 0 and ${component.is_hybrid ? maximum : component.maximum_score}.`);
     }
     return component.is_hybrid
-      ? { assessment_component_id: component.id, theory_score: score }
-      : { assessment_component_id: component.id, score };
+      ? [{ assessment_component_id: component.id, theory_score: score }]
+      : [{ assessment_component_id: component.id, score }];
   });
 }
 
@@ -79,4 +82,20 @@ export function resultReadiness(components, result) {
     examRequired: exam.length,
     ready: components.length > 0 && manualEntered === manual.length && examEntered === exam.length,
   };
+}
+
+export function scoreFieldState(component, result) {
+  const part = result?.components?.find((item) => item.assessment_component_id === component.id);
+  const editable = editableResultComponents([component], result).length > 0;
+  return {
+    score: normalizedScore(component.is_hybrid ? part?.theory_score : part?.score),
+    editable,
+    maximum: Number(component.is_hybrid && part ? part.theory_maximum_score : component.maximum_score),
+  };
+}
+
+export function scoreDraftConflict(base, component, result) {
+  if (!base) return false;
+  const latest = scoreFieldState(component, result);
+  return !latest.editable || base.score !== latest.score || base.maximum !== latest.maximum;
 }

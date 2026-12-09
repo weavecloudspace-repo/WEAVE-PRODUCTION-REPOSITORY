@@ -61,6 +61,7 @@ class ReportReadinessCache:
         student_id: UUID,
         academic_session_id: UUID,
         academic_term_id: UUID,
+        generation: str | None = None,
     ) -> dict[str, Any] | None:
         redis = get_redis()
         if redis is None:
@@ -71,6 +72,8 @@ class ReportReadinessCache:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
+        if generation is not None:
+            key = f"{key}:{generation}"
         try:
             raw = await redis.get(key)
             if not raw:
@@ -89,6 +92,7 @@ class ReportReadinessCache:
         student_id: UUID,
         academic_session_id: UUID,
         academic_term_id: UUID,
+        generation: str | None = None,
     ) -> None:
         redis = get_redis()
         if redis is None:
@@ -99,6 +103,8 @@ class ReportReadinessCache:
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
+        if generation is not None:
+            key = f"{key}:{generation}"
         try:
             await redis.set(
                 key,
@@ -115,6 +121,7 @@ class ReportReadinessCache:
         student_ids: set[UUID],
         academic_session_id: UUID,
         academic_term_id: UUID,
+        generation: str | None = None,
     ) -> dict[UUID, dict[str, Any]]:
         redis = get_redis()
         if redis is None or not student_ids:
@@ -129,6 +136,8 @@ class ReportReadinessCache:
             )
             for student_id in ids
         ]
+        if generation is not None:
+            keys = [f"{key}:{generation}" for key in keys]
         try:
             values = await redis.mget(keys)
         except Exception:
@@ -153,6 +162,7 @@ class ReportReadinessCache:
         tenant_id: UUID,
         academic_session_id: UUID,
         academic_term_id: UUID,
+        generation: str | None = None,
     ) -> None:
         redis = get_redis()
         if redis is None or not payloads:
@@ -166,6 +176,8 @@ class ReportReadinessCache:
                         academic_session_id=academic_session_id,
                         academic_term_id=academic_term_id,
                     )
+                    if generation is not None:
+                        key = f"{key}:{generation}"
                     pipeline.set(
                         key,
                         json.dumps(payload, separators=(",", ":"), sort_keys=True),

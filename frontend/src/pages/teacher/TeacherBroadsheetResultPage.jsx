@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import Modal from "../../components/ui/Modal";
@@ -21,17 +22,23 @@ function BroadsheetResultContent({ role, studentId, classId, sessionId, termId, 
   const result = loaded?.key === requestKey ? loaded.value : null;
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const previousKey = useRef(null);
+  const version = useAcademicRefreshVersion({ enabled: Boolean(studentId && classId && termId), domains: ["broadsheet", "results"], classId: role === "admin" ? undefined : classId, termId, studentId });
 
   useEffect(() => {
-    setLoaded(null);
-    setError("");
+    const changed = previousKey.current !== requestKey;
+    previousKey.current = requestKey;
+    if (changed) {
+      setLoaded(null);
+      setError("");
+    }
     if (!studentId || !classId || !sessionId || !termId) {
       setError("Select a class, session, and term on the broadsheet to view a student’s result.");
       setLoading(false);
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
+    if (changed) setLoading(true);
     const load = role === "admin"
       ? reportCommentService.getAdminBroadsheetStudent
       : reportCommentService.getTeacherBroadsheetStudent;
@@ -41,7 +48,7 @@ function BroadsheetResultContent({ role, studentId, classId, sessionId, termId, 
       { signal: controller.signal },
     )
       .then((response) => {
-        if (!controller.signal.aborted) setLoaded({ key: requestKey, value: response });
+        if (!controller.signal.aborted) { setLoaded({ key: requestKey, value: response }); setError(""); }
       })
       .catch((requestError) => {
         if (!controller.signal.aborted) {
@@ -52,7 +59,7 @@ function BroadsheetResultContent({ role, studentId, classId, sessionId, termId, 
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [role, studentId, classId, sessionId, termId, requestKey]);
+  }, [role, studentId, classId, sessionId, termId, requestKey, version]);
 
   return (
       <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5">

@@ -34,6 +34,7 @@ from app.modules.student_academics.models import (
     StudentSubjectResult,
 )
 from app.modules.student_academics.repository import StudentAcademicRepository
+from app.modules.student_academics.result_version import require_expected_result_version
 from app.modules.student_academics.schemas import (
     StudentSubjectResultResponse,
     StudentSubjectResultUpsert,
@@ -153,6 +154,22 @@ class TeacherResultService:
         scheme = await AssessmentRepository.get_active_scheme(db, tenant_id)
         if scheme is None or scheme.status != AssessmentSchemeStatus.ACTIVE:
             raise ConflictException("An active assessment scheme is required before score entry.")
+
+        try:
+            require_expected_result_version(payload, existing)
+        except ConflictException as exc:
+            # A current teacher can edit an inherited draft in the exact same
+            # class/student enrollment. Give only that authorized editor a fresh
+            # baseline; the ordinary historical list remains teacher-scoped.
+            if (
+                existing is not None
+                and existing.class_id == assignment.class_id
+                and existing.student_enrollment_id == enrollment.id
+                and existing.assessment_scheme_id == scheme.id
+            ):
+                snapshot = await StudentAcademicService._build_result_response(db, existing)
+                exc.payload["current_result"] = snapshot.model_dump(mode="json")
+            raise
 
         components = await AssessmentRepository.list_components(db, tenant_id, scheme.id)
         if not components or sum(

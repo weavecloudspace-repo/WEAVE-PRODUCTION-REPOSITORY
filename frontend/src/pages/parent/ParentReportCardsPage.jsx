@@ -1,3 +1,4 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useEffect, useMemo, useState } from "react";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { FileText } from "lucide-react";
@@ -135,7 +136,7 @@ function ParentReportCardsPage() {
       )}
 
       {selectedChildRecord && isLoadingCards && (
-        <LoadingState label="Loading report cards..." />
+        <FilterListFeedback updating label="Updating report cards…" />
       )}
 
       {selectedChildRecord && !isLoadingCards && reportCards.length > 0 && (

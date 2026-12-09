@@ -1,6 +1,7 @@
 """Central registry for SQLAlchemy ORM models and canonical pre-launch contracts."""
 
 import app.tenant_management.models
+import app.modules.academic_sync.epochs
 import app.modules.communications.models
 import app.modules.attendance.models
 import app.modules.auth.models

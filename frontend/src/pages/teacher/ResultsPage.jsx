@@ -1,5 +1,7 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
+import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { LockKeyhole, Save, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import Badge from "../../components/ui/Badge";
@@ -14,7 +16,7 @@ import { academicService } from "../../services/academicService";
 import { getErrorMessage } from "../../services/api";
 import { isTmaManaged } from "../../utils/tmaManagedScores.js";
 import { hybridCbtState } from "../../utils/hybridCbtState.js";
-import { buildManualScores, currentAcademicContext, editableResultComponents, hasUnsavedResultScores, loadAllItems, resultReadiness } from "./resultsWorkspace";
+import { buildManualScores, currentAcademicContext, editableResultComponents, hasUnsavedResultScores, loadAllItems, resultReadiness, scoreDraftConflict, scoreFieldState } from "./resultsWorkspace";
 
 const assignmentLabel = (assignment) =>
   `${assignment.subject_name || "Subject"} · ${assignment.class_name || "Class"} ${assignment.class_arm || ""}`.trim();
@@ -35,7 +37,8 @@ function ResultsPage() {
   const [selectedAssignmentId, setSelectedAssignmentId] = useState("");
   const [students, setStudents] = useState([]);
   const [resultsByStudent, setResultsByStudent] = useState({});
-  const [draftScores, setDraftScores] = useState({});
+  const [drafts, setDrafts] = useState({});
+  const rosterRequest = useRef(null);
   const [savingStudentId, setSavingStudentId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [rosterLoading, setRosterLoading] = useState(false);
@@ -83,67 +86,64 @@ function ResultsPage() {
     };
   }, []);
 
-  useEffect(() => {
+  const loadAssignment = async ({ quiet = false } = {}) => {
+    if (quiet && savingStudentId) return;
+    rosterRequest.current?.abort();
     const controller = new AbortController();
+    rosterRequest.current = controller;
     const generation = ++requestGeneration.current;
     const isCurrent = () => !controller.signal.aborted && generation === requestGeneration.current;
-    async function loadAssignment() {
-      if (!selectedAssignmentId || !session?.id || !term?.id) {
-        setStudents([]);
-        setResultsByStudent({});
-        setDraftScores({});
-        setRosterLoading(false);
-        return;
-      }
-
-      setRosterLoading(true);
-      setError(null);
-      try {
-        const [rosterResponse, resultsResponse] = await Promise.all([
-          loadAllItems(
-            (params) => academicService.listMyAssignmentStudents(
-              selectedAssignmentId, params, { signal: controller.signal },
-            ),
-            controller.signal,
-          ),
-          loadAllItems(
-            (params) => academicService.listTeacherResults({
-              ...params,
-              teacher_assignment_id: selectedAssignmentId,
-              academic_session_id: session.id,
-              academic_term_id: term.id,
-            }, { signal: controller.signal }),
-            controller.signal,
-          ),
-        ]);
-        if (!isCurrent()) return;
-        const nextStudents = rosterResponse;
-        const results = resultsResponse;
-        const nextResults = Object.fromEntries(results.map((result) => [result.student_id, result]));
-        const nextDrafts = {};
-
-        results.forEach((result) => {
-          (result.components || []).forEach((component) => {
-            nextDrafts[scoreKey(result.student_id, component.assessment_component_id)] =
-              component.is_hybrid ? (component.theory_score ?? "") : (component.score ?? "");
-          });
-        });
-
-        setStudents(nextStudents);
-        setResultsByStudent(nextResults);
-        setDraftScores(nextDrafts);
-      } catch (err) {
-        if (!isCurrent()) return;
-        setStudents([]);
-        setResultsByStudent({});
-        setDraftScores({});
-        setError(getErrorMessage(err, "Could not load students and scores."));
-      } finally {
-        if (isCurrent()) setRosterLoading(false);
-      }
+    if (!selectedAssignmentId || !session?.id || !term?.id) {
+      setStudents([]);
+      setResultsByStudent({});
+      setDrafts({});
+      setRosterLoading(false);
+      return;
     }
-    void loadAssignment();
-    return () => controller.abort();
+
+    if (!quiet) { setRosterLoading(true); setError(null); }
+    try {
+      const [rosterResponse, resultsResponse] = await Promise.all([
+        loadAllItems(
+          (params) => academicService.listMyAssignmentStudents(
+            selectedAssignmentId, params, { signal: controller.signal },
+          ),
+          controller.signal,
+        ),
+        loadAllItems(
+          (params) => academicService.listTeacherResults({
+            ...params,
+            teacher_assignment_id: selectedAssignmentId,
+            academic_session_id: session.id,
+            academic_term_id: term.id,
+          }, { signal: controller.signal }),
+          controller.signal,
+        ),
+      ]);
+      if (!isCurrent()) return;
+      const nextStudents = rosterResponse;
+      const results = resultsResponse;
+      const nextResults = Object.fromEntries(results.map((result) => [result.student_id, result]));
+      setStudents(nextStudents);
+      setResultsByStudent(nextResults);
+      setError(null);
+    } catch (err) {
+      if (!isCurrent()) return;
+      const status = err?.response?.status ?? err?.status;
+      if (quiet && ![401, 403, 404].includes(status)) return;
+      setStudents([]);
+      setResultsByStudent({});
+      if (!quiet) setDrafts({});
+      setError(getErrorMessage(err, "Could not load students and scores."));
+    } finally {
+      if (isCurrent()) setRosterLoading(false);
+    }
+  };
+
+  const loadCurrentAssignment = useEffectEvent((options) => loadAssignment(options));
+  useEffect(() => {
+    void loadCurrentAssignment();
+    return () => rosterRequest.current?.abort();
   }, [selectedAssignmentId, session, term]);
 
   const components = useMemo(
@@ -153,6 +153,29 @@ function ResultsPage() {
   const selectedAssignment = assignments.find(
     (assignment) => assignment.id === selectedAssignmentId,
   );
+  const pendingRefresh = useRef(false);
+  useAcademicRealtime({ enabled: Boolean(selectedAssignmentId && term?.id), domains: ["results"], classId: selectedAssignment?.class_id, termId: term?.id }, () => {
+    if (savingStudentId) pendingRefresh.current = true;
+    else void loadAssignment({ quiet: true });
+  });
+  useEffect(() => {
+    if (!savingStudentId && pendingRefresh.current) {
+      pendingRefresh.current = false;
+      void loadCurrentAssignment({ quiet: true });
+    }
+  }, [savingStudentId]);
+  const draftScores = Object.fromEntries(Object.entries(drafts).map(([key, draft]) => [key, draft.value]));
+  const hasConflict = (studentId) => components.some((component) =>
+    scoreDraftConflict(drafts[scoreKey(studentId, component.id)]?.base, component, resultsByStudent[studentId]));
+  const discardConflicts = (studentId) => setDrafts((current) => {
+    const next = { ...current };
+    for (const component of components) {
+      const key = scoreKey(studentId, component.id);
+      if (scoreDraftConflict(current[key]?.base, component, resultsByStudent[studentId])) delete next[key];
+    }
+    return next;
+  });
+
   const filteredStudents = useMemo(() => {
     const query = search.trim().toLowerCase();
     return students.filter((student) => !query ||
@@ -169,7 +192,7 @@ function ResultsPage() {
     requestGeneration.current += 1;
     setStudents([]);
     setResultsByStudent({});
-    setDraftScores({});
+    setDrafts({});
     setError(null);
     setPage(0);
     setSearch("");
@@ -178,17 +201,26 @@ function ResultsPage() {
   };
 
   const updateScore = (studentId, componentId, value) => {
-    setDraftScores((current) => ({
-      ...current,
-      [scoreKey(studentId, componentId)]: value,
-    }));
+    const key = scoreKey(studentId, componentId);
+    const component = components.find((item) => item.id === componentId);
+    const base = scoreFieldState(component, resultsByStudent[studentId]);
+    setDrafts((current) => {
+      const draft = current[key]?.base ?? base;
+      const normalized = value === "" ? null : Number(value);
+      if (draft.score !== normalized) return { ...current, [key]: { value, base: draft } };
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
   };
 
   const saveStudent = async (student) => {
-    if (!selectedAssignment || !session?.id || !term?.id || savingStudentId || rosterLoading) return;
+    if (!selectedAssignment || !session?.id || !term?.id || savingStudentId || rosterLoading || hasConflict(student.id)) return;
     if (!hasUnsavedResultScores(student.id, components, draftScores, resultsByStudent[student.id])) return;
 
+    rosterRequest.current?.abort();
     setSavingStudentId(student.id);
+    const generationAtSave = requestGeneration.current;
     try {
       const componentScores = buildManualScores(student.id, components, draftScores, resultsByStudent[student.id]);
       if (!componentScores.length) return;
@@ -199,20 +231,29 @@ function ResultsPage() {
         academic_session_id: session.id,
         academic_term_id: term.id,
         component_scores: componentScores,
+        expected_updated_at: resultsByStudent[student.id]?.updated_at ?? null,
         status: "draft",
       });
 
+      if (generationAtSave !== requestGeneration.current) return;
       setResultsByStudent((current) => ({ ...current, [student.id]: saved }));
-      setDraftScores((current) => {
+      setDrafts((current) => {
         const next = { ...current };
-        (saved.components || []).forEach((component) => {
-          next[scoreKey(student.id, component.assessment_component_id)] = component.is_hybrid ? (component.theory_score ?? "") : (component.score ?? "");
-        });
+        for (const key of Object.keys(next)) if (key.startsWith(`${student.id}:`)) delete next[key];
         return next;
       });
       showSuccess(`${studentName(student)} scores saved.`);
     } catch (err) {
       showError(getErrorMessage(err, "Could not save the student's manual scores."));
+      if (err?.response?.data?.conflict_code === "result_version_mismatch" &&
+          generationAtSave === requestGeneration.current) {
+        const currentResult = err.response.data.current_result;
+        if (currentResult?.student_id === student.id) {
+          setResultsByStudent((current) => ({ ...current, [student.id]: currentResult }));
+        } else {
+          pendingRefresh.current = true;
+        }
+      }
     } finally {
       setSavingStudentId(null);
     }
@@ -260,7 +301,7 @@ function ResultsPage() {
                 <input
                   aria-label={`${studentName(student)} ${component.name} theory score`}
                   type="number" min="0" max={part.theory_maximum_score} step="0.01"
-                  value={draftScores[scoreKey(student.id, component.id)] ?? ""}
+                  value={draftScores[scoreKey(student.id, component.id)] ?? part?.theory_score ?? ""}
                   disabled={locked || savingStudentId === student.id}
                   placeholder={`Theory / ${part.theory_maximum_score}`}
                   onChange={(event) => updateScore(student.id, component.id, event.target.value)}
@@ -303,6 +344,12 @@ function ResultsPage() {
         const readiness = resultReadiness(components, result);
         return (
           <span className="block space-y-1">
+            {hasConflict(student.id) ? <span className="block text-xs text-error" role="status">
+              A score changed or locked on the server. Unsaved:{" "}
+              {components.filter((component) => scoreDraftConflict(drafts[scoreKey(student.id, component.id)]?.base, component, result))
+                .map((component) => `${component.name}: ${drafts[scoreKey(student.id, component.id)].value || "blank"}`).join("; ")}.{" "}
+              <button type="button" className="underline" onClick={() => discardConflicts(student.id)}>Use latest scores</button>
+            </span> : null}
             <Badge variant={status === "draft" ? "info" : "default"}>{status}</Badge>
             {status === "draft" ? (
               <span className="block text-xs text-text-muted">
@@ -324,7 +371,7 @@ function ResultsPage() {
             size="sm"
             variant="outline"
             className="whitespace-nowrap"
-            disabled={Boolean(savingStudentId) || !hasUnsavedResultScores(student.id, components, draftScores, result)}
+            disabled={Boolean(savingStudentId) || hasConflict(student.id) || !hasUnsavedResultScores(student.id, components, draftScores, result)}
             aria-label={`Save scores for ${studentName(student)}`}
             onClick={() => saveStudent(student)}
           >
@@ -393,7 +440,7 @@ function ResultsPage() {
         ) : null}
 
         {rosterLoading ? (
-          <LoadingState label="Loading student scores..." />
+          <FilterListFeedback updating label="Updating student scores…" />
         ) : !selectedAssignmentId ? (
           <EmptyState title="No subject assignment" description="You do not currently have a subject assignment available for result entry." />
         ) : !session || !term ? (

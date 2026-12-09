@@ -718,6 +718,13 @@ class ReportCommentService:
                 )
             )
         ).scalar_one_or_none()
+        if "expected_updated_at" in payload.model_fields_set and (
+            (comment.updated_at if comment is not None else None) != payload.expected_updated_at
+        ):
+            raise ConflictException(
+                "This comment changed after you opened it. Your draft has not been saved.",
+                payload={"conflict_code": "teacher_comment_version_mismatch"},
+            )
         if comment is None:
             comment = StudentTermTeacherComment(
                 tenant_id=teacher.tenant_id,
@@ -763,11 +770,15 @@ class ReportCommentService:
         include_student: bool = False,
     ) -> list[TeacherCommentReadState]:
         """Shared teacher read path. Only the roster endpoint fetches student display fields."""
-        from app.modules.report_cards.overview_batch import resolve_result_readiness_batch
+        from app.modules.report_cards.overview_batch import (
+            capture_readiness_generation,
+            resolve_result_readiness_batch,
+        )
 
         if not class_ids:
             return []
         tenant_id = teacher.tenant_id
+        generation = await capture_readiness_generation(db, tenant_id)
         # Match the same enrollment, class and academic period as the report's
         # effective override. The teacher sees only whether it exists, not audit text.
         has_admin_override = (
@@ -825,6 +836,7 @@ class ReportCommentService:
             tenant_id=tenant_id,
             student_ids=set(enrollments),
             enrollments=enrollments,
+            cache_generation=generation,
             academic_session_id=academic_session_id,
             academic_term_id=academic_term_id,
         )
