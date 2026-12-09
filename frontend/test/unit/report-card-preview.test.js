@@ -33,7 +33,8 @@ test("all role workspaces use the full-page preview rather than the old hidden p
     assert.doesNotMatch(files[i], /ReportCardPrintSheet|open=\{Boolean\(previewCard\)\}/);
   }
   assert.match(files[2], /Publish official version/);
-  assert.match(files[2], /Create editable revision/);
+  assert.match(files[2], /reportCardActionOptions\(card.status, reportActionFlags\(card\)\)/);
+  assert.match(await read("features/academic-admin/reportCardActionOptions.js"), /Create editable revision/);
   assert.match(files[2], /Edit principal comment/);
 });
 
