@@ -1,3 +1,4 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { FileText, MessageSquareWarning, RotateCcw, TriangleAlert } from "lucide-react";
@@ -256,7 +257,7 @@ export default function AdminStudentBroadsheetPage() {
             <h2 className="font-semibold text-text">Student readiness</h2>
             {current?.value ? <p className="mt-1 text-sm text-text-muted">{total} students match. On this page: {readyOnPage} ready · {rows.length - readyOnPage} need attention.</p> : null}
           </div>
-          {!current && !baseError && (!base || (sessionId && termId)) ? <p role="status" className="p-6 text-sm text-text-muted">Loading students…</p> : null}
+          {!current && !baseError && (!base || (sessionId && termId)) ? <FilterListFeedback updating label="Updating students…" /> : null}
           {base && (!sessionId || !termId) ? <p className="p-6 text-sm text-text-muted">Select an academic session and term.</p> : null}
           {current?.error ? <div role="alert" className="p-5 text-sm text-error">{current.error} <Button type="button" variant="outline" onClick={() => setLoadVersion((n) => n + 1)}>Retry</Button></div> : null}
           {current?.value && rows.length === 0 ? <p className="p-6 text-sm text-text-muted">No students match these filters.</p> : null}

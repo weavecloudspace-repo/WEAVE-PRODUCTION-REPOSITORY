@@ -165,9 +165,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [error, setError] = useState("");
   const [settledCardsKey, setSettledCardsKey] = useState("");
+  const settledCardsRef = useRef("");
+  const [cardsListError, setCardsListError] = useState("");
   const cardsKey = filters.class_id && filters.academic_session_id && filters.academic_term_id
     ? JSON.stringify([filters, cardPage, appliedCardSearch])
     : "";
+  const cardsUpdating = Boolean(cardsKey && settledCardsKey !== cardsKey);
   useDashboardStartupPending(
     preview.cardId ? preview.loading : loading || Boolean(!error && activeTab === "overview" && cardsKey && settledCardsKey !== cardsKey),
     "Loading report cards...",
@@ -250,6 +253,8 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   ]);
 
   const loadCards = useCallback(async ({ quiet = false } = {}) => {
+    const backgroundRefresh = quiet && settledCardsRef.current === cardsKey;
+    if (!backgroundRefresh) setCardsListError("");
     const requestVersion = ++cardRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setCards([]);
@@ -276,14 +281,17 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setCards(asItems(response));
       setCardTotal(Number(response?.total || 0));
     } catch (requestError) {
-      if (requestVersion !== cardRequestVersion.current || quiet) return;
+      if (requestVersion !== cardRequestVersion.current || backgroundRefresh) return;
       setCards([]);
       setCardTotal(0);
-      showError(getErrorMessage(requestError, "Could not load report cards."));
+      setCardsListError(getErrorMessage(requestError, "Could not load report cards."));
     } finally {
-      if (requestVersion === cardRequestVersion.current) setSettledCardsKey(cardsKey);
+      if (requestVersion === cardRequestVersion.current) {
+        settledCardsRef.current = cardsKey;
+        setSettledCardsKey(cardsKey);
+      }
     }
-  }, [cardPage, cardsKey, filters, appliedCardSearch, showError]);
+  }, [cardPage, cardsKey, filters, appliedCardSearch]);
 
   const principalCardId = principalEditor?.card.id;
   const principalRefresh = useRef(null);
@@ -374,13 +382,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
 
   const updateFilters = (patch) => {
+    cardRequestVersion.current++;
     if ("class_id" in patch || "academic_session_id" in patch || "academic_term_id" in patch) {
-      // Do not present the previous class or period under the new selection.
       overviewRequestVersion.current++;
       setOverview(null);
-      cardRequestVersion.current++;
-      setCards([]);
-      setCardTotal(0);
     }
     setCardPage(0);
     resetSingleCreate();
@@ -771,7 +776,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
           <div className="mb-4">{contextSummary}</div>
           <RecordList
-            title={`Report cards${loading ? "" : ` (${cardTotal})`}`}
+            title={`Report cards${loading || cardsUpdating ? "" : ` (${cardTotal})`}`}
             description="Drafts can be edited, regenerated and published. Published reports stay immutable; create an editable revision when corrections are required."
             actions={
               <Button type="button" onClick={() => selectView("generate")}>
@@ -782,6 +787,14 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             searchValue={cardSearch}
             onSearchChange={(value) => { setCardPage(0); setCardSearch(value); }}
             loading={loading}
+            updating={cardsUpdating}
+            updateLabel="Updating report cards…"
+            error={cardsUpdating ? "" : cardsListError}
+            onRetry={() => {
+              settledCardsRef.current = "";
+              setSettledCardsKey("");
+              void loadCards();
+            }}
             emptyIcon={FileText}
             emptyTitle="No report cards found"
             emptyDescription="No generated report cards match the selected class, period and lifecycle filters."
@@ -798,11 +811,11 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             }
             renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
             renderActions={rowActions}
-            renderInspector={(card) => <ReportInspector card={card} actions={rowActions(card)} />}
+            renderInspector={(card, updating) => <ReportInspector card={card} actions={updating ? null : rowActions(card)} />}
           />
 
           <div className="mt-4">
-            <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} />
+            <Pager page={cardPage} total={cardTotal} pageSize={CARD_PAGE_SIZE} onPage={setCardPage} disabled={cardsUpdating || Boolean(cardsListError)} />
           </div>
 
 
@@ -892,15 +905,15 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
 }
 
-function Pager({ page, total, pageSize, onPage }) {
+function Pager({ page, total, pageSize, onPage, disabled = false }) {
   const first = total === 0 ? 0 : page * pageSize + 1;
   const last = Math.min(total, (page + 1) * pageSize);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-text-muted">
-      <span>Showing {first}–{last} of {total}</span>
+      <span>{!disabled ? `Showing ${first}–${last} of ${total}` : ""}</span>
       <div className="flex gap-2">
-        <Button type="button" size="small" variant="outline" disabled={page <= 0} onClick={() => onPage(Math.max(0, page - 1))}>Previous</Button>
-        <Button type="button" size="small" variant="outline" disabled={(page + 1) * pageSize >= total} onClick={() => onPage(page + 1)}>Next</Button>
+        <Button type="button" size="small" variant="outline" disabled={disabled || page <= 0} onClick={() => onPage(Math.max(0, page - 1))}>Previous</Button>
+        <Button type="button" size="small" variant="outline" disabled={disabled || (page + 1) * pageSize >= total} onClick={() => onPage(page + 1)}>Next</Button>
       </div>
     </div>
   );

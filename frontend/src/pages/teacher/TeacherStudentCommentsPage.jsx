@@ -1,3 +1,4 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -481,7 +482,7 @@ function TeacherStudentCommentsPage() {
                 </div>
               </div>
               {rosterLoading ? (
-                <div className="p-6"><LoadingState label="Resolving academic readiness..." /></div>
+                <FilterListFeedback updating label="Updating student readiness…" />
               ) : rows.length === 0 ? (
                 <div className="p-6"><EmptyState title="No students in scope" description="No students matched this class, session, and term." /></div>
               ) : filteredRows.length === 0 ? (

@@ -1,3 +1,4 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { LockKeyhole, Save, Search } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -439,7 +440,7 @@ function ResultsPage() {
         ) : null}
 
         {rosterLoading ? (
-          <LoadingState label="Loading student scores..." />
+          <FilterListFeedback updating label="Updating student scores…" />
         ) : !selectedAssignmentId ? (
           <EmptyState title="No subject assignment" description="You do not currently have a subject assignment available for result entry." />
         ) : !session || !term ? (

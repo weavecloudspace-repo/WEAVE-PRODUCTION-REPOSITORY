@@ -149,11 +149,14 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [settledResultsKey, setSettledResultsKey] = useState("");
+  const settledResultsRef = useRef("");
+  const [resultsListError, setResultsListError] = useState("");
   const [settledStudentClass, setSettledStudentClass] = useState("");
   const studentRequestVersion = useRef(0);
   const resultsKey = filters.class_id && filters.academic_session_id && filters.academic_term_id
     ? JSON.stringify([filters, resultPage, appliedResultSearch])
     : "";
+  const resultsUpdating = Boolean(resultsKey && settledResultsKey !== resultsKey);
   const browsingResults = activeTab !== "entry";
   useDashboardStartupPending(
     loading || (!error && (browsingResults
@@ -312,6 +315,8 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   }, [filters.class_id, showError]);
 
   const loadResults = useCallback(async ({ quiet = false } = {}) => {
+    const backgroundRefresh = quiet && settledResultsRef.current === resultsKey;
+    if (!backgroundRefresh) setResultsListError("");
     const requestVersion = ++resultsRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setResults([]);
@@ -333,14 +338,17 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       setResults(asItems(response));
       setResultTotal(Number(response?.total || 0));
     } catch (requestError) {
-      if (requestVersion !== resultsRequestVersion.current || quiet) return;
+      if (requestVersion !== resultsRequestVersion.current || backgroundRefresh) return;
       setResults([]);
       setResultTotal(0);
-      showError(getErrorMessage(requestError, "Could not load results."));
+      setResultsListError(getErrorMessage(requestError, "Could not load results."));
     } finally {
-      if (requestVersion === resultsRequestVersion.current) setSettledResultsKey(resultsKey);
+      if (requestVersion === resultsRequestVersion.current) {
+        settledResultsRef.current = resultsKey;
+        setSettledResultsKey(resultsKey);
+      }
     }
-  }, [filters, resultPage, appliedResultSearch, resultsKey, showError]);
+  }, [filters, resultPage, appliedResultSearch, resultsKey]);
 
   const draftKey = JSON.stringify([activeTab, filters.class_id, filters.academic_session_id,
     filters.academic_term_id, form.student_id, form.teacher_assignment_id]);
@@ -550,12 +558,12 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   const totalMaximum = limitsConfigured ? Number(assessmentConfig.total_maximum_score) : null;
 
   const updateFilters = (patch) => {
+    resultsRequestVersion.current++;
+    setPendingAction(null);
+    setReopenTarget(null);
+    setReopenReason("");
     if ("class_id" in patch || "academic_session_id" in patch || "academic_term_id" in patch) {
-      // Do not present the previous class or period under the new selection.
       draftRefresh.current?.abort();
-      resultsRequestVersion.current++;
-      setResults([]);
-      setResultTotal(0);
     }
     setResultPage(0);
     setFilters((current) => ({ ...current, ...patch }));
@@ -1012,7 +1020,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       ) : null}
 
       <RecordList
-        title={`Results${loading ? "" : ` (${resultTotal})`}`}
+        title={`Results${loading || resultsUpdating ? "" : ` (${resultTotal})`}`}
         description="Review each result and use the actions menu to advance its lifecycle or return it to draft for corrections."
         actions={
           <Button type="button" disabled={!limitsConfigured} onClick={() => { resetForm(); selectView("entry"); }}>
@@ -1023,6 +1031,14 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         searchValue={resultSearch}
         onSearchChange={(value) => { setResultPage(0); setResultSearch(value); }}
         loading={loading}
+        updating={resultsUpdating}
+        updateLabel="Updating results…"
+        error={resultsUpdating ? "" : resultsListError}
+        onRetry={() => {
+          settledResultsRef.current = "";
+          setSettledResultsKey("");
+          void loadResults();
+        }}
         emptyIcon={ClipboardList}
         emptyTitle="No results found"
         emptyDescription="No result records match the selected class, period, subject and lifecycle filters."
@@ -1037,14 +1053,14 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         }
         renderStatus={(item) => item.status}
         renderActions={rowActions}
-        renderInspector={(item) => <ResultInspector item={item} actions={rowActions(item)} />}
+        renderInspector={(item, updating) => <ResultInspector item={item} actions={updating ? null : rowActions(item)} />}
       />
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-text-muted">Showing {results.length} of {resultTotal} results</p>
+        <p className="text-sm text-text-muted">{!resultsUpdating && !resultsListError ? `Showing ${results.length} of ${resultTotal} results` : ""}</p>
         <div className="flex gap-2">
-          <Button type="button" size="small" variant="outline" disabled={resultPage === 0 || loading} onClick={() => setResultPage((value) => Math.max(0, value - 1))}>Previous</Button>
-          <Button type="button" size="small" variant="outline" disabled={(resultPage + 1) * PAGE_SIZE >= resultTotal || loading} onClick={() => setResultPage((value) => value + 1)}>Next</Button>
+          <Button type="button" size="small" variant="outline" disabled={resultPage === 0 || loading || resultsUpdating || Boolean(resultsListError)} onClick={() => setResultPage((value) => Math.max(0, value - 1))}>Previous</Button>
+          <Button type="button" size="small" variant="outline" disabled={(resultPage + 1) * PAGE_SIZE >= resultTotal || loading || resultsUpdating || Boolean(resultsListError)} onClick={() => setResultPage((value) => value + 1)}>Next</Button>
         </div>
       </div>
 

@@ -1,3 +1,4 @@
+import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRefreshVersion } from "../../hooks/useAcademicRealtime";
 import { Eye, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -33,7 +34,10 @@ function TeacherReportCardList({ onPreview }) {
   const pageKey = JSON.stringify([classId, sessionId, termId, page]);
   const [filters, setFilters] = useState(null);
   const [result, setResult] = useState(null);
-  const current = result?.key === pageKey ? result : null;
+  const [attempt, setAttempt] = useState(0);
+  const current = result?.key === pageKey && result.attempt === attempt ? result : null;
+  const updating = Boolean(result && !current);
+  const displayed = current ?? (updating && result?.data ? result : null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -56,14 +60,14 @@ function TeacherReportCardList({ onPreview }) {
       skip: (page - 1) * PAGE_SIZE,
       limit: PAGE_SIZE,
     }, { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setResult({ key: pageKey, data });
+      if (!controller.signal.aborted) setResult({ key: pageKey, attempt, data });
     }).catch((error) => {
       if (!controller.signal.aborted) {
-        setResult({ key: pageKey, error: getErrorMessage(error, "Could not load report cards.") });
+        setResult({ key: pageKey, attempt, error: getErrorMessage(error, "Could not load report cards.") });
       }
     });
     return () => controller.abort();
-  }, [classId, sessionId, termId, page, pageKey, version]);
+  }, [classId, sessionId, termId, page, pageKey, version, attempt]);
 
   function updateFilter(key, value) {
     setParams((previous) => {
@@ -93,7 +97,7 @@ function TeacherReportCardList({ onPreview }) {
       name: sessionId ? term.name : [term.name, sessions.find(({ id }) => id === term.academic_session_id)?.name]
         .filter(Boolean).join(" / "),
     }));
-  const { items = [], total = 0 } = current?.data ?? {};
+  const { items = [], total = 0 } = displayed?.data ?? {};
 
   return (
     <div className="space-y-4">
@@ -108,8 +112,12 @@ function TeacherReportCardList({ onPreview }) {
       </Card>
 
       <Card className="overflow-hidden">
-        {!current && <LoadingState label="Loading report cards…" startup />}
-        {current?.error && <p role="alert" className="p-4 text-sm text-error">{current.error}</p>}
+        {!result && <LoadingState label="Loading report cards…" startup />}
+        {current?.error && <div role="alert" className="space-y-2 p-4 text-sm text-error">
+          <p>{current.error}</p>
+          <Button type="button" variant="outline" onClick={() => setAttempt((n) => n + 1)}>Retry loading</Button>
+        </div>}
+        <FilterListFeedback updating={updating} label="Updating report cards…">
         {current?.data && items.length === 0 && (
           <div className="p-5">
             <EmptyState icon={FileText} title="No report cards found"
@@ -138,7 +146,7 @@ function TeacherReportCardList({ onPreview }) {
             ))}
           </ul>
         )}
-        {current?.data && (total > PAGE_SIZE || page > 1) && (
+        {displayed?.data && (total > PAGE_SIZE || page > 1) && (
           <nav aria-label="Report card pages" className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
             <p className="text-sm text-text-muted">{items.length ? `${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + items.length} of ${total}` : `${total} reports`}</p>
             <div className="flex gap-2">
@@ -147,6 +155,7 @@ function TeacherReportCardList({ onPreview }) {
             </div>
           </nav>
         )}
+        </FilterListFeedback>
       </Card>
     </div>
   );
