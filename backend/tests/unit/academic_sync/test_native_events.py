@@ -22,9 +22,7 @@ from app.modules.student_academics.models import StudentSubjectResult
 
 
 def _score_change(tenant_id, class_id):
-    return AcademicChange(
-        tenant_id, frozenset({"results"}), class_id, uuid4(), uuid4(), uuid4()
-    )
+    return AcademicChange(tenant_id, frozenset({"results"}), class_id, uuid4(), uuid4(), uuid4())
 
 
 def test_score_change_rotates_only_affected_class():
@@ -33,12 +31,10 @@ def test_score_change_rotates_only_affected_class():
     change = _score_change(tenant_id, class_id)
     queue_change(session, change)
     queue_change(session, change)
-    assert session.info[GENERATION_KEY] == {
-        generation_key(tenant_id, f"results:class:{class_id}")
-    }
-    assert generation_key(tenant_id, f"results:class:{unrelated}") not in session.info[
-        GENERATION_KEY
-    ]
+    assert session.info[GENERATION_KEY] == {generation_key(tenant_id, f"results:class:{class_id}")}
+    assert (
+        generation_key(tenant_id, f"results:class:{unrelated}") not in session.info[GENERATION_KEY]
+    )
     assert session.info[CHANGE_KEY] == {change}
 
 

@@ -172,8 +172,10 @@ def _contexts(state, table: str, *, creating_or_deleting: bool) -> list[dict]:
             continue
         history = state.attrs[field].history
         if history.has_changes():
-            previous[field] = history.deleted[0] if history.deleted else (
-                current.get(field) if field == "tenant_id" else None
+            previous[field] = (
+                history.deleted[0]
+                if history.deleted
+                else (current.get(field) if field == "tenant_id" else None)
             )
     return [current] if previous == current else [current, previous]
 
@@ -187,9 +189,7 @@ def _parent_context(table: str, row: dict, loaded: dict) -> dict:
     if table == "report_card_subject_lines":
         return loaded.get(("report_cards", row.get("report_card_id")), row)
     if table == "report_card_subject_components":
-        line = loaded.get(
-            ("report_card_subject_lines", row.get("report_card_subject_line_id")), {}
-        )
+        line = loaded.get(("report_card_subject_lines", row.get("report_card_subject_line_id")), {})
         return loaded.get(("report_cards", line.get("report_card_id")), row)
     return row
 
@@ -273,19 +273,19 @@ def queue_bulk_changes(state) -> None:
         return
     if table == "students" and state.is_update:
         values = getattr(statement, "_values", None)
-        if values and not {
-            getattr(key, "name", key) for key in values
-        } & _STUDENT_FIELDS:
+        if values and not {getattr(key, "name", key) for key in values} & _STUDENT_FIELDS:
             return
     if table == "tma_attempts" and state.is_update:
         values = getattr(statement, "_values", None)
-        if values and not {
-            getattr(key, "name", key) for key in values
-        } & {"score_id", "score_reversed_at"}:
+        if values and not {getattr(key, "name", key) for key in values} & {
+            "score_id",
+            "score_reversed_at",
+        }:
             return
     parameters = state.parameters
     row = _equalities(
-        getattr(statement, "_where_criteria", ()), parameters if isinstance(parameters, dict) else {}
+        getattr(statement, "_where_criteria", ()),
+        parameters if isinstance(parameters, dict) else {},
     )
     # Bulk updates can transfer rows. Without loaded old and new context, use
     # the identified tenant's domain fence, not a possibly obsolete class key.
