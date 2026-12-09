@@ -67,6 +67,7 @@ async def test_worker_result_and_report_changes_reach_redis(
     try:
         redis = cache_redis.get_redis()
         assert redis is not None
+
         async def perform(job, domain, expected_status):
             claimed = await worker._step(tenant_id, job.id, job.revision)
             assert claimed is not None and claimed[0] == "running"
