@@ -12,6 +12,7 @@ import app.models  # noqa: F401
 
 from app.config.database import AsyncSessionLocal, engine  # noqa: E402
 from app.config.sentry import flush_sentry, initialize_sentry  # noqa: E402
+from app.core.cache.redis import close_redis, connect_redis  # noqa: E402
 from app.core.queue.sentry import capture_worker_exceptions  # noqa: E402
 from app.config.logging import get_logger  # noqa: E402
 from app.core.queue.arq import (  # noqa: E402
@@ -121,24 +122,28 @@ async def poll_cbt_dns_cleanup(ctx: dict[str, Any]) -> dict[str, int]:
 
 
 async def startup(ctx: dict[str, Any]) -> None:
-    """Initialize optional monitoring for this worker process."""
+    """Initialize monitoring and the shared Redis client for committed writes."""
 
     _ = ctx
 
     initialize_sentry(
         service="worker-general",
     )
+    await connect_redis()
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
-    """Dispose the worker's database and monitoring resources."""
+    """Dispose the worker's Redis, database and monitoring resources."""
 
     _ = ctx
 
     try:
-        await engine.dispose()
+        await close_redis()
     finally:
-        await flush_sentry()
+        try:
+            await engine.dispose()
+        finally:
+            await flush_sentry()
 
 
 class WorkerSettings:
