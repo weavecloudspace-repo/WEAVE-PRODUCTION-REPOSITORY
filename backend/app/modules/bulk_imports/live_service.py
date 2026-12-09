@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
-from app.core.cache.events import commit_with_cache_events
+from app.core.cache.events import commit_with_cache_events, flush_cache_invalidation_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -605,7 +605,8 @@ class BulkImportLiveService:
                 # real transaction boundary so the durable sync rows and NOTIFY
                 # calls are guaranteed to participate in this exact commit.
                 await db.run_sync(prepare_cbt_sync_commit)
-                await commit_with_cache_events(db)
+                await db.commit()
+                await flush_cache_invalidation_events(db)
                 await _publish_job_event(
                     event_type="bulk_import.progress",
                     tenant_id=tenant_id,

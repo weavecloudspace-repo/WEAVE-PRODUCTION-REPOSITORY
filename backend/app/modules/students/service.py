@@ -16,7 +16,7 @@ from app.config.security import (
     verify_password,
 )
 from app.config.settings import settings
-from app.core.cache.events import commit_with_cache_events
+from app.core.cache.events import commit_with_cache_events, flush_cache_invalidation_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -300,8 +300,9 @@ class StudentService:
                 payload=payload,
                 invitation_source="student_creation",
             )
-            await commit_with_cache_events(db)
+            await db.commit()
             await AuthIdentityService.invalidate_after_commit(db)
+            await flush_cache_invalidation_events(db)
         except Exception:
             await db.rollback()
             AuthIdentityService.discard_pending_invalidations(db)
@@ -1189,8 +1190,9 @@ class StudentLifecycleService:
                 ),
             )
 
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
             student=await StudentService._build_detail_response(db, student),
@@ -1344,8 +1346,9 @@ class StudentLifecycleService:
                 )
                 recalculations += 1
 
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
             student=await StudentService._build_detail_response(db, student),
@@ -1449,8 +1452,9 @@ class StudentLifecycleService:
             actor_type=ActorType.STUDENT,
             actor_id=student.id,
         )
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return await StudentService._build_detail_response(db, student)
 
@@ -1494,8 +1498,9 @@ class StudentLifecycleService:
                 ),
             )
         await StudentRepository.save(db, student)
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return await StudentService._build_detail_response(db, student)
 
@@ -1660,8 +1665,9 @@ class StudentLifecycleService:
             actor_id=student.id,
         )
         await StudentRepository.hard_delete(db, student)
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
 
 
 class StudentParentLinkService:

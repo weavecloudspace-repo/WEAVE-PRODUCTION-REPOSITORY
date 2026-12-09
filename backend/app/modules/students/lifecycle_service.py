@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache.events import commit_with_cache_events
+from app.core.cache.events import flush_cache_invalidation_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.auth_identity.models import ActorType, IdentifierType
 from app.modules.auth_identity.schemas import AuthIdentityCreate
@@ -683,8 +683,9 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
             reason=reason,
             metadata={"reversed_audit_id": str(audit.id)},
         )
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
             student=await StudentService._build_detail_response(db, student),
@@ -853,8 +854,9 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
             terminal_audit=terminal_audit,
         )
         if commit:
-            await commit_with_cache_events(db)
+            await db.commit()
             await AuthIdentityService.invalidate_after_commit(db)
+            await flush_cache_invalidation_events(db)
             await db.refresh(student)
         return True
 
@@ -903,8 +905,9 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
                 )
             )
         if changed:
-            await commit_with_cache_events(db)
+            await db.commit()
             await AuthIdentityService.invalidate_after_commit(db)
+            await flush_cache_invalidation_events(db)
         return changed
 
     @staticmethod
@@ -1102,8 +1105,9 @@ class StudentLifecycleService(LegacyStudentLifecycleService):
                 "scheduled": not activates_now,
             },
         )
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await db.refresh(student)
         return StudentLifecycleTransitionResponse(
             student=await StudentService._build_detail_response(db, student),

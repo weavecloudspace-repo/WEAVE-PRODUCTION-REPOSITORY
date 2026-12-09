@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.security import hash_auth_secret, hash_password, verify_password
 from app.config.settings import settings
-from app.core.cache.events import commit_with_cache_events
+from app.core.cache.events import commit_with_cache_events, flush_cache_invalidation_events
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -176,8 +176,9 @@ class TeacherAccountService:
             )
             created = True
 
-        await commit_with_cache_events(db)
+        await db.commit()
         await AuthIdentityService.invalidate_after_commit(db)
+        await flush_cache_invalidation_events(db)
         await OTPService.generate_otp(
             db,
             RequestOTP(
