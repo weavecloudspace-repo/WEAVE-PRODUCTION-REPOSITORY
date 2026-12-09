@@ -37,3 +37,54 @@ async def test_native_academic_schema_retains_only_approved_index(test_engine, _
             )
             is not None
         )
+
+
+@pytest.mark.asyncio
+async def test_native_changes_publish_only_after_real_commit(
+    tma_committed_world, test_engine, monkeypatch
+):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.core.cache.events import commit_with_cache_events
+    from app.modules.academic_sync import delivery
+    from app.modules.academic_sync.generations import generation_key
+    from app.modules.student_academics.models import TeacherAssignment
+
+    world = tma_committed_world
+    assignment_id = world.teaching[0].id
+    previous_teacher = world.teaching[0].teacher_membership_id
+    next_teacher = world.teachers[1].id
+    tenant_id = world.admin.tenant_id
+    class_id = world.teaching[0].class_id
+    observed = []
+
+    async def invalidate(keys):
+        assert generation_key(tenant_id, f"results:class:{class_id}") in keys
+        assert generation_key(tenant_id, "results") not in keys
+        observed.append("invalidated")
+        return True
+
+    async def publish(changes, *, origin):
+        async with AsyncSession(bind=test_engine) as reader:
+            current = await reader.get(TeacherAssignment, assignment_id)
+            assert current.teacher_membership_id == next_teacher
+        assert {change.teacher_id for change in changes} == {previous_teacher, next_teacher}
+        assert {change.tenant_id for change in changes} == {tenant_id}
+        observed.append("published")
+
+    monkeypatch.setattr(delivery, "invalidate_generations", invalidate)
+    monkeypatch.setattr(delivery, "publish_academic_changes", publish)
+
+    async with AsyncSession(bind=test_engine, expire_on_commit=False) as db:
+        assignment = await db.get(TeacherAssignment, assignment_id)
+        assignment.teacher_membership_id = next_teacher
+        await db.flush()
+        assert delivery.has_pending_academic_changes(db)
+        await db.rollback()
+        assert not delivery.has_pending_academic_changes(db)
+        assert observed == []
+
+        assignment = await db.get(TeacherAssignment, assignment_id)
+        assignment.teacher_membership_id = next_teacher
+        await commit_with_cache_events(db)
+        assert observed == ["invalidated", "published"]

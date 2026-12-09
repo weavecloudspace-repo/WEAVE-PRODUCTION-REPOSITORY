@@ -14,7 +14,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache.events import commit_with_cache_events
+from app.core.cache.events import commit_with_cache_events, flush_cache_invalidation_events
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.modules.classes.models import (
     AcademicLevel,
@@ -275,12 +275,13 @@ class StudentPlacementService:
         student_id: UUID,
         academic_session_id: UUID,
     ) -> None:
-        await commit_with_cache_events(db)
+        await db.commit()
         await ReportReadinessCache.invalidate_student_session(
             tenant_id=tenant_id,
             student_id=student_id,
             academic_session_id=academic_session_id,
         )
+        await flush_cache_invalidation_events(db)
 
     @staticmethod
     async def _correct_same_day_placement(
