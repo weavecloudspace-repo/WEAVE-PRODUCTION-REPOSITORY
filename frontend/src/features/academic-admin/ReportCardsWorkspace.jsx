@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import ReportCardStudentSearch from "./ReportCardStudentSearch";
 import ReportCardActionMenu from "./ReportCardActionMenu";
+import { reportCardActionOptions, reportCardDisplayStatus } from "./reportCardActionOptions.js";
 
 import {
   loadAcademicResultPeriods,
@@ -329,7 +330,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
           prior.average_score !== card.average_score;
         return {
           ...current, card,
-          conflict: current.conflict || card.status !== "draft" || (dirty && changed),
+          conflict: current.conflict || Boolean(card.superseded_at) || card.status !== "draft" || (dirty && changed),
           comment: dirty ? current.comment : card.principal_comment || "",
           template_id: dirty ? current.template_id : card.principal_comment_source_template_id || "",
         };
@@ -473,7 +474,15 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     }
   };
 
+  const refreshLifecycleConflict = async (requestError) => {
+    if (![404, 409].includes(requestError?.response?.status ?? requestError?.status)) return false;
+    setRevisionTarget(null);
+    await Promise.all([loadCards(), loadOverview(), preview.cardId ? preview.refresh() : null]);
+    return true;
+  };
+
   const publish = async (card) => {
+    if (!canActOnReport(card, "publish")) return;
     setSaving(card.id);
     try {
       await reportCardService.publishReportCard(card.id);
@@ -482,12 +491,14 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not publish report card."));
+      await refreshLifecycleConflict(requestError);
     } finally {
       setSaving("");
     }
   };
 
   const regenerate = async (card) => {
+    if (!canActOnReport(card, "revise")) return;
     setSaving(card.id);
     try {
       const replacement = await reportCardService.regenerateReportCard(card.id);
@@ -501,6 +512,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not create the replacement report draft."));
+      await refreshLifecycleConflict(requestError);
     } finally {
       setSaving("");
     }
@@ -517,7 +529,24 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       .map(cardPeriodKey),
   );
 
+  // Both the list and the preview may have refreshed while a confirmation
+  // dialog was open. Supersession is irreversible, so any known historical
+  // snapshot must win over an older actionable snapshot of the same ID.
+  const reportActionFlags = (card) => ({
+    outdated: card.is_outdated,
+    superseded: Boolean(card.superseded_at),
+    hasRevisionDraft: periodsWithDraft.has(cardPeriodKey(card)),
+    busy: saving === card.id,
+  });
+  const canActOnReport = (card, action) => {
+    if (!card || saving) return false;
+    const snapshots = [card, cards.find((item) => item.id === card.id), previewCard?.id === card.id ? previewCard : null].filter(Boolean);
+    return snapshots.every((snapshot) =>
+      reportCardActionOptions(snapshot.status, reportActionFlags(snapshot)).some((option) => option.key === action && !option.disabled));
+  };
+
   const openPrincipalEditor = (card) => {
+    if (!canActOnReport(card, "editComment")) return;
     setPrincipalEditor({
       card,
       template_id: card.principal_comment_source_template_id || "",
@@ -527,7 +556,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   const savePrincipalComment = async (event) => {
     event.preventDefault();
-    if (!principalEditor || principalEditor.conflict) return;
+    if (!principalEditor || principalEditor.conflict || !canActOnReport(principalEditor.card, "editComment")) return;
     const allowedTemplateIds = new Set(principalEditorTemplateOptions.map((item) => item.value));
     const selectedTemplate = templates.find(
       (item) => item.id === principalEditor.template_id && allowedTemplateIds.has(item.id),
@@ -554,6 +583,9 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       await loadCards();
     } catch (requestError) {
       showError(getErrorMessage(requestError, "Could not update the principal comment."));
+      if (await refreshLifecycleConflict(requestError)) {
+        setPrincipalEditor((current) => current ? { ...current, conflict: true } : null);
+      }
     } finally {
       setSaving("");
     }
@@ -563,36 +595,28 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     <ReportCardActionMenu
       studentLabel={card.student_name || card.admission_number || "student"}
       status={card.status}
-      outdated={card.is_outdated}
-      hasRevisionDraft={periodsWithDraft.has(cardPeriodKey(card))}
-      busy={saving === card.id}
+      {...reportActionFlags(card)}
       onPreview={() => preview.open(card.id)}
       onEditComment={() => openPrincipalEditor(card)}
       onPublish={() => publish(card)}
-      onRevise={() => setRevisionTarget(card)}
+      onRevise={() => { if (canActOnReport(card, "revise")) setRevisionTarget(card); }}
     />
   );
 
   const previewActions = (card) => (
     <>
-      {card.status === "draft" && (
-        <>
-          <Button type="button" variant="outline" onClick={() => openPrincipalEditor(card)}>Edit principal comment</Button>
-          <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
-            Regenerate draft
-          </Button>
-          {!card.is_outdated && (
-            <Button type="button" variant="success" disabled={saving === card.id} onClick={() => publish(card)}>
-              <CheckCircle2 className="h-4 w-4" /> {saving === card.id ? "Publishing..." : "Publish official version"}
-            </Button>
-          )}
-        </>
-      )}
-      {card.status === "published" && !periodsWithDraft.has(cardPeriodKey(card)) && (
-        <Button type="button" variant="outline" disabled={saving === card.id} onClick={() => setRevisionTarget(card)}>
-          Create editable revision
+      {reportCardActionOptions(card.status, reportActionFlags(card)).filter((option) => option.key !== "preview").map(({ key, label }) => (
+        <Button key={key} type="button" variant={key === "publish" ? "success" : "outline"}
+          disabled={!canActOnReport(card, key)}
+          onClick={() => {
+            if (!canActOnReport(card, key)) return;
+            if (key === "editComment") openPrincipalEditor(card);
+            if (key === "publish") void publish(card);
+            if (key === "revise") setRevisionTarget(card);
+          }}>
+          {key === "publish" ? <><CheckCircle2 className="h-4 w-4" /> Publish official version</> : key === "editComment" ? "Edit principal comment" : label}
         </Button>
-      )}
+      ))}
     </>
   );
 
@@ -789,7 +813,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               onChange={(value) => updateFilters({ record_state: value })}
               options={[
                 { value: "current", label: "Current" },
-                { value: "outdated", label: "Outdated" },
+                { value: "outdated", label: "Outdated / superseded" },
               ]}
               placeholder="Current + outdated"
               clearable
@@ -831,7 +855,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 card.status === "draft" && !card.principal_comment ? " · No principal comment" : ""
               }`
             }
-            renderStatus={(card) => (card.is_outdated ? "outdated" : card.status)}
+            renderStatus={reportCardDisplayStatus}
             renderActions={rowActions}
             renderInspector={(card, updating) => <ReportInspector card={card} actions={updating ? null : rowActions(card)} />}
           />
@@ -878,7 +902,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             </p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setPrincipalEditor(null)}>Cancel</Button>
-              <Button type="submit" disabled={saving === "principal" || principalEditor.conflict}>{saving === "principal" ? "Saving..." : "Save principal comment"}</Button>
+              <Button type="submit" disabled={principalEditor.conflict || !canActOnReport(principalEditor.card, "editComment")}>{saving === "principal" ? "Saving..." : "Save principal comment"}</Button>
             </div>
           </form>
         ) : null}
@@ -903,7 +927,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               <Button type="button" variant="outline" disabled={saving === revisionTarget.id} onClick={() => setRevisionTarget(null)}>
                 Cancel
               </Button>
-              <Button type="button" disabled={saving === revisionTarget.id} onClick={() => regenerate(revisionTarget)}>
+              <Button type="button" disabled={!canActOnReport(revisionTarget, "revise")} onClick={() => regenerate(revisionTarget)}>
                 {saving === revisionTarget.id
                   ? "Creating..."
                   : revisionTarget.status === "published"
@@ -919,7 +943,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             <span className="font-semibold text-text">
               {revisionTarget.student_name || revisionTarget.admission_number || "Student"}
             </span>{" "}
-            · Version {revisionTarget.version || 1} · {humanize(revisionTarget.status)}
+            · Version {revisionTarget.version || 1} · {humanize(reportCardDisplayStatus(revisionTarget))}
+            {!saving && !canActOnReport(revisionTarget, "revise") ? (
+              <p role="status" className="mt-2 text-warning">This report is no longer eligible for revision. Close this dialog and open the latest report.</p>
+            ) : null}
           </div>
         ) : null}
       </Modal>
@@ -950,7 +977,7 @@ function ReportInspector({ card, actions }) {
             <p className="font-semibold text-text">{card.student_name || card.admission_number || "Student"}</p>
             <p className="mt-1 text-xs text-text-muted">Version {card.version || 1}</p>
           </div>
-          <StatusBadge value={card.is_outdated ? "outdated" : card.status} />
+          <StatusBadge value={reportCardDisplayStatus(card)} />
         </div>
       </div>
       <div className="divide-y divide-border/70">

@@ -10,7 +10,12 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache.events import commit_with_cache_events
-from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
+from app.core.exceptions import (
+    BadRequestException,
+    ConflictException,
+    ForbiddenException,
+    NotFoundException,
+)
 from app.modules.academic_sync.cache import cached_authorized_read
 from app.modules.auth_identity.models import ActorType
 from app.modules.classes.models import (
@@ -891,8 +896,13 @@ class ReportCardService:
         existing = await ReportCardRepository.get_by_id(
             db, actor.tenant_id, report_card_id, lock=True
         )
-        if existing is None or existing.superseded_at is not None:
+        if existing is None:
             raise NotFoundException("Report card not found.")
+        if existing.superseded_at is not None:
+            raise ConflictException(
+                "This report version has been superseded. Open the latest report to continue.",
+                payload={"conflict_code": "report_card_superseded"},
+            )
         if existing.status == ReportCardStatus.ARCHIVED:
             raise BadRequestException("Archived report cards cannot be regenerated.")
 
@@ -912,7 +922,10 @@ class ReportCardService:
             existing.academic_term_id,
         )
         if current_draft is not None and current_draft.id != existing.id:
-            raise BadRequestException("A replacement draft already exists.")
+            raise ConflictException(
+                "A replacement draft already exists. Open the existing draft to continue.",
+                payload={"conflict_code": "report_card_revision_exists"},
+            )
 
         card = await ReportCardService._create_card_from_results(
             db,
@@ -945,8 +958,13 @@ class ReportCardService:
         payload: ReportCardPrincipalCommentUpdate,
     ) -> ReportCardResponse:
         card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id, lock=True)
-        if card is None or card.superseded_at is not None:
+        if card is None:
             raise NotFoundException("Report card not found.")
+        if card.superseded_at is not None:
+            raise ConflictException(
+                "This report version has been superseded. Open the latest report to continue.",
+                payload={"conflict_code": "report_card_superseded"},
+            )
         if card.status != ReportCardStatus.DRAFT:
             raise BadRequestException("Published report revisions are immutable.")
 
@@ -1256,7 +1274,12 @@ class ReportCardService:
         card = await ReportCardRepository.get_by_id(db, actor.tenant_id, report_card_id, lock=True)
         if card is None:
             raise NotFoundException("Report card not found.")
-        if card.status != ReportCardStatus.DRAFT or card.superseded_at is not None:
+        if card.superseded_at is not None:
+            raise ConflictException(
+                "This report version has been superseded. Open the latest report to continue.",
+                payload={"conflict_code": "report_card_superseded"},
+            )
+        if card.status != ReportCardStatus.DRAFT:
             raise BadRequestException("Only the current draft can be published.")
         if card.is_outdated:
             raise BadRequestException(

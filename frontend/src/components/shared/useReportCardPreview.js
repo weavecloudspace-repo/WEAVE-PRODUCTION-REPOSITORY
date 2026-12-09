@@ -86,5 +86,6 @@ export default function useReportCardPreview(role, { enabled = true } = {}) {
     open,
     close,
     updateCard,
+    refresh: () => loadPreview({ quiet: true, priority: true }),
   };
 }
