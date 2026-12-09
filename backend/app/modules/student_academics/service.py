@@ -3021,7 +3021,7 @@ class StudentAcademicService:
         )
         if previous != AcademicResultStatus.LOCKED and result.status == AcademicResultStatus.LOCKED:
             ReportReadinessCache.defer_result_invalidation(db, result)
-        await commit_with_cache_events(db)
+        await db.commit()
         return await StudentAcademicService._build_result_response(db, result)
 
     @staticmethod
@@ -3084,7 +3084,7 @@ class StudentAcademicService:
             acting_admin_id=actor.id,
             reason=payload.reason,
         )
-        await commit_with_cache_events(db)
+        await db.commit()
         return await StudentAcademicService._build_result_response(db, result)
 
     @staticmethod
