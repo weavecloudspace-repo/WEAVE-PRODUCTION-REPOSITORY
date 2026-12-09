@@ -97,6 +97,13 @@ function ResultsPage() {
     };
   }, []);
 
+  const pendingRefresh = useRef(null);
+  const queueRefresh = (refreshRoster) => {
+    pendingRefresh.current = {
+      refreshRoster: Boolean(refreshRoster || pendingRefresh.current?.refreshRoster),
+    };
+  };
+
   const fetchAssignment = async ({ quiet = false, refreshRoster = true, controller }) => {
     if (quiet && savingStudentId) { queueRefresh(refreshRoster); return; }
     refreshRoster = refreshRoster || rosterLoading || rosterRefreshPending.current;
@@ -170,12 +177,6 @@ function ResultsPage() {
   const selectedAssignment = assignments.find(
     (assignment) => assignment.id === selectedAssignmentId,
   );
-  const pendingRefresh = useRef(null);
-  const queueRefresh = (refreshRoster) => {
-    pendingRefresh.current = {
-      refreshRoster: Boolean(refreshRoster || pendingRefresh.current?.refreshRoster),
-    };
-  };
   useAcademicRealtime({
     enabled: Boolean(selectedAssignmentId && term?.id),
     domains: ["results"],

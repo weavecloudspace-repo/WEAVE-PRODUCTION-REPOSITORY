@@ -43,7 +43,12 @@ test("report detail reads are role-scoped and family previews require published 
   assert.match(source, /getMyReportCard\(cardId, options\)/);
   assert.match(source, /getAdminReportCard\(cardId, options\)/);
   assert.match(source, /role !== "admin" && String\(card.status\).toLowerCase\(\) !== "published"/);
-  assert.match(source, /controller.abort\(\)/);
+  assert.match(source, /useAcademicRequestQueue\(requestKey/);
+  assert.match(source, /controller.signal.aborted/);
+  const hook = await read("hooks/useAcademicRequestQueue.js");
+  assert.match(hook, /queue.stop\(\)/);
+  const queue = await read("utils/academicRequestQueue.js");
+  assert.match(queue, /active\?\.abort\(\)/);
 });
 
 test("preview uses a responsive matrix and print-safe continuation tables", async () => {
