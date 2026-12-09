@@ -1,3 +1,5 @@
+import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
+import { readFilterScope, replaceFilterScope } from "../../utils/workspaceFilters";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
@@ -127,6 +129,12 @@ function StatusBadge({ value }) {
 function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const { showSuccess, showError, showWarning } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { saved, remember } = useWorkspaceFilters("admin-report-cards");
+  const scopeFields = ["class_id", "academic_session_id", "academic_term_id"];
+  const [initialFilters] = useState(() => readFilterScope(
+    searchParams, activeTab === "overview" ? saved : {}, scopeFields,
+  ));
+  const baselineLoaded = useRef(false);
   const [sessions, setSessions] = useState([]);
   const [terms, setTerms] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -135,8 +143,8 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const [cards, setCards] = useState([]);
   const [cardTotal, setCardTotal] = useState(0);
   const [cardPage, setCardPage] = useState(0);
-  const [cardSearch, setCardSearch] = useState("");
-  const [appliedCardSearch, setAppliedCardSearch] = useState("");
+  const [cardSearch, setCardSearch] = useState(initialFilters.search || "");
+  const [appliedCardSearch, setAppliedCardSearch] = useState((initialFilters.search || "").trim());
   const cardRequestVersion = useRef(0);
   const overviewRequestVersion = useRef(0);
 
@@ -144,13 +152,13 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     const timer = window.setTimeout(() => setAppliedCardSearch(cardSearch.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [cardSearch]);
-  const [filters, setFilters] = useState(() => ({
-    class_id: searchParams.get("class_id") || "",
-    academic_session_id: searchParams.get("academic_session_id") || "",
-    academic_term_id: searchParams.get("academic_term_id") || "",
-    status: "",
-    record_state: "",
-  }));
+  const [filters, setFilters] = useState({
+    class_id: "",
+    academic_session_id: "",
+    academic_term_id: "",
+    status: ["draft", "published", "archived"].includes(initialFilters.status) ? initialFilters.status : "",
+    record_state: ["current", "outdated"].includes(initialFilters.record_state) ? initialFilters.record_state : "",
+  });
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [principalMode, setPrincipalMode] = useState("default");
   const [principalTemplateId, setPrincipalTemplateId] = useState("");
@@ -204,11 +212,15 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setTerms(nextTerms);
       setClasses(nextClasses);
       setTemplates(asItems(templateResponse).filter((item) => item.status === "active"));
+      const restoreInitialFilters = !baselineLoaded.current;
+      baselineLoaded.current = true;
       setFilters((current) => {
-        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, current);
+        const requested = restoreInitialFilters ? initialFilters : current;
+        const { session, term } = resolveAcademicResultPeriod(nextSessions, nextTerms, requested);
+        const classId = nextClasses.some((item) => item.id === requested.class_id) ? requested.class_id : nextClasses[0]?.id || "";
         return {
           ...current,
-          class_id: nextClasses.some((item) => item.id === current.class_id) ? current.class_id : nextClasses[0]?.id || "",
+          class_id: classId,
           academic_session_id: session?.id || "",
           academic_term_id: term?.id || "",
         };
@@ -221,7 +233,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     } finally {
       setLoading(false);
     }
-  }, [onContextChange, showError]);
+  }, [initialFilters, onContextChange, showError]);
 
   const loadOverview = useCallback(async ({ quiet = false } = {}) => {
     const version = ++overviewRequestVersion.current;
@@ -382,6 +394,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   );
 
   const updateFilters = (patch) => {
+    if (activeTab === "overview") {
+      remember({ ...filters, search: cardSearch, ...patch });
+      replaceFilterScope(searchParams, setSearchParams, scopeFields, patch);
+    }
     cardRequestVersion.current++;
     if ("class_id" in patch || "academic_session_id" in patch || "academic_term_id" in patch) {
       overviewRequestVersion.current++;
@@ -785,7 +801,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
             }
             items={cards}
             searchValue={cardSearch}
-            onSearchChange={(value) => { setCardPage(0); setCardSearch(value); }}
+            onSearchChange={(value) => { setCardPage(0); setCardSearch(value); remember({ ...filters, search: value }); }}
             loading={loading}
             updating={cardsUpdating}
             updateLabel="Updating report cards…"

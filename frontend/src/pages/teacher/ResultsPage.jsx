@@ -1,3 +1,5 @@
+import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
+import { restoreSelection } from "../../utils/workspaceFilters";
 import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { LockKeyhole, Save, Search } from "lucide-react";
@@ -30,6 +32,8 @@ const studentName = (student) =>
 const scoreKey = (studentId, componentId) => `${studentId}:${componentId}`;
 
 function ResultsPage() {
+  const { saved, remember } = useWorkspaceFilters("teacher-results");
+  const initialFilters = useRef(saved);
   const [assignments, setAssignments] = useState([]);
   const [scheme, setScheme] = useState(null);
   const [session, setSession] = useState(null);
@@ -66,7 +70,10 @@ function ResultsPage() {
 
         const nextAssignments = assignmentResponse?.items || [];
         setAssignments(nextAssignments);
-        setSelectedAssignmentId(nextAssignments[0]?.id || "");
+        const initial = initialFilters.current;
+        const assignmentId = restoreSelection(nextAssignments, initial.assignmentId);
+        setSelectedAssignmentId(assignmentId || "");
+        if (assignmentId && assignmentId === initial.assignmentId) setSearch(initial.search || "");
         setScheme(assessmentScheme || null);
         const context = currentAcademicContext(sessionResponse, termResponse);
         setSession(context.session);
@@ -189,6 +196,7 @@ function ResultsPage() {
 
   const changeAssignment = (id) => {
     if (id === selectedAssignmentId) return;
+    remember({ assignmentId: id, search: "" });
     requestGeneration.current += 1;
     setStudents([]);
     setResultsByStudent({});
@@ -459,7 +467,7 @@ function ResultsPage() {
                   aria-label="Search students by name or admission number"
                   placeholder="Search students or admission number"
                   value={search}
-                  onChange={(event) => { setSearch(event.target.value); setPage(0); }}
+                  onChange={(event) => { setSearch(event.target.value); remember({ assignmentId: selectedAssignmentId, search: event.target.value }); setPage(0); }}
                   className="input-base h-10 pl-9"
                 />
               </label>

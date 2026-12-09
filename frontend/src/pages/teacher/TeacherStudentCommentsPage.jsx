@@ -1,3 +1,5 @@
+import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
+import { readFilterScope, replaceFilterScope } from "../../utils/workspaceFilters";
 import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
 import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search, TriangleAlert } from "lucide-react";
@@ -85,13 +87,11 @@ function SelectField({ label, value, options, onChange, placeholder, disabled, s
 
 function TeacherStudentCommentsPage() {
   const { showSuccess, showError } = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { saved, remember } = useWorkspaceFilters("teacher-broadsheet");
   const { state } = useLocation();
-  const initialScope = useRef({
-    class_id: searchParams.get("class_id"),
-    academic_session_id: searchParams.get("academic_session_id"),
-    academic_term_id: searchParams.get("academic_term_id"),
-  });
+  const scopeFields = ["class_id", "academic_session_id", "academic_term_id"];
+  const [initial] = useState(() => readFilterScope(searchParams, saved, scopeFields));
   const rosterRequest = useRef(null);
   const [assignmentScope, setAssignmentScope] = useState(null);
   const [sessions, setSessions] = useState([]);
@@ -115,8 +115,13 @@ function TeacherStudentCommentsPage() {
   const [resultStudentId, setResultStudentId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [studentStatus, setStudentStatus] = useState("all");
-  const [studentSearch, setStudentSearch] = useState(() => state?.broadsheetSearch || "");
+  const [studentStatus, setStudentStatus] = useState(() => STATUS_OPTIONS.some((option) => option.value === initial.status) ? initial.status : "all");
+  const [studentSearch, setStudentSearch] = useState(() => state?.broadsheetSearch || initial.search || "");
+  const rememberBroadsheet = (patch) => {
+    remember({ class_id: classId, academic_session_id: sessionId, academic_term_id: termId,
+      status: studentStatus, search: studentSearch, ...patch });
+    replaceFilterScope(searchParams, setSearchParams, scopeFields, patch, { resetPage: true });
+  };
 
   const startupRosterKey = classId && sessionId && termId && terms.some((item) => item.id === termId)
     ? new URLSearchParams({ class_id: classId, academic_session_id: sessionId, academic_term_id: termId }).toString()
@@ -137,7 +142,7 @@ function TeacherStudentCommentsPage() {
         if (!active) return;
         setAssignmentScope(scopeResponse);
         setSessions(asItems(sessionResponse));
-        const requested = initialScope.current;
+        const requested = initial;
         const classes = scopeResponse?.classes || [];
         setClassId(
           classes.find((item) => item.class_id === requested.class_id)?.class_id ||
@@ -161,7 +166,7 @@ function TeacherStudentCommentsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initial]);
 
   useEffect(() => {
     let active = true;
@@ -440,11 +445,11 @@ function TeacherStudentCommentsPage() {
 
             <Card className="rounded-lg p-4 sm:p-5">
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <SelectField label="Class" value={classId} options={classOptions} onChange={(value) => { setPage(1); setClassId(value); }} />
-                <SelectField label="Academic session" value={sessionId} options={sessionOptions} onChange={(value) => { setPage(1); setTerms([]); setTermId(""); setSessionId(value); }} />
-                <SelectField label="Academic term" value={termId} options={termOptions} onChange={(value) => { setPage(1); setTermId(value); }} disabled={!sessionId} />
+                <SelectField label="Class" value={classId} options={classOptions} onChange={(value) => { setPage(1); setClassId(value); rememberBroadsheet({ class_id: value }); }} />
+                <SelectField label="Academic session" value={sessionId} options={sessionOptions} onChange={(value) => { setPage(1); setTerms([]); setTermId(""); setSessionId(value); rememberBroadsheet({ academic_session_id: value, academic_term_id: "" }); }} />
+                <SelectField label="Academic term" value={termId} options={termOptions} onChange={(value) => { setPage(1); setTermId(value); rememberBroadsheet({ academic_term_id: value }); }} disabled={!sessionId} />
                 <SelectField label="Comment status" value={studentStatus} options={STATUS_OPTIONS} searchable={false}
-                  onChange={(value) => { setPage(1); setStudentStatus(value); }} />
+                  onChange={(value) => { setPage(1); setStudentStatus(value); rememberBroadsheet({ status: value }); }} />
               </div>
               <TeacherCommentJobActions
                 classId={classId}
@@ -472,7 +477,7 @@ function TeacherStudentCommentsPage() {
                       type="search"
                       className="input-base w-full rounded-lg pl-9"
                       value={studentSearch}
-                      onChange={(event) => { setPage(1); setStudentSearch(event.target.value); }}
+                      onChange={(event) => { setPage(1); setStudentSearch(event.target.value); rememberBroadsheet({ search: event.target.value }); }}
                       placeholder="Search name or admission number"
                     />
                   </label>
