@@ -1,0 +1,116 @@
+name: Ruff autoformat
+
+on:
+  pull_request:
+    branches: [staging, master]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "**/*.py"
+      - ".github/workflows/ruff-autoformat.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruff-autoformat-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format changed Python files
+    # Never write to forks, release branches, or PRs opened by bots.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref != 'staging' &&
+      github.event.pull_request.head.ref != 'master' &&
+      github.event.pull_request.head.ref != 'production-hardening' &&
+      github.event.pull_request.head.ref != github.event.repository.default_branch &&
+      github.event.pull_request.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - name: Check out same-repository PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: List tracked Python changes
+        id: changed
+        shell: bash
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]]
+          git check-ref-format "refs/heads/$HEAD_BRANCH"
+          git diff --name-only -z --diff-filter=ACMR "$BASE_SHA"...HEAD \
+            > "$RUNNER_TEMP/ruff-diff"
+          : > "$RUNNER_TEMP/ruff-files"
+          while IFS= read -r -d '' path; do
+            if [[ "$path" == *.py && -f "$path" && ! -L "$path" ]]; then
+              printf '%s\0' "$path" >> "$RUNNER_TEMP/ruff-files"
+            fi
+          done < "$RUNNER_TEMP/ruff-diff"
+          if [[ -s "$RUNNER_TEMP/ruff-files" ]]; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changed Python files."
+          fi
+
+      - name: Install uv
+        if: steps.changed.outputs.python == 'true'
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+
+      - name: Format with the locked Ruff version
+        id: apply
+        if: steps.changed.outputs.python == 'true'
+        shell: bash
+        run: |
+          mapfile -d '' -t files < "$RUNNER_TEMP/ruff-files"
+          # Keep this pin aligned with backend/uv.lock. Do not install or run PR dependencies.
+          uvx --no-config --isolated ruff@0.16.0 format --config backend/pyproject.toml -- "${files[@]}"
+          uvx --no-config --isolated ruff@0.16.0 format --check --config backend/pyproject.toml -- "${files[@]}"
+          git --literal-pathspecs add -- "${files[@]}"
+          if ! git diff --cached --quiet; then
+            git diff --cached --binary > "$RUNNER_TEMP/ruff-autoformat.patch"
+            echo "formatted=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save formatting patch
+        if: steps.apply.outputs.formatted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruff-autoformat
+          path: ${{ runner.temp }}/ruff-autoformat.patch
+          retention-days: 3
+
+      - name: Commit formatting to the PR branch
+        if: steps.apply.outputs.formatted == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$HEAD_BRANCH" in staging|master|production-hardening|'') exit 1 ;; esac
+          gh auth setup-git
+          ref="refs/heads/$HEAD_BRANCH"
+          remote="$(git ls-remote --exit-code origin "$ref")"
+          if [[ "$remote" != "$HEAD_SHA"$'\t'"$ref" ]]; then
+            echo "::notice::The source branch moved. Its latest run will recheck formatting."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              -c core.hooksPath=/dev/null commit -m "style: format changed Python files with Ruff"
+          if ! git push origin "HEAD:$ref"; then
+            echo "::error::Could not update the source branch. Apply the ruff-autoformat patch artifact locally or run Ruff and push the result."
+            exit 1
+          fi
+          echo "::notice::Ruff formatting committed. If GitHub prompts to approve the new head's CI runs, approve them before merging."
