@@ -67,13 +67,15 @@ async def test_worker_result_and_report_changes_reach_redis(
     try:
         redis = cache_redis.get_redis()
         assert redis is not None
-        async with redis.pubsub() as subscription:
-            await subscription.subscribe(REALTIME_CHANNEL)
-            await subscription.get_message(timeout=2)
-
-            async def perform(job, domain, expected_status):
-                claimed = await worker._step(tenant_id, job.id, job.revision)
-                assert claimed is not None and claimed[0] == "running"
+        async def perform(job, domain, expected_status):
+            claimed = await worker._step(tenant_id, job.id, job.revision)
+            assert claimed is not None and claimed[0] == "running"
+            # Subscribe after the claim: setup/comment writes may publish their own hints.
+            # A fresh subscription can only observe this committed job chunk.
+            async with redis.pubsub() as subscription:
+                await subscription.subscribe(REALTIME_CHANNEL)
+                acknowledgement = await subscription.get_message(timeout=2)
+                assert acknowledgement is not None and acknowledgement["type"] == "subscribe"
                 await redis.set(keys[domain], "old-generation", ex=60)
                 committed = await worker._step(tenant_id, job.id, claimed[1])
                 assert committed is not None and committed[0] == "completed"
@@ -93,48 +95,48 @@ async def test_worker_result_and_report_changes_reach_redis(
                             and domain in event["data"]["domains"]
                         ):
                             break
-                assert str(class_id) in event["data"]["class_ids"]
-                assert str(w.term.id) in event["data"]["term_ids"]
-                assert await redis.get(keys[domain]) is None
-                async with sessions() as reader:
-                    if domain == "results":
-                        current = await reader.get(StudentSubjectResult, result.id)
-                    else:
-                        current = await reader.scalar(
-                            select(ReportCard).where(
-                                ReportCard.student_id == student.id,
-                                ReportCard.superseded_at.is_(None),
-                            )
+            assert str(class_id) in event["data"]["class_ids"]
+            assert str(w.term.id) in event["data"]["term_ids"]
+            assert await redis.get(keys[domain]) is None
+            async with sessions() as reader:
+                if domain == "results":
+                    current = await reader.get(StudentSubjectResult, result.id)
+                else:
+                    current = await reader.scalar(
+                        select(ReportCard).where(
+                            ReportCard.student_id == student.id,
+                            ReportCard.superseded_at.is_(None),
                         )
-                    assert current is not None and current.status == expected_status
+                    )
+                assert current is not None and current.status == expected_status
 
-            for age, status in enumerate(
-                (
-                    AcademicResultStatus.SUBMITTED,
-                    AcademicResultStatus.APPROVED,
-                    AcademicResultStatus.LOCKED,
-                )
-            ):
-                job = await enqueue(
-                    w,
-                    "result.transition",
-                    age,
-                    target_status=status.value,
-                    confirmation="BULK_TRANSITION_RESULTS",
-                )
-                await perform(job, "results", status)
+        for age, status in enumerate(
+            (
+                AcademicResultStatus.SUBMITTED,
+                AcademicResultStatus.APPROVED,
+                AcademicResultStatus.LOCKED,
+            )
+        ):
+            job = await enqueue(
+                w,
+                "result.transition",
+                age,
+                target_status=status.value,
+                confirmation="BULK_TRANSITION_RESULTS",
+            )
+            await perform(job, "results", status)
 
-            await w.db.refresh(result)
-            await ReportCommentService.save_teacher_comment(
-                w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
-            )
-            await w.db.commit()
-            generation = await enqueue(w, "report.generate", 3)
-            await perform(generation, "report_cards", ReportCardStatus.DRAFT)
-            publication = await enqueue(
-                w, "report.publish", 4, confirmation="BULK_PUBLISH_REPORT_CARDS"
-            )
-            await perform(publication, "report_cards", ReportCardStatus.PUBLISHED)
+        await w.db.refresh(result)
+        await ReportCommentService.save_teacher_comment(
+            w.db, teacher=w.teachers[0], student_id=student.id, payload=payload(w), submit=True
+        )
+        await w.db.commit()
+        generation = await enqueue(w, "report.generate", 3)
+        await perform(generation, "report_cards", ReportCardStatus.DRAFT)
+        publication = await enqueue(
+            w, "report.publish", 4, confirmation="BULK_PUBLISH_REPORT_CARDS"
+        )
+        await perform(publication, "report_cards", ReportCardStatus.PUBLISHED)
     finally:
         redis = cache_redis.get_redis()
         if redis is not None:
