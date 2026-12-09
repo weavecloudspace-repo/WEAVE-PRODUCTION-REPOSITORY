@@ -2,6 +2,7 @@ import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
 import { restoreSelection } from "../../utils/workspaceFilters";
 import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { isOwnAcademicChange } from "../../utils/academicRealtimeScope";
 import { LockKeyhole, Save, Search } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -96,12 +97,11 @@ function ResultsPage() {
     };
   }, []);
 
-  const loadAssignment = async ({ quiet = false, refreshRoster = true } = {}) => {
+  const fetchAssignment = async ({ quiet = false, refreshRoster = true, controller }) => {
     if (quiet && savingStudentId) return;
     refreshRoster = refreshRoster || rosterLoading || rosterRefreshPending.current;
     rosterRequest.current?.abort();
     rosterRefreshPending.current = refreshRoster;
-    const controller = new AbortController();
     rosterRequest.current = controller;
     const generation = ++requestGeneration.current;
     const isCurrent = () => !controller.signal.aborted && generation === requestGeneration.current;
@@ -155,11 +155,13 @@ function ResultsPage() {
     }
   };
 
+  const assignmentKey = JSON.stringify([selectedAssignmentId, session?.id, term?.id]);
+  const loadAssignment = useAcademicRequestQueue(assignmentKey, fetchAssignment);
   const loadCurrentAssignment = useEffectEvent((options) => loadAssignment(options));
   useEffect(() => {
     void loadCurrentAssignment();
     return () => rosterRequest.current?.abort();
-  }, [selectedAssignmentId, session, term]);
+  }, [assignmentKey]);
 
   const components = useMemo(
     () => [...(scheme?.components || [])].sort((a, b) => a.position - b.position),

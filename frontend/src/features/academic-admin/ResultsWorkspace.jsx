@@ -1,6 +1,7 @@
 import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
 import { readFilterScope, replaceFilterScope } from "../../utils/workspaceFilters";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { reconcileAdminResultDraft } from "./academicResultDraft";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import { ArrowLeft, ClipboardList, LockKeyhole, Plus } from "lucide-react";
@@ -327,7 +328,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     }
   }, [filters.class_id, showError]);
 
-  const loadResults = useCallback(async ({ quiet = false } = {}) => {
+  const fetchResults = useCallback(async ({ quiet = false, signal } = {}) => {
     const backgroundRefresh = quiet && settledResultsRef.current === resultsKey;
     if (!backgroundRefresh) setResultsListError("");
     const requestVersion = ++resultsRequestVersion.current;
@@ -346,22 +347,23 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
         search: appliedResultSearch || undefined,
         skip: resultPage * PAGE_SIZE,
         limit: PAGE_SIZE,
-      });
-      if (requestVersion !== resultsRequestVersion.current) return;
+      }, { signal });
+      if (signal?.aborted || requestVersion !== resultsRequestVersion.current) return;
       setResults(asItems(response));
       setResultTotal(Number(response?.total || 0));
     } catch (requestError) {
-      if (requestVersion !== resultsRequestVersion.current || backgroundRefresh) return;
+      if (signal?.aborted || requestVersion !== resultsRequestVersion.current || backgroundRefresh) return;
       setResults([]);
       setResultTotal(0);
       setResultsListError(getErrorMessage(requestError, "Could not load results."));
     } finally {
-      if (requestVersion === resultsRequestVersion.current) {
+      if (!signal?.aborted && requestVersion === resultsRequestVersion.current) {
         settledResultsRef.current = resultsKey;
         setSettledResultsKey(resultsKey);
       }
     }
   }, [filters, resultPage, appliedResultSearch, resultsKey]);
+  const loadResults = useAcademicRequestQueue(resultsKey, fetchResults);
 
   const draftKey = JSON.stringify([activeTab, filters.class_id, filters.academic_session_id,
     filters.academic_term_id, form.student_id, form.teacher_assignment_id]);

@@ -2,6 +2,7 @@ import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
 import { readFilterScope, replaceFilterScope } from "../../utils/workspaceFilters";
 import FilterListFeedback from "../../components/shared/FilterListFeedback";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { CheckCircle2, FilePenLine, FileText, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -211,7 +212,7 @@ function TeacherStudentCommentsPage() {
     };
   }, [sessionId, showError]);
 
-  const reloadBroadsheet = useCallback(async ({ quiet = false } = {}) => {
+  const fetchBroadsheet = useCallback(async ({ quiet = false, controller } = {}) => {
     rosterRequest.current?.abort();
     if (!quiet) {
       setRosterData(null);
@@ -221,7 +222,6 @@ function TeacherStudentCommentsPage() {
       setRosterLoading(false);
       return;
     }
-    const controller = new AbortController();
     rosterRequest.current = controller;
     const scope = { class_id: classId, academic_session_id: sessionId, academic_term_id: termId };
     const requestKey = new URLSearchParams(scope).toString();
@@ -256,6 +256,8 @@ function TeacherStudentCommentsPage() {
       }
     }
   }, [classId, sessionId, termId, terms]);
+  const broadsheetKey = JSON.stringify([classId, sessionId, termId, terms.some((item) => item.id === termId)]);
+  const reloadBroadsheet = useAcademicRequestQueue(broadsheetKey, fetchBroadsheet);
 
   useEffect(() => {
     reloadBroadsheet();

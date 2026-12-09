@@ -1,6 +1,7 @@
 import { useWorkspaceFilters } from "../../hooks/useWorkspaceFilters";
 import { readFilterScope, replaceFilterScope } from "../../utils/workspaceFilters";
 import { useAcademicRealtime } from "../../hooks/useAcademicRealtime";
+import { useAcademicRequestQueue } from "../../hooks/useAcademicRequestQueue";
 import { useDashboardStartupPending } from "../../components/layout/dashboardStartupContext";
 import {
   ArrowLeft,
@@ -235,10 +236,11 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     }
   }, [initialFilters, onContextChange, showError]);
 
-  const loadOverview = useCallback(async ({ quiet = false } = {}) => {
+  const fetchOverview = useCallback(async ({ quiet = false, signal } = {}) => {
     const version = ++overviewRequestVersion.current;
     if (!filters.class_id || !filters.academic_session_id || !filters.academic_term_id) {
       setOverview(null);
+      setOverviewLoading(false);
       return;
     }
     if (!quiet) setOverviewLoading(true);
@@ -248,14 +250,14 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
         limit: READINESS_PAGE_SIZE,
-      });
-      if (version === overviewRequestVersion.current) setOverview(response);
+      }, { signal });
+      if (!signal?.aborted && version === overviewRequestVersion.current) setOverview(response);
     } catch (requestError) {
-      if (version !== overviewRequestVersion.current || quiet) return;
+      if (signal?.aborted || version !== overviewRequestVersion.current || quiet) return;
       setOverview(null);
       showError(getErrorMessage(requestError, "Could not load report readiness."));
     } finally {
-      if (version === overviewRequestVersion.current) setOverviewLoading(false);
+      if (!signal?.aborted && version === overviewRequestVersion.current) setOverviewLoading(false);
     }
   }, [
     filters.academic_session_id,
@@ -264,7 +266,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     showError,
   ]);
 
-  const loadCards = useCallback(async ({ quiet = false } = {}) => {
+  const overviewKey = JSON.stringify([activeTab, filters.class_id, filters.academic_session_id, filters.academic_term_id]);
+  const loadOverview = useAcademicRequestQueue(overviewKey, fetchOverview);
+
+  const fetchCards = useCallback(async ({ quiet = false, signal } = {}) => {
     const backgroundRefresh = quiet && settledCardsRef.current === cardsKey;
     if (!backgroundRefresh) setCardsListError("");
     const requestVersion = ++cardRequestVersion.current;
@@ -288,22 +293,23 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
         search: appliedCardSearch || undefined,
         skip: cardPage * CARD_PAGE_SIZE,
         limit: CARD_PAGE_SIZE,
-      });
-      if (requestVersion !== cardRequestVersion.current) return;
+      }, { signal });
+      if (signal?.aborted || requestVersion !== cardRequestVersion.current) return;
       setCards(asItems(response));
       setCardTotal(Number(response?.total || 0));
     } catch (requestError) {
-      if (requestVersion !== cardRequestVersion.current || backgroundRefresh) return;
+      if (signal?.aborted || requestVersion !== cardRequestVersion.current || backgroundRefresh) return;
       setCards([]);
       setCardTotal(0);
       setCardsListError(getErrorMessage(requestError, "Could not load report cards."));
     } finally {
-      if (requestVersion === cardRequestVersion.current) {
+      if (!signal?.aborted && requestVersion === cardRequestVersion.current) {
         settledCardsRef.current = cardsKey;
         setSettledCardsKey(cardsKey);
       }
     }
   }, [cardPage, cardsKey, filters, appliedCardSearch]);
+  const loadCards = useAcademicRequestQueue(cardsKey, fetchCards);
 
   const principalCardId = principalEditor?.card.id;
   const principalRefresh = useRef(null);
