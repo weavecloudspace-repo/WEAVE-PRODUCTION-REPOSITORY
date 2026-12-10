@@ -295,6 +295,12 @@ class AuthRefreshToken(UUIDMixin, TimestampMixin, Base):
             "used_at",
             "revoked_at",
         ),
+        Index(
+            "ix_auth_refresh_tokens_predecessor",
+            "session_id",
+            "replaced_by_token_id",
+            "refresh_operation_id",
+        ),
     )
 
     @staticmethod

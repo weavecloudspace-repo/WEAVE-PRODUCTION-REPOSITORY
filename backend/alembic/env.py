@@ -225,9 +225,47 @@ def _include_name(
     return True
 
 
+def _student_name_index_matches(connection: Any, index: sa.Index) -> bool:
+    """Compare the full PostgreSQL DDL instead of a lossy expression reflection."""
+
+    row = (
+        connection.execute(
+            sa.text(
+                """
+            SELECT pg_get_indexdef(i.indexrelid, 0, false) AS definition,
+                   i.indisvalid AND i.indisready AND i.indislive AS usable
+            FROM pg_index i
+            JOIN pg_class t ON t.oid = i.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_class idx ON idx.oid = i.indexrelid
+            WHERE n.nspname = 'public' AND t.relname = 'students'
+              AND idx.relname = :name
+            """
+            ),
+            {"name": index.name},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        return False
+
+    expected = str(sa.schema.CreateIndex(index).compile(dialect=connection.dialect))
+    # The table qualification can differ with search_path; the catalog query
+    # above independently verifies the actual schema and table.
+    expected = expected.replace(" ON public.students ", " ON students ", 1)
+    actual = row["definition"].replace(" ON public.students ", " ON students ", 1)
+    if not row["usable"] or actual != expected:
+        raise RuntimeError(
+            f"Schema drift for {index.name}: index is invalid or its PostgreSQL DDL differs."
+        )
+    return True
+
+
 def _include_object(
     database_fk_signatures: set[tuple[Any, ...]],
     database_named_fk_signatures: dict[str, tuple[Any, ...]],
+    connection: Any | None = None,
 ):
     def include_object(
         obj: Any,
@@ -249,6 +287,26 @@ def _include_object(
             database_signature = database_named_fk_signatures.get(name)
             metadata_signature = METADATA_NAMED_FK_SIGNATURES.get(name)
             if database_signature is not None and database_signature == metadata_signature:
+                return False
+
+        if (
+            type_ == "index"
+            and name == "ix_students_tma_full_name_trgm"
+            and isinstance(obj, sa.Index)
+            and obj.table.name == "students"
+            and _normalized_schema(obj.table.schema) == "public"
+            and connection is not None
+        ):
+            metadata_index = compare_to if reflected else obj
+            if reflected and metadata_index is None:
+                student_table = target_metadata.tables.get("public.students")
+                if student_table is not None:
+                    metadata_index = next(
+                        (index for index in student_table.indexes if index.name == name), None
+                    )
+            if isinstance(metadata_index, sa.Index) and _student_name_index_matches(
+                connection, metadata_index
+            ):
                 return False
 
         if type_ == "index" and isinstance(obj, sa.Index) and compare_to is None:
@@ -301,6 +359,7 @@ def _configure_context(
         "include_object": _include_object(
             database_fk_signatures or set(),
             database_named_fk_signatures or {},
+            connection,
         ),
     }
     if connection is None:
