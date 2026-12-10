@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import BackgroundTasks
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.security import hash_refresh_token
@@ -14,6 +15,7 @@ from app.modules.auth import session_service
 from app.modules.auth.models import AuthRefreshToken, AuthSession, AuthSessionActorType
 from app.modules.auth.repository import AuthRefreshTokenRepository, AuthSessionRepository
 from app.modules.auth.session_service import AuthSessionService
+from app.modules.teachers.repository import TeacherMembershipRepository
 
 
 @pytest.fixture
@@ -209,3 +211,50 @@ async def test_legacy_client_rotates_without_redis(rotation):
     assert old.refresh_operation_id is None
     AuthRefreshTokenRepository.mark_used.assert_awaited_once()
     db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor_type", list(AuthSessionActorType))
+async def test_refresh_lookup_locks_family_before_token_in_two_queries(actor_type):
+    session = AuthSession(id=uuid4(), actor_type=actor_type)
+    token = AuthRefreshToken(id=uuid4(), session_id=session.id)
+    db = AsyncMock(spec=AsyncSession)
+    db.execute.side_effect = [
+        Mock(scalar_one_or_none=Mock(return_value=session)),
+        Mock(scalar_one_or_none=Mock(return_value=token)),
+    ]
+
+    actual = await AuthSessionService._lock_refresh_session(db, "test-hash")
+
+    assert actual == (session, token)
+    assert db.execute.await_count == 2
+    first, second = db.execute.await_args_list
+    family_sql = str(first.args[0].compile(dialect=postgresql.dialect()))
+    token_sql = str(second.args[0].compile(dialect=postgresql.dialect()))
+    assert "JOIN public.auth_refresh_tokens" in family_sql
+    assert family_sql.rstrip().endswith("FOR UPDATE OF auth_sessions")
+    assert "FROM public.auth_refresh_tokens" in token_sql
+    assert token_sql.rstrip().endswith("FOR UPDATE")
+
+
+@pytest.mark.asyncio
+async def test_unknown_refresh_hash_does_not_lock_token():
+    db = AsyncMock(spec=AsyncSession)
+    db.execute.return_value = Mock(scalar_one_or_none=Mock(return_value=None))
+
+    assert await AuthSessionService._lock_refresh_session(db, "unknown") == (None, None)
+    assert db.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_teacher_refresh_can_load_account_in_membership_query():
+    db = AsyncMock(spec=AsyncSession)
+    db.execute.return_value = Mock(scalar_one_or_none=Mock(return_value=None))
+
+    await TeacherMembershipRepository.get_by_id(db, uuid4(), tenant_id=uuid4(), join_account=True)
+
+    db.execute.assert_awaited_once()
+    query = db.execute.await_args.args[0]
+    sql = str(query.compile(dialect=postgresql.dialect()))
+    assert "JOIN" in sql
+    assert "FOR UPDATE" not in sql

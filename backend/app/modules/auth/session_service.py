@@ -302,6 +302,7 @@ class AuthSessionService:
                 session.actor_id,
                 tenant_id=session.tenant_id,
                 load_account=True,
+                join_account=True,
             )
             if (
                 membership is None
@@ -354,10 +355,7 @@ class AuthSessionService:
         db: AsyncSession, token_hash: str
     ) -> tuple[AuthSession | None, AuthRefreshToken | None]:
         """Acquire the family lock before any token row lock."""
-        session_id = await AuthRefreshTokenRepository.get_session_id_by_hash(db, token_hash)
-        if session_id is None:
-            return None, None
-        session = await AuthSessionRepository.get_session_by_id(db, session_id, lock=True)
+        session = await AuthSessionRepository.get_session_for_refresh_hash(db, token_hash)
         if session is None:
             return None, None
         token = await AuthRefreshTokenRepository.get_by_hash(db, token_hash, lock=True)
