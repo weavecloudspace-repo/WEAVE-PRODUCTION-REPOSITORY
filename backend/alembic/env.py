@@ -228,9 +228,10 @@ def _include_name(
 def _student_name_index_matches(connection: Any, index: sa.Index) -> bool:
     """Compare the full PostgreSQL DDL instead of a lossy expression reflection."""
 
-    row = connection.execute(
-        sa.text(
-            """
+    row = (
+        connection.execute(
+            sa.text(
+                """
             SELECT pg_get_indexdef(i.indexrelid, 0, false) AS definition,
                    i.indisvalid AND i.indisready AND i.indislive AS usable
             FROM pg_index i
@@ -240,9 +241,12 @@ def _student_name_index_matches(connection: Any, index: sa.Index) -> bool:
             WHERE n.nspname = 'public' AND t.relname = 'students'
               AND idx.relname = :name
             """
-        ),
-        {"name": index.name},
-    ).mappings().one_or_none()
+            ),
+            {"name": index.name},
+        )
+        .mappings()
+        .one_or_none()
+    )
     if row is None:
         return False
 
