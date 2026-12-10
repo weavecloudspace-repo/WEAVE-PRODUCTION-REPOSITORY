@@ -119,6 +119,7 @@ class TeacherMembershipRepository:
         lock: bool = False,
         load_account: bool = True,
         load_subjects: bool = False,
+        join_account: bool = False,
     ) -> TeacherMembership | None:
         filters = [TeacherMembership.id == membership_id]
         if tenant_id is not None:
@@ -126,9 +127,8 @@ class TeacherMembershipRepository:
 
         query = select(TeacherMembership).where(*filters)
         if load_account:
-            query = query.options(
-                selectinload(TeacherMembership.teacher_account),
-            )
+            account_loader = joinedload if join_account and not lock else selectinload
+            query = query.options(account_loader(TeacherMembership.teacher_account))
         if load_subjects:
             query = query.options(
                 selectinload(
