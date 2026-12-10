@@ -52,6 +52,22 @@ class AuthSessionRepository:
         return result.scalar_one_or_none()
 
     @staticmethod
+    async def get_session_for_refresh_hash(
+        db: AsyncSession,
+        token_hash: str,
+    ) -> AuthSession | None:
+        """Resolve and lock the session without locking the token row."""
+
+        query = (
+            select(AuthSession)
+            .join(AuthRefreshToken, AuthRefreshToken.session_id == AuthSession.id)
+            .where(AuthRefreshToken.token_hash == token_hash)
+            .with_for_update(of=AuthSession)
+        )
+        result = await db.execute(query)
+        return result.scalar_one_or_none()
+
+    @staticmethod
     async def get_session_by_jti(
         db: AsyncSession,
         session_jti: str,
