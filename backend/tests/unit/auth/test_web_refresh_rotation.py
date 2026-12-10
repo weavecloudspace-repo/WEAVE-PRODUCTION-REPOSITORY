@@ -231,10 +231,10 @@ async def test_refresh_lookup_locks_family_before_token_in_two_queries(actor_typ
     first, second = db.execute.await_args_list
     family_sql = str(first.args[0].compile(dialect=postgresql.dialect()))
     token_sql = str(second.args[0].compile(dialect=postgresql.dialect()))
-    assert "JOIN auth_refresh_tokens" in family_sql
-    assert "FOR UPDATE OF auth_sessions" in family_sql
-    assert "FOR UPDATE" in token_sql
-    assert "FROM auth_refresh_tokens" in token_sql
+    assert "JOIN public.auth_refresh_tokens" in family_sql
+    assert family_sql.rstrip().endswith("FOR UPDATE OF auth_sessions")
+    assert "FROM public.auth_refresh_tokens" in token_sql
+    assert token_sql.rstrip().endswith("FOR UPDATE")
 
 
 @pytest.mark.asyncio
