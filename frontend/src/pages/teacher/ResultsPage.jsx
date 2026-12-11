@@ -130,7 +130,7 @@ function ResultsPage() {
           controller.signal,
         ) : Promise.resolve(null),
         loadAllItems(
-          (params) => academicService.listTeacherResults({
+          (params) => academicService.listTeacherWorkspaceResults({
             ...params,
             teacher_assignment_id: selectedAssignmentId,
             academic_session_id: session.id,
