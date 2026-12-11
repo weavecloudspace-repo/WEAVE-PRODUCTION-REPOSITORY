@@ -11,13 +11,17 @@ from sqlalchemy import String, and_, cast, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException, NotFoundException
-from app.modules.cbt.enums import CBTResultIngestionStatus
+from app.modules.cbt.enums import CBTResultIngestionOutcome, CBTResultIngestionStatus
 from app.modules.cbt.models import CBTServer
 from app.modules.cbt.results.models import (
     CBTResultIngestionBatch,
     CBTResultIngestionItem,
 )
 from app.modules.cbt.results.repository import CBTResultIngestionRepository
+from app.modules.cbt.results.rollback_models import (
+    CBTResultRollbackItem,
+    CBTResultRollbackOperation,
+)
 from app.modules.cbt.results.schemas import (
     CBTResultAuditFilterOption,
     CBTResultAuditFilterOptionsResponse,
@@ -230,6 +234,51 @@ class CBTResultIngestionAuditService:
             for student_id, first_name, last_name, admission_number in rows
         }
 
+        # Read completed withdrawals separately from immutable ingestion decisions.
+        ingestion = CBTResultIngestionItem
+        batch = CBTResultIngestionBatch
+        operation = CBTResultRollbackOperation
+        rollback_item = CBTResultRollbackItem
+        applied_ids = {item.id for item in items if item.outcome == CBTResultIngestionOutcome.APPLIED}
+        rolled_back_at: dict[UUID, datetime] = {}
+        if applied_ids:
+            rollback_rows = (
+                await db.execute(
+                    select(ingestion.id, func.max(rollback_item.processed_at))
+                    .select_from(ingestion)
+                    .join(
+                        batch,
+                        and_(
+                            batch.id == ingestion.ingestion_batch_id,
+                            batch.tenant_id == ingestion.tenant_id,
+                        ),
+                    )
+                    .join(
+                        operation,
+                        and_(
+                            operation.tenant_id == batch.tenant_id,
+                            operation.cbt_server_id == batch.cbt_server_id,
+                            operation.source_batch_id == batch.batch_id,
+                        ),
+                    )
+                    .join(
+                        rollback_item,
+                        and_(
+                            rollback_item.rollback_operation_id == operation.id,
+                            rollback_item.tenant_id == operation.tenant_id,
+                            rollback_item.student_id == ingestion.submitted_student_id,
+                        ),
+                    )
+                    .where(
+                        ingestion.tenant_id == tenant_id,
+                        ingestion.id.in_(applied_ids),
+                        rollback_item.status == "completed",
+                    )
+                    .group_by(ingestion.id)
+                )
+            ).all()
+            rolled_back_at = dict(rollback_rows)
+
         responses: list[CBTResultIngestionItemResponse] = []
         for item in items:
             identity = students.get(item.submitted_student_id)
@@ -247,6 +296,7 @@ class CBTResultIngestionAuditService:
                     update={
                         "student_name": student_name,
                         "student_admission_number": admission_number,
+                        "rolled_back_at": rolled_back_at.get(item.id),
                     }
                 )
             )
