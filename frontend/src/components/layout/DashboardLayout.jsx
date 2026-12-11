@@ -52,6 +52,7 @@ import SidebarContent from "./Sidebar";
 import Topbar from "./Topbar";
 import { onboardingModalCopy } from "./navConfig";
 import useOnboardingGate from "./useOnboardingGate";
+import { getDashboardPageMeta, registerDashboardPageMeta } from "./dashboardPageMeta";
 
 const DashboardShellContext = createContext(null);
 const PULL_REFRESH_THRESHOLD = 68;
@@ -61,16 +62,6 @@ const DRAWER_CENTER_START_MIN = 0.28;
 const DRAWER_CENTER_START_MAX = 0.72;
 const GESTURE_ACTIVATION_DISTANCE = 12;
 const AI_CHAT_LAUNCHER_VISIBLE = false;
-
-function getDefaultPageMeta(role, onboardingModalEnabled = true) {
-  return {
-    role,
-    title: null,
-    description: null,
-    actions: null,
-    onboardingModalEnabled,
-  };
-}
 
 function getRole(user, fallback) {
   return String(
@@ -864,40 +855,19 @@ export function DashboardShell({
   onboardingModalEnabled = true,
 }) {
   const location = useLocation();
-  const [pageMeta, setPageMetaState] = useState(() =>
-    getDefaultPageMeta(role, onboardingModalEnabled),
+  const scope = JSON.stringify([location.pathname, role, onboardingModalEnabled]);
+  const [registration, setRegistration] = useState(null);
+  const pageMeta = getDashboardPageMeta(
+    registration, scope, role, onboardingModalEnabled,
   );
-
-  useEffect(() => {
-    setPageMetaState(getDefaultPageMeta(role, onboardingModalEnabled));
-  }, [location.pathname, role, onboardingModalEnabled]);
 
   const setPageMeta = useCallback(
     (meta) => {
-      setPageMetaState((current) => {
-        const next = {
-          role: meta.role || role,
-          title: meta.title || null,
-          description: meta.description || null,
-          actions: meta.actions || null,
-          onboardingModalEnabled:
-            meta.onboardingModalEnabled ?? onboardingModalEnabled,
-        };
-
-        if (
-          current.role === next.role &&
-          current.title === next.title &&
-          current.description === next.description &&
-          current.actions === next.actions &&
-          current.onboardingModalEnabled === next.onboardingModalEnabled
-        ) {
-          return current;
-        }
-
-        return next;
-      });
+      setRegistration((current) =>
+        registerDashboardPageMeta(current, scope, meta, role, onboardingModalEnabled),
+      );
     },
-    [onboardingModalEnabled, role],
+    [scope, role, onboardingModalEnabled],
   );
 
   const shellContext = useMemo(() => ({ setPageMeta }), [setPageMeta]);
