@@ -365,6 +365,11 @@ export const academicService = {
       `/teachers/academics/results${queryString(params)}`,
       requestOptions,
     ),
+  listTeacherWorkspaceResults: (params, requestOptions) =>
+    api.get(
+      `/teachers/academics/workspace-results${queryString(params)}`,
+      requestOptions,
+    ),
   saveTeacherResult: (payload, requestOptions) =>
     api.post("/teachers/academics/results", payload, requestOptions),
 
