@@ -10,6 +10,7 @@ from app.modules.student_academics.models import AssessmentComponent, TeacherAss
 from app.modules.student_academics.schemas import StudentSubjectResultUpsert
 from app.modules.student_academics.service import StudentAcademicService
 from app.modules.student_academics.teacher_result_service import TeacherResultService
+from app.modules.student_academics.teacher_workspace_read import read_teacher_workspace_results
 
 
 @pytest.mark.asyncio
@@ -88,6 +89,31 @@ async def test_staff_writes_reject_old_versions_even_when_total_is_unchanged(tma
         w.db, w.teachers[1], teacher_assignment_id=current.id
     )
     assert hidden == ([], 0), "Do not widen ordinary historical listing access."
+
+    workspace = await read_teacher_workspace_results(
+        w.db,
+        w.teachers[1],
+        teacher_assignment_id=current.id,
+        academic_session_id=w.session.id,
+        academic_term_id=w.term.id,
+    )
+    assert workspace.total == 1
+    assert workspace.items[0].id == admin_updated.id
+    assert workspace.items[0].teacher_assignment_id == previous.id
+    assert workspace.items[0].updated_at == admin_updated.updated_at
+    assert {part.assessment_component_id: part.score for part in workspace.items[0].components} == {
+        w.component.id: Decimal("10"),
+        second.id: Decimal("10"),
+    }
+    for actor, assignment in ((w.teachers[0], current), (w.teachers[0], previous)):
+        with pytest.raises(ForbiddenException):
+            await read_teacher_workspace_results(
+                w.db,
+                actor,
+                teacher_assignment_id=assignment.id,
+                academic_session_id=w.session.id,
+                academic_term_id=w.term.id,
+            )
 
     with pytest.raises(NotFoundException) as inactive:
         await teacher_save(payload(9, 11, None))
