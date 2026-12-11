@@ -239,7 +239,9 @@ class CBTResultIngestionAuditService:
         batch = CBTResultIngestionBatch
         operation = CBTResultRollbackOperation
         rollback_item = CBTResultRollbackItem
-        applied_ids = {item.id for item in items if item.outcome == CBTResultIngestionOutcome.APPLIED}
+        applied_ids = {
+            item.id for item in items if item.outcome == CBTResultIngestionOutcome.APPLIED
+        }
         rolled_back_at: dict[UUID, datetime] = {}
         if applied_ids:
             rollback_rows = (
