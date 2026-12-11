@@ -15,7 +15,9 @@ from app.modules.student_academics.teacher_workspace_read import read_teacher_wo
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("same_teacher", [False, True])
-async def test_staff_writes_reject_old_versions_even_when_total_is_unchanged(tma_world, same_teacher):
+async def test_staff_writes_reject_old_versions_even_when_total_is_unchanged(
+    tma_world, same_teacher
+):
     w = tma_world
     student, _ = await w.student()
     second = await w.add(
@@ -131,9 +133,7 @@ async def test_staff_writes_reject_old_versions_even_when_total_is_unchanged(tma
     assert "current_result" not in denied.value.payload
 
     with pytest.raises(ConflictException) as conflict:
-        await TeacherResultService.upsert_manual_scores(
-            w.db, teacher=successor, payload=inherited
-        )
+        await TeacherResultService.upsert_manual_scores(w.db, teacher=successor, payload=inherited)
     authorized_baseline = conflict.value.payload["current_result"]
     assert authorized_baseline["id"] == str(admin_updated.id)
     assert authorized_baseline["student_id"] == str(student.id)
@@ -143,8 +143,6 @@ async def test_staff_writes_reject_old_versions_even_when_total_is_unchanged(tma
             "expected_updated_at": authorized_baseline["updated_at"],
         }
     )
-    saved = await TeacherResultService.upsert_manual_scores(
-        w.db, teacher=successor, payload=retry
-    )
+    saved = await TeacherResultService.upsert_manual_scores(w.db, teacher=successor, payload=retry)
     assert saved.id == admin_updated.id
     assert saved.teacher_assignment_id == current.id

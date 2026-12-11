@@ -10,7 +10,10 @@ from app.modules.student_academics.assessment_repository import AssessmentReposi
 from app.modules.student_academics.curriculum_models import StudentElectiveSelection
 from app.modules.student_academics.curriculum_service import CurriculumResolutionService
 from app.modules.student_academics.models import StudentSubjectResult, TeacherAssignment
-from app.modules.student_academics.repository import ResultResponseMetadata, StudentAcademicRepository
+from app.modules.student_academics.repository import (
+    ResultResponseMetadata,
+    StudentAcademicRepository,
+)
 from app.modules.student_academics.schemas import StudentSubjectResultListResponse
 from app.modules.student_academics.service import StudentAcademicService
 from app.modules.student_academics.tma_score_ownership import score_row_ids, tma_managed_score_ids
@@ -52,9 +55,8 @@ async def read_teacher_workspace_results(
         or not term.is_current
     ):
         raise NotFoundException("Current academic session or term not found.")
-    if (
-        (term.end_date and assignment.effective_from > term.end_date)
-        or (assignment.effective_to and term.start_date and assignment.effective_to < term.start_date)
+    if (term.end_date and assignment.effective_from > term.end_date) or (
+        assignment.effective_to and term.start_date and assignment.effective_to < term.start_date
     ):
         raise ForbiddenException("Teacher assignment does not overlap the current term.")
 
@@ -65,7 +67,11 @@ async def read_teacher_workspace_results(
         academic_term_id=term.id,
     )
     subject = next(
-        (item for item in subjects if item.curriculum_subject_id == assignment.curriculum_subject_id),
+        (
+            item
+            for item in subjects
+            if item.curriculum_subject_id == assignment.curriculum_subject_id
+        ),
         None,
     )
     if subject is None:
