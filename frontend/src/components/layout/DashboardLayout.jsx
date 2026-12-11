@@ -867,7 +867,7 @@ export function DashboardShell({
         registerDashboardPageMeta(current, scope, meta, role, onboardingModalEnabled),
       );
     },
-    [scope, role, onboardingModalEnabled],
+    [scope, role, onboardingModalEnabled, setRegistration],
   );
 
   const shellContext = useMemo(() => ({ setPageMeta }), [setPageMeta]);
