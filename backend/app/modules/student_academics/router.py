@@ -68,6 +68,7 @@ from app.modules.student_academics.schemas import (
     TeacherAssignmentScheduleUpdate,
 )
 from app.modules.student_academics.service import StudentAcademicService
+from app.modules.student_academics.teacher_workspace_read import read_teacher_workspace_results
 from app.modules.students.models import Student
 from app.modules.students.read_service import StudentReadService
 from app.modules.students.schemas import StudentListResponse
@@ -847,6 +848,29 @@ async def list_teacher_results(
             "skip": skip,
             "limit": limit,
         },
+    )
+
+
+@teacher_router.get("/workspace-results", response_model=StudentSubjectResultListResponse)
+async def list_teacher_workspace_results(
+    response: Response,
+    db: DbSession,
+    current_teacher: CurrentTeacher,
+    teacher_assignment_id: UUID,
+    academic_session_id: UUID,
+    academic_term_id: UUID,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
+) -> StudentSubjectResultListResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await read_teacher_workspace_results(
+        db,
+        current_teacher,
+        teacher_assignment_id=teacher_assignment_id,
+        academic_session_id=academic_session_id,
+        academic_term_id=academic_term_id,
+        skip=skip,
+        limit=limit,
     )
 
 
