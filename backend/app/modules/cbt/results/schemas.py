@@ -183,6 +183,7 @@ class CBTResultIngestionItemResponse(CBTResultOutputBase):
     updated_at: datetime
     student_name: str | None = None
     student_admission_number: str | None = None
+    rolled_back_at: datetime | None = None
 
 
 class CBTResultIngestionBatchListResponse(CBTResultOutputBase):
