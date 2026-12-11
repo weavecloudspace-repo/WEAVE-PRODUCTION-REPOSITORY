@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
@@ -8,10 +9,12 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.core.exceptions import BadRequestException, NotFoundException
+from app.modules.cbt.enums import CBTResultIngestionOutcome
 from app.modules.cbt.results.audit_service import (
     CBTResultIngestionAuditService,
     _exam_display_label,
 )
+from app.modules.cbt.results.models import CBTResultIngestionItem
 
 
 def test_exam_display_label_uses_human_academic_context() -> None:
@@ -186,3 +189,53 @@ async def test_scoped_options_skip_exam_query_and_keep_subject_level_pairs() -> 
     assert options.exams == []
     assert [option.academic_level_id for option in options.subject_levels] == [jss3, ss1]
     assert len(options.subjects) == 1
+
+
+@pytest.mark.asyncio
+async def test_audit_enriches_completed_rollbacks_without_changing_ingestion() -> None:
+    tenant_id, batch_id = uuid4(), uuid4()
+    original_time = datetime(2026, 9, 8, tzinfo=timezone.utc)
+    rollback_time = datetime(2026, 9, 9, tzinfo=timezone.utc)
+
+    def applied_item() -> CBTResultIngestionItem:
+        return CBTResultIngestionItem(
+            id=uuid4(),
+            tenant_id=tenant_id,
+            ingestion_batch_id=batch_id,
+            submitted_student_id=uuid4(),
+            incoming_score=Decimal("45"),
+            resulting_score=Decimal("45"),
+            outcome=CBTResultIngestionOutcome.APPLIED,
+            processed_at=original_time,
+            created_at=original_time,
+            updated_at=original_time,
+        )
+
+    rolled_back, retained = applied_item(), applied_item()
+    students = Mock()
+    students.all.return_value = []
+    rollbacks = Mock()
+    rollbacks.all.return_value = [(rolled_back.id, rollback_time)]
+    db = AsyncMock()
+    db.execute.side_effect = [students, rollbacks]
+
+    responses = await CBTResultIngestionAuditService._enrich_items(
+        db, tenant_id=tenant_id, items=[rolled_back, retained]
+    )
+
+    assert responses[0].rolled_back_at == rollback_time
+    assert responses[0].outcome == CBTResultIngestionOutcome.APPLIED
+    assert responses[0].resulting_score == Decimal("45")
+    assert rolled_back.outcome == CBTResultIngestionOutcome.APPLIED
+    assert responses[1].rolled_back_at is None
+    assert db.execute.await_count == 2
+
+    statement = db.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(statement)
+    assert "cbt_result_rollback_items.status" in sql
+    assert "cbt_result_rollback_operations.source_batch_id" in sql
+    assert "cbt_result_rollback_operations.cbt_server_id" in sql
+    assert "cbt_result_rollback_items.student_id" in sql
+    assert "cbt_result_rollback_items.tenant_id" in sql
+    assert "completed" in statement.params.values()
+    assert tenant_id in statement.params.values()
