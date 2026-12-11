@@ -1114,12 +1114,22 @@ export default function CBTResultLedgerPage({ role = "admin" }) {
                                 <p className="mt-0.5 text-xs text-text-muted">{item.student_admission_number}</p>
                               ) : null}
                             </td>
-                            <td className="px-4 py-3"><OutcomeBadge outcome={item.outcome} /></td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-col items-start gap-1">
+                                <OutcomeBadge outcome={item.outcome} />
+                                {item.rolled_back_at ? <Badge variant="warning">Rolled back</Badge> : null}
+                              </div>
+                            </td>
                             <td className="px-4 py-3 text-right font-semibold text-text">{formatScore(item.incoming_score)}</td>
                             <td className="px-4 py-3 text-right text-text-muted">{formatScore(item.previous_score)}</td>
                             <td className="px-4 py-3 text-right font-semibold text-text">{formatScore(item.resulting_score)}</td>
                             <td className="max-w-sm px-4 py-3 text-xs">
                               <p className="text-text-muted">{outcomeExplanation(item.outcome)}</p>
+                              {item.rolled_back_at ? (
+                                <p className="mt-1 text-warning">
+                                  CBT contribution withdrawn {formatDateTime(item.rolled_back_at)}. Scores shown are from the original ingestion.
+                                </p>
+                              ) : null}
                               {isScoreConflict ? (
                                 <div className="mt-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-text">
                                   <p className="font-semibold text-warning">Score conflict evidence</p>
