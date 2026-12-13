@@ -5,6 +5,7 @@ import * as React from "react";
 import { transformWithOxc } from "vite";
 import { cleanText } from "../../src/utils/academicDashboard.js";
 import { formatAssessmentCell } from "../../src/utils/assessmentMatrix.js";
+import { hybridCbtState } from "../../src/utils/hybridCbtState.js";
 import {
   displayStatusLabel,
   hasValue,
@@ -142,13 +143,16 @@ test("subject cards show all recorded marks except incomplete hybrid components"
   assert.equal(nodes.some((node) => node.props.role === "meter"), false);
 });
 
-test("subject details still show synced CBT marks while theory is pending", async () => {
+test("subject details show theory only for exams with theory marks allocated", async () => {
   const renderAssessment = await loadComponent(
     "../../src/pages/student/StudentSubjectDetailsPage.jsx",
     "renderStudentAssessment",
-    { React, hasValue, formatAssessmentCell },
+    { React, hasValue, formatAssessmentCell, hybridCbtState },
   );
-  const nodes = elements(renderAssessment({
+  const labels = (cell) => elements(renderAssessment(cell))
+    .filter((node) => node.type === "span")
+    .map((node) => [node.props.children].flat().join(""));
+  const split = {
     score: 15,
     maximum: 60,
     component: {
@@ -159,13 +163,29 @@ test("subject details still show synced CBT marks while theory is pending", asyn
       theory_score: null,
       theory_maximum_score: 30,
     },
-  }));
-  const labels = nodes
-    .filter((node) => node.type === "span")
-    .map((node) => [node.props.children].flat().join(""));
-  assert.ok(labels.includes("CBT: 15/30"));
-  assert.ok(labels.includes("Theory: Awaiting marks"));
-  assert.equal(labels.some((label) => label.endsWith("%")), false);
+  };
+  assert.deepEqual(labels(split), ["15/60", "CBT: 15/30", "Theory: Awaiting marks"]);
+  assert.deepEqual(labels({
+    ...split,
+    component: { ...split.component, is_complete: true, theory_score: 0 },
+  }), ["15/60", "25.0%", "CBT: 15/30", "Theory: 0/30"]);
+
+  const full = {
+    score: "40.00",
+    maximum: "70.00",
+    component: {
+      ...split.component,
+      is_complete: true,
+      cbt_score: "40.00",
+      cbt_maximum_score: "70.00",
+      theory_maximum_score: "0.00",
+    },
+  };
+  assert.deepEqual(labels(full), ["40.00/70.00", "57.1%", "CBT: 40.00/70.00"]);
+  assert.equal(labels({
+    ...full,
+    component: { ...full.component, theory_maximum_score: null },
+  }).some((label) => label.startsWith("Theory:")), false);
 });
 
 async function panelHarness(workspace, onSave) {

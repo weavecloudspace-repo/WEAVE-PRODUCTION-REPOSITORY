@@ -13,6 +13,7 @@ import { realtimeClient } from "../../services/realtimeClient";
 import { cleanText } from "../../utils/academicDashboard";
 import { buildAssessmentMatrix, formatAssessmentCell } from "../../utils/assessmentMatrix";
 import { cn } from "../../utils/cn";
+import { hybridCbtState } from "../../utils/hybridCbtState";
 import StudentSubjectTma from "../../features/tma/student/StudentSubjectTma";
 import {
   displayStatusLabel,
@@ -42,11 +43,13 @@ function renderStudentAssessment(cell) {
           <span className="mt-1 block break-words text-xs text-text-muted">
             CBT: {formatAssessmentCell({ score: component.cbt_score, maximum: component.cbt_maximum_score })}
           </span>
-          <span className="mt-1 block break-words text-xs text-text-muted">
-            Theory: {hasValue(component.theory_score)
-              ? formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })
-              : "Awaiting marks"}
-          </span>
+          {hybridCbtState(component) === "split" ? (
+            <span className="mt-1 block break-words text-xs text-text-muted">
+              Theory: {hasValue(component.theory_score)
+                ? formatAssessmentCell({ score: component.theory_score, maximum: component.theory_maximum_score })
+                : "Awaiting marks"}
+            </span>
+          ) : null}
         </>
       ) : null}
       {!hasValue(cell.score) ? <span className="mt-1 block text-xs text-text-muted">Awaiting marks</span> : null}
