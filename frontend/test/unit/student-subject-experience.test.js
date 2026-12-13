@@ -4,6 +4,7 @@ import test from "node:test";
 import * as React from "react";
 import { transformWithOxc } from "vite";
 import { cleanText } from "../../src/utils/academicDashboard.js";
+import { formatAssessmentCell } from "../../src/utils/assessmentMatrix.js";
 import {
   displayStatusLabel,
   hasValue,
@@ -102,6 +103,69 @@ test("draft subject cards show recorded components without releasing official to
   assert.match(contents, /In progress/);
   assert.match(contents, /CBT Exam/);
   assert.doesNotMatch(contents, /Awaiting marks/);
+});
+
+test("subject cards show all recorded marks except incomplete hybrid components", () => {
+  const component = (name, score, options = {}) => ({
+    assessment_component_id: name,
+    name,
+    score,
+    maximum_score: 20,
+    ...options,
+  });
+  const card = {
+    id: "subject",
+    status: "in_progress",
+    total_score: null,
+    maximum_score: 100,
+    components: [
+      component("CA 1", 0),
+      component("CA 2", 12),
+      component("CA 3", 16),
+      component("CBT pending", 8, { is_hybrid: true, is_complete: false, theory_score: 8 }),
+      component("Theory pending", 10, { is_hybrid: true, is_complete: false, cbt_score: 10 }),
+      component("Hybrid exam", 18, { is_hybrid: true, is_complete: true, cbt_score: 10, theory_score: 8 }),
+      component("Fully CBT exam", 14, { is_hybrid: true, is_complete: true, cbt_score: 14, cbt_maximum_score: 20 }),
+      component("No score", null),
+    ],
+  };
+  const nodes = elements(cardComponent({ card }));
+  const rows = nodes.filter((node) => node.type === "p" && node.key !== null);
+  assert.deepEqual(rows.map((node) => node.props.children.join("")), [
+    "CA 1: 0 / 20",
+    "CA 2: 12 / 20",
+    "CA 3: 16 / 20",
+    "Hybrid exam: 18 / 20",
+    "Fully CBT exam: 14 / 20",
+  ]);
+  assert.ok(nodes.some((node) => node.props["aria-label"] === "Total score: awaiting marks"));
+  assert.equal(nodes.some((node) => node.props.role === "meter"), false);
+});
+
+test("subject details still show synced CBT marks while theory is pending", async () => {
+  const renderAssessment = await loadComponent(
+    "../../src/pages/student/StudentSubjectDetailsPage.jsx",
+    "renderStudentAssessment",
+    { React, hasValue, formatAssessmentCell },
+  );
+  const nodes = elements(renderAssessment({
+    score: 15,
+    maximum: 60,
+    component: {
+      is_hybrid: true,
+      is_complete: false,
+      cbt_score: 15,
+      cbt_maximum_score: 30,
+      theory_score: null,
+      theory_maximum_score: 30,
+    },
+  }));
+  const labels = nodes
+    .filter((node) => node.type === "span")
+    .map((node) => [node.props.children].flat().join(""));
+  assert.ok(labels.includes("CBT: 15/30"));
+  assert.ok(labels.includes("Theory: Awaiting marks"));
+  assert.equal(labels.some((label) => label.endsWith("%")), false);
 });
 
 async function panelHarness(workspace, onSave) {

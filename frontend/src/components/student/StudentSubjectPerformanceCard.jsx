@@ -130,11 +130,13 @@ function StudentSubjectPerformanceCard({
               <span className="text-xs font-medium text-primary">Elective</span>
             )}
           </div>
-          {card?.components?.filter((item) => hasValue(item.score)).slice(0, 2).map((item) => (
-            <p key={item.assessment_component_id} className="mt-2 text-xs font-medium text-primary">
-              {item.name}: {scoreDisplayValue(item.score)} / {scoreDisplayValue(item.maximum_score)}
-            </p>
-          ))}
+          {card?.components
+            ?.filter((item) => hasValue(item.score) && (!item.is_hybrid || item.is_complete))
+            .map((item) => (
+              <p key={item.assessment_component_id} className="mt-2 text-xs font-medium text-primary">
+                {item.name}: {scoreDisplayValue(item.score)} / {scoreDisplayValue(item.maximum_score)}
+              </p>
+            ))}
         </div>
         <ScoreRing score={card?.total_score} maximum={card?.maximum_score} />
       </div>
