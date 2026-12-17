@@ -24,7 +24,19 @@ const rememberGenerated = (response) => {
   return rememberRecord(reportCardsById, response);
 };
 
+const stampRoot = "/tenant-admin/academic/report-cards/school-stamp";
+
 export const reportCardService = {
+  getStamp: (signal) => api.get(stampRoot, { cache: "no-store", signal }),
+  getStampImage: (asset_id, signal) =>
+    api.getBlob(`${stampRoot}/image${queryString({ asset_id })}`, { cache: "no-store", signal }),
+  saveStamp: (file, expected) => {
+    const body = new FormData();
+    body.append("file", file);
+    return api.postForm(stampRoot + queryString({ expected }), body);
+  },
+  toggleStamp: (asset_id, enabled) => api.patch(stampRoot, { asset_id, enabled }),
+  removeStamp: (asset_id) => api.delete(stampRoot + queryString({ asset_id })),
   getReportImage: (role, reportCardId, childId, kind, options) => {
     const reportId = encodeURIComponent(reportCardId);
     const requestOptions = { ...options, cache: "no-store" };

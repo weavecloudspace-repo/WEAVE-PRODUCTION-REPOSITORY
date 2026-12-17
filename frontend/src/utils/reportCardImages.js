@@ -119,6 +119,7 @@ export async function loadReportCardImages(card, {
   fallback,
   fetchImage = globalThis.fetch,
   rasterize = rasterImage,
+  stampBlob,
 } = {}) {
   const entries = [
     ["logo", card.school_logo_url, "school logo"],
@@ -150,8 +151,14 @@ export async function loadReportCardImages(card, {
       return [kind, null, label];
     }
   }));
+  const images = Object.fromEntries(outcomes.map(([kind, image]) => [kind, image]));
+  if (card.has_school_stamp) {
+    // Use the exact authorized preview bytes. Never silently export an incomplete issuance.
+    images.stamp = await withDeadline((loadSignal) =>
+      rasterize(validateImage(stampBlob), "stamp", loadSignal), signal);
+  }
   return {
-    images: Object.fromEntries(outcomes.map(([kind, image]) => [kind, image])),
+    images,
     missing: outcomes.flatMap(([, , label]) => label ? [label] : []),
   };
 }

@@ -7,10 +7,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.media.models import (
@@ -29,7 +29,8 @@ class MediaAssetRepository:
     """Database operations for media asset metadata.
 
     This repository only manages database rows. It does not upload objects,
-    delete storage objects, generate signed URLs, or validate files.
+    delete storage objects, generate signed URLs, or validate files. Generic
+    lookups exclude stamps so no signed URL or metadata endpoint can serve them.
     """
 
     @staticmethod
@@ -130,6 +131,7 @@ class MediaAssetRepository:
 
         conditions = [
             MediaAsset.tenant_id == tenant_id,
+            MediaAsset.purpose != MediaPurpose.SCHOOL_STAMP,
             MediaAsset.id == media_asset_id,
         ]
 
@@ -160,6 +162,7 @@ class MediaAssetRepository:
 
         conditions = [
             MediaAsset.tenant_id == tenant_id,
+            MediaAsset.purpose != MediaPurpose.SCHOOL_STAMP,
             MediaAsset.owner_type == owner_type,
             MediaAsset.owner_id == owner_id,
             MediaAsset.purpose == purpose,
@@ -192,7 +195,10 @@ class MediaAssetRepository:
     ) -> tuple[list[MediaAsset], int]:
         """List media assets for a tenant with optional filters."""
 
-        conditions = [MediaAsset.tenant_id == tenant_id]
+        conditions = [
+            MediaAsset.tenant_id == tenant_id,
+            MediaAsset.purpose != MediaPurpose.SCHOOL_STAMP,
+        ]
 
         if filters is not None:
             if filters.owner_type is not None:
@@ -236,6 +242,7 @@ class MediaAssetRepository:
 
         conditions = [
             MediaAsset.tenant_id == tenant_id,
+            MediaAsset.purpose != MediaPurpose.SCHOOL_STAMP,
             MediaAsset.object_key == object_key,
         ]
 
@@ -304,7 +311,7 @@ class MediaAssetRepository:
         )
 
         await db.flush()
-        return int(result.rowcount or 0)
+        return int(cast(CursorResult, result).rowcount or 0)
 
     @staticmethod
     async def mark_asset_as_current(

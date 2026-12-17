@@ -8,6 +8,7 @@ report cards cannot drift apart.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -31,7 +32,7 @@ class ReportPerformance:
 
 def calculate_report_performance(
     results: list[StudentSubjectResult],
-    component_scores_by_result: dict[uuid.UUID, list[tuple[object, object]]],
+    component_scores_by_result: Mapping[uuid.UUID, Sequence[tuple[object, object]]],
 ) -> ReportPerformance | None:
     """Return a weighted percentage for one report scope.
 

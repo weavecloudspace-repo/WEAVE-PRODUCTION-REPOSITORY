@@ -83,3 +83,18 @@ test("prepared PDF retains both comments and omits signature lines", async () =>
   assert.match(result, /Keep it up\./);
   assert.doesNotMatch(result, /(?:teacher|principal) signature|_{5,}/i);
 });
+
+test("the PDF keeps the stamp with its frozen date and identifies drafts", async () => {
+  const { reportCardPdfDefinition, renderReportCardPdf } = await import("../../src/utils/renderReportCardPdf.js");
+  const card = { has_school_stamp: true, status: "draft" };
+  const stamp = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aFYAAAAASUVORK5CYII=";
+  assert.throws(() => reportCardPdfDefinition(card), /School stamp/);
+  assert.match(JSON.stringify(reportCardPdfDefinition(card, { stamp })), /Date added on publication/);
+  const issued = { ...card, status: "published", school_stamp_date: "2026-12-18" };
+  const definition = reportCardPdfDefinition(issued, { stamp });
+  const block = definition.content.at(-1).columns[1].at(-1);
+  assert.equal(block.unbreakable, true);
+  assert.equal(block.stack[0].image, stamp);
+  assert.equal(block.stack[1].text, "Published 18 December 2026");
+  assert.equal((await renderReportCardPdf(issued, { stamp })).type, "application/pdf");
+});

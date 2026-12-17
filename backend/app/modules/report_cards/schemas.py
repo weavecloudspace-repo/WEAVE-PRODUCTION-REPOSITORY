@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -122,6 +122,9 @@ class ReportCardResponse(OutputBase):
     principal_comment_source_template_id: uuid.UUID | None = None
     version: int = 1
     replaces_report_card_id: uuid.UUID | None = None
+    school_stamp_asset_id: uuid.UUID | None = Field(default=None, exclude=True)
+    has_school_stamp: bool = False
+    school_stamp_date: date | None = None
     published_at: datetime | None = None
     published_by: uuid.UUID | None = None
     is_outdated: bool = False

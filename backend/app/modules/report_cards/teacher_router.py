@@ -2,12 +2,12 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, TypeAlias
+from typing import Annotated, Any, TypeAlias
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
-from sqlalchemy import and_, func, select
+from sqlalchemy import Select, and_, func, select
 
 from app.core.dependencies.db import DbSession
 from app.core.dependencies.route_guards import get_current_teacher
@@ -73,7 +73,7 @@ def _class_scope(teacher: Teacher):
     )
 
 
-def _scoped_cards(teacher: Teacher, *entities):
+def _scoped_cards(teacher: Teacher, *entities) -> Select[tuple[Any, ...]]:
     return (
         select(*entities)
         .select_from(ReportCard)
@@ -268,6 +268,4 @@ async def get_teacher_report_card_media(
     report_card_id: UUID, kind: ReportMediaKind, db: DbSession, teacher: CurrentTeacher
 ) -> Response:
     card = await _assigned_published_card(db, teacher, report_card_id)
-    return await _report_media_response(
-        db, tenant_id=teacher.tenant_id, student_id=card.student_id, kind=kind
-    )
+    return await _report_media_response(db, tenant_id=teacher.tenant_id, card=card, kind=kind)

@@ -1,7 +1,7 @@
 from typing import Annotated, Literal, TypeAlias, TypedDict
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Response, UploadFile
 from fastapi.responses import HTMLResponse
 
 from app.core.dependencies.db import DbSession
@@ -13,7 +13,8 @@ from app.core.dependencies.route_guards import (
 from app.core.exceptions import ForbiddenException, NotFoundException
 from app.modules.academic_sync.cache import cached_authorized_read
 from app.modules.parents.models import Parent
-from app.modules.report_cards.models import ReportCardStatus
+from app.modules.report_cards import school_stamp
+from app.modules.report_cards.models import ReportCard, ReportCardStatus
 from app.modules.report_cards.principal_comment_policy import (
     require_admin_template_for_performance,
 )
@@ -80,6 +81,10 @@ async def _brand_card(
     tenant_id: UUID,
     card: ReportCardResponse,
 ) -> ReportCardResponse:
+    if card.status == ReportCardStatus.DRAFT:
+        card.has_school_stamp = (
+            await school_stamp.capture_stamp(db, tenant_id)
+        ).asset_id is not None
     await _apply_school_branding(db, tenant_id=tenant_id, cards=[card])
     return card
 
@@ -97,9 +102,22 @@ async def _brand_detail(
 
 
 async def _report_media_response(
-    db: DbSession, *, tenant_id: UUID, student_id: UUID, kind: ReportMediaKind
+    db: DbSession,
+    *,
+    tenant_id: UUID,
+    card: ReportCard,
+    kind: ReportMediaKind,
+    admin_preview: bool = False,
 ) -> Response:
-    result = await read_report_media(db, tenant_id=tenant_id, student_id=student_id, kind=kind)
+    if kind == "stamp":
+        asset_id = card.school_stamp_asset_id
+        if admin_preview and card.status == ReportCardStatus.DRAFT:
+            asset_id = (await school_stamp.capture_stamp(db, tenant_id)).asset_id
+        result = await school_stamp.read_stamp(db, tenant_id, asset_id)
+    else:
+        result = await read_report_media(
+            db, tenant_id=tenant_id, student_id=card.student_id, kind=kind
+        )
     if result is None:
         raise NotFoundException("Report card image not found.")
     data, content_type = result
@@ -122,6 +140,45 @@ student_router = APIRouter(
 CurrentTenantAdmin: TypeAlias = Annotated[TenantAdmin, Depends(get_current_tenant_admin)]
 CurrentParent: TypeAlias = Annotated[Parent, Depends(get_current_parent)]
 CurrentStudent: TypeAlias = Annotated[Student, Depends(get_current_onboarded_student)]
+
+
+@tenant_admin_router.get("/school-stamp")
+async def get_school_stamp(
+    db: DbSession, current_admin: CurrentTenantAdmin, response: Response
+) -> school_stamp.StampState:
+    _prevent_report_card_cache(response)
+    return await school_stamp.get_state(db, current_admin.tenant_id)
+
+
+@tenant_admin_router.get("/school-stamp/image")
+async def preview_school_stamp(
+    asset_id: UUID, db: DbSession, current_admin: CurrentTenantAdmin
+) -> Response:
+    data, mime = await school_stamp.read_stamp(
+        db, current_admin.tenant_id, asset_id, current_only=True
+    )
+    return Response(data, media_type=mime, headers=REPORT_CARD_DATA_HEADERS)
+
+
+@tenant_admin_router.post("/school-stamp")
+async def upload_school_stamp(
+    file: UploadFile, db: DbSession, current_admin: CurrentTenantAdmin, expected: UUID | None = None
+) -> school_stamp.StampState:
+    return await school_stamp.save_stamp(db, current_admin, file, expected)
+
+
+@tenant_admin_router.patch("/school-stamp")
+async def toggle_school_stamp(
+    body: school_stamp.StampToggle, db: DbSession, current_admin: CurrentTenantAdmin
+) -> school_stamp.StampState:
+    return await school_stamp.change_stamp(db, current_admin, body.asset_id, body.enabled)
+
+
+@tenant_admin_router.delete("/school-stamp")
+async def remove_school_stamp(
+    asset_id: UUID, db: DbSession, current_admin: CurrentTenantAdmin
+) -> school_stamp.StampState:
+    return await school_stamp.change_stamp(db, current_admin, asset_id, None)
 
 
 class _GeneratedListParams(TypedDict):
@@ -412,7 +469,7 @@ async def get_tenant_admin_report_card_media(
 ) -> Response:
     card = await ReportCardService.get_viewable_card(db, current_admin, report_card_id)
     return await _report_media_response(
-        db, tenant_id=current_admin.tenant_id, student_id=card.student_id, kind=kind
+        db, tenant_id=current_admin.tenant_id, card=card, kind=kind, admin_preview=True
     )
 
 
@@ -425,7 +482,7 @@ async def get_student_report_card_media(
 ) -> Response:
     card = await ReportCardService.get_viewable_card(db, current_student, report_card_id)
     return await _report_media_response(
-        db, tenant_id=current_student.tenant_id, student_id=card.student_id, kind=kind
+        db, tenant_id=current_student.tenant_id, card=card, kind=kind
     )
 
 
@@ -441,5 +498,5 @@ async def get_parent_report_card_media(
     if card.student_id != student_id:
         raise ForbiddenException("Report card does not belong to this child.")
     return await _report_media_response(
-        db, tenant_id=current_parent.tenant_id, student_id=card.student_id, kind=kind
+        db, tenant_id=current_parent.tenant_id, card=card, kind=kind
     )

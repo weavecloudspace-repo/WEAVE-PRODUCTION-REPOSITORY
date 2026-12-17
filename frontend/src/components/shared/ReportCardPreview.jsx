@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import useStampImage from "./useStampImage.js";
+import { stampCaption } from "../../utils/schoolStamp.js";
 import Badge from "../ui/Badge";
 import LoadingState from "./LoadingState";
 import PageBackAction from "./PageBackAction";
@@ -159,10 +161,12 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
   const reportId = card?.id;
   const loadFallback = useCallback((kind, options) =>
     reportCardService.getReportImage(role, reportId, childId, kind, options), [childId, reportId, role]);
+  const loadStamp = useCallback((signal) => loadFallback("stamp", { signal }), [loadFallback]);
+  const stamp = useStampImage(card?.has_school_stamp ? JSON.stringify([role, childId, reportId, card.status, card.updated_at]) : null, loadStamp);
   const settleMedia = useCallback((kind, src) => setSettled((current) =>
     current[kind] === src ? current : { ...current, [kind]: src }), []);
   const printPending = Boolean(
-    (logo && settled.logo !== logo) || (studentPhoto && settled.passport !== studentPhoto),
+    (card?.has_school_stamp && !stamp.url) || (logo && settled.logo !== logo) || (studentPhoto && settled.passport !== studentPhoto),
   );
   const preview = useRef(null);
   useEffect(() => {
@@ -179,7 +183,7 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
         {card && (
           <div className="flex flex-wrap items-center gap-2">
             {actions}
-            <ReportCardDocumentActions role={role} card={card} childId={childId} printPending={printPending} onPrint={() => window.print()} />
+            <ReportCardDocumentActions stamp={stamp} role={role} card={card} childId={childId} printPending={printPending} onPrint={() => window.print()} />
           </div>
         )}
       </header>
@@ -230,6 +234,18 @@ export default function ReportCardPreview({ role, childId, card, error, loading,
             <div className="min-w-0">
               <h3 className="font-semibold">Principal comment</h3>
               <p className="mt-2 whitespace-pre-wrap break-words text-sm text-text-muted">{card.principal_comment || "No comment recorded."}</p>
+              {card.has_school_stamp && (
+                <div className="mt-4 break-inside-avoid rounded-lg bg-white p-3 text-center text-sm text-slate-900">
+                  {stamp.failed ? (
+                    <button type="button" className="underline" onClick={stamp.retry}>School stamp unavailable. Retry</button>
+                  ) : stamp.url ? (
+                    <>
+                      <img src={stamp.url} alt="School stamp" className="mx-auto max-h-28 max-w-full object-contain" />
+                      <p className="mt-2 font-bold">{stampCaption(card.school_stamp_date)}</p>
+                    </>
+                  ) : <span role="status">Loading school stamp…</span>}
+                </div>
+              )}
             </div>
           </section>
         </article>
