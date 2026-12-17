@@ -1,4 +1,4 @@
-import { ArrowLeft, ListTodo, RefreshCw } from "lucide-react";
+import { ArrowLeft, ListTodo, RefreshCw, Stamp } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
@@ -94,6 +94,13 @@ function AcademicWorkflowShell({
               helper={currentTerm?.display_name || currentTerm?.name || ""}
             />
           </div>
+          {workflow === "report-cards" && (
+            <Link to="/admin/academic/report-cards/school-stamp" state={{ search: searchParams.toString() }}
+              className="inline-flex min-h-9 items-center gap-2 self-start rounded-lg border border-primary/30 bg-primary-soft px-3 text-sm font-semibold text-primary hover:border-primary">
+              <Stamp aria-hidden="true" className="h-4 w-4" />
+              School Stamp
+            </Link>
+          )}
           {showJobs ? (
             <Link
               to={`/admin/academic/${workflow}/jobs`}

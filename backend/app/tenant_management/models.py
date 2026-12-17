@@ -93,6 +93,9 @@ class Tenant(UUIDMixin, TimestampMixin, Base):
     city: Mapped[str | None] = mapped_column(String(100), nullable=True)
     state: Mapped[str | None] = mapped_column(String(100), nullable=True)
     country: Mapped[str] = mapped_column(String(100), nullable=False, server_default="Nigeria")
+    school_stamp_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # ── Account lifecycle & billing snapshot ────────────────────────────────

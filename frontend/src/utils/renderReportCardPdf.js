@@ -3,6 +3,7 @@ import {
   buildAssessmentMatrix,
   formatAssessmentCell,
 } from "./assessmentMatrix.js";
+import { stampCaption } from "./schoolStamp.js";
 import { cleanText } from "./academicDashboard.js";
 import { reportCardIdentity } from "./reportCardIdentity.js";
 import { formatScoreWithMaximum, reportLineMaximum } from "./scoreDisplay.js";
@@ -43,7 +44,7 @@ function identityGroup(group) {
   };
 }
 
-function subjectTable({ columns, rows }) {
+function subjectTable({ columns, rows }, padding) {
   const head = (value, alignment = "left") => ({ text: text(value), bold: true, alignment });
   const mark = (value, bold = false) => ({ text: text(value), alignment: "right", bold });
   return {
@@ -75,13 +76,14 @@ function subjectTable({ columns, rows }) {
       vLineWidth: () => 0,
       paddingLeft: () => 5,
       paddingRight: () => 5,
-      paddingTop: () => 6,
-      paddingBottom: () => 6,
+      paddingTop: () => padding,
+      paddingBottom: () => padding,
     },
   };
 }
 
-export function reportCardPdfDefinition(card, { logo, passport } = {}) {
+export function reportCardPdfDefinition(card, { logo, passport, stamp } = {}) {
+  if (card.has_school_stamp && !stamp) throw new Error("School stamp is unavailable.");
   const matrix = buildAssessmentMatrix(Array.isArray(card.lines) ? card.lines : []);
   const groups = assessmentColumnGroups(matrix);
   const period = `${cleanText(card.academic_session_name, "Session")} · ${cleanText(card.academic_term_name, "Term")} · Version ${card.version ?? 1}`;
@@ -123,15 +125,29 @@ export function reportCardPdfDefinition(card, { logo, passport } = {}) {
       ...(matrix.rows.length
         ? groups.flatMap((group, i) => [
             ...(i ? [{ text: "Subject marks (continued)", style: "section" }] : []),
-            subjectTable(group),
+            subjectTable(group, card.has_school_stamp ? 4 : 6),
           ])
         : [{ text: "No subject marks on this report." }]),
       {
+        // Keep ordinary comments with the stamp. Long comments must still be able to flow.
+        unbreakable: Boolean(card.has_school_stamp) && [card.class_teacher_comment, card.principal_comment]
+          .every((value) => !value || (value.length <= 600 && value.split("\n").length <= 10)),
         columnGap: 18,
         margin: [0, 2, 0, 0],
         columns: [
           [{ text: "Class teacher comment", style: "section" }, { text: text(card.class_teacher_comment, "No comment recorded.") }],
-          [{ text: "Principal comment", style: "section" }, { text: text(card.principal_comment, "No comment recorded.") }],
+          [
+            { text: "Principal comment", style: "section" },
+            { text: text(card.principal_comment, "No comment recorded.") },
+            ...(card.has_school_stamp ? [{
+              unbreakable: true,
+              alignment: "center",
+              stack: [
+                { image: stamp, fit: [136, 76], margin: [0, 9, 0, 4] },
+                { text: stampCaption(card.school_stamp_date), bold: true, fontSize: 10 },
+              ],
+            }] : []),
+          ],
         ],
       },
     ],

@@ -9,7 +9,7 @@ import {
   isStandaloneReportContext,
 } from "../../utils/reportCardPdf.js";
 
-function DocumentActions({ card, role, childId, onPrint, printPending }) {
+function DocumentActions({ card, role, childId, onPrint, printPending, stamp }) {
   const [pdf, setPdf] = useState(null);
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -36,6 +36,7 @@ function DocumentActions({ card, role, childId, onPrint, printPending }) {
       if (controller.signal.aborted) return;
       const { images, missing } = await loadReportCardImages(card, {
         signal: controller.signal,
+        stampBlob: stamp?.blob,
         resolveUrl: reportImageUrl,
         fallback: (kind, options) => reportCardService.getReportImage(role, card.id, childId, kind, options),
       });
@@ -77,7 +78,7 @@ function DocumentActions({ card, role, childId, onPrint, printPending }) {
           </Button>
         )}
         {!pdf ? (
-          <Button type="button" variant="outline" onClick={preparePdf} disabled={preparing || !card?.id}>
+          <Button type="button" variant="outline" onClick={preparePdf} disabled={preparing || !card?.id || (card.has_school_stamp && !stamp?.blob)}>
             <Download aria-hidden="true" className="h-4 w-4" /> {preparing ? "Preparing PDF…" : "Prepare PDF"}
           </Button>
         ) : (
@@ -106,7 +107,7 @@ export default function ReportCardDocumentActions(props) {
   if (role === "teacher") return null;
   const key = JSON.stringify([
     role, childId, card?.id, card?.version, card?.updated_at, card?.is_outdated,
-    card?.school_logo_url, card?.student_passport_photo_url,
+    card?.school_logo_url, card?.student_passport_photo_url, props.stamp?.url, card?.school_stamp_date,
   ]);
   return <DocumentActions key={key} {...props} />;
 }

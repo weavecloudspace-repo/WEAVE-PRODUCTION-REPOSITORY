@@ -34,6 +34,7 @@ from app.modules.realtime.publisher import RealtimePublisher
 from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.subscriptions.subscription_enums import FeatureCode
 from app.modules.teachers.models import TeacherMembership
+from app.modules.report_cards.school_stamp import StampSnapshot, capture_stamp
 from app.modules.tenant_admins.models import TenantAdmin
 from app.shared.mixins import utc_now
 
@@ -69,6 +70,8 @@ async def _claim(db: AsyncSession, job: AcademicJob) -> bool:
         else:
             payload = operations.validate_payload(job.kind, job.payload)
             selected = await operations.select_targets(db, actor, job.kind, payload)
+        if job.kind == "report.publish":
+            job.stamp_snapshot = (await capture_stamp(db, job.tenant_id)).model_dump(mode="json")
         ids = list(dict.fromkeys(selected))
         for offset in range(0, len(ids), 1000):
             await db.execute(
@@ -169,6 +172,16 @@ async def _run_chunk(db: AsyncSession, job: AcademicJob) -> None:
                 before = await reopen_before(db, job, ids)
                 outcomes = await operations.execute_batch(db, actor, job.kind, payload, ids)
                 undo_evidence = await reopen_after(db, job, before, outcomes)
+            elif job.kind == "report.publish":
+                # Old, partially completed jobs predate stamps. Keep the rest unstamped too.
+                outcomes = await operations.execute_batch(
+                    db,
+                    actor,
+                    job.kind,
+                    payload,
+                    ids,
+                    stamp=StampSnapshot.model_validate(job.stamp_snapshot or {}),
+                )
             elif job.kind == "report.generate":
                 outcomes = await operations.execute_batch(
                     db,

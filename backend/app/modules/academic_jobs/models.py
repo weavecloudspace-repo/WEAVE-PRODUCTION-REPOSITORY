@@ -63,6 +63,7 @@ class AcademicJob(TimestampMixin, Base):
     actor_id: Mapped[UUID] = mapped_column(Uuid)
     request_id: Mapped[UUID] = mapped_column(Uuid)
     kind: Mapped[str] = mapped_column(String(32))
+    stamp_snapshot: Mapped[dict | None] = mapped_column(JSONB)
     payload: Mapped[dict] = mapped_column(JSONB)
     class_id: Mapped[UUID] = mapped_column(Uuid)
     academic_session_id: Mapped[UUID] = mapped_column(Uuid)

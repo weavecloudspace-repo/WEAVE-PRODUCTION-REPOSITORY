@@ -135,6 +135,9 @@ class Student(BaseModel):
 
     __tablename__ = "students"
 
+    if TYPE_CHECKING:
+        class_id: Mapped[uuid.UUID | None]  # Projected below after StudentEnrollment is defined.
+
     admission_number: Mapped[str] = mapped_column(String(50), nullable=False)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     first_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -359,8 +362,9 @@ class StudentEnrollment(BaseModel):
         today = date.today()
         return self.started_on <= today and (self.ended_on is None or self.ended_on >= today)
 
-    @is_current.expression
-    def is_current(cls):
+    @is_current.inplace.expression
+    @classmethod
+    def _is_current_expression(cls):
         today = func.current_date()
         return (cls.started_on <= today) & (cls.ended_on.is_(None) | (cls.ended_on >= today))
 

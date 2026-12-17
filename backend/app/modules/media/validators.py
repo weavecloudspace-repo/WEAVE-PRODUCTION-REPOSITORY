@@ -52,7 +52,10 @@ PUBLIC_PURPOSES: Final[set[MediaPurpose]] = {
     MediaPurpose.SCHOOL_LOGO,
 }
 
+STAMP_MAX_BYTES = 2 * 1024 * 1024
+
 PRIVATE_PURPOSES: Final[set[MediaPurpose]] = {
+    MediaPurpose.SCHOOL_STAMP,
     MediaPurpose.STUDENT_PASSPORT,
     MediaPurpose.TEACHER_PASSPORT,
     MediaPurpose.TENANT_ADMIN_PASSPORT,
@@ -146,6 +149,8 @@ def _get_max_size_for_purpose(purpose: MediaPurpose) -> int:
     if purpose == MediaPurpose.SCHOOL_LOGO:
         return _get_max_logo_size_bytes()
 
+    if purpose == MediaPurpose.SCHOOL_STAMP:
+        return STAMP_MAX_BYTES
     if purpose in PASSPORT_PURPOSES:
         return _get_max_passport_size_bytes()
 
@@ -309,7 +314,10 @@ def _validate_dimensions(
 ) -> None:
     """Validate purpose-specific image dimensions."""
 
-    if purpose == MediaPurpose.SCHOOL_LOGO:
+    if purpose == MediaPurpose.SCHOOL_STAMP:
+        min_width = min_height = 64
+        max_width = max_height = 4000
+    elif purpose == MediaPurpose.SCHOOL_LOGO:
         min_width = int(getattr(settings, "MEDIA_MIN_LOGO_WIDTH_PX", 64))
         min_height = int(getattr(settings, "MEDIA_MIN_LOGO_HEIGHT_PX", 64))
         max_width = int(getattr(settings, "MEDIA_MAX_LOGO_WIDTH_PX", 4000))
@@ -417,12 +425,19 @@ async def validate_uploaded_image(
 
     _validate_filename(original_filename)
 
-    file_bytes = await read_upload_bytes(file)
     max_size_bytes = _get_max_size_for_purpose(purpose)
+    file_bytes = (
+        await file.read(max_size_bytes + 1)
+        if purpose == MediaPurpose.SCHOOL_STAMP
+        else await read_upload_bytes(file)
+    )
 
     _validate_size(file_bytes, max_size_bytes=max_size_bytes)
 
-    detected_content_type, width_px, height_px = _detect_image_metadata(file_bytes)
+    try:
+        detected_content_type, width_px, height_px = _detect_image_metadata(file_bytes)
+    except (Image.DecompressionBombError, SyntaxError, EOFError) as exc:
+        raise MediaValidationError("Invalid or oversized image.") from exc
 
     if browser_content_type is not None and browser_content_type != detected_content_type:
         raise MediaValidationError(
@@ -440,6 +455,15 @@ async def validate_uploaded_image(
         width_px=width_px,
         height_px=height_px,
     )
+
+    if purpose == MediaPurpose.SCHOOL_STAMP:
+        try:
+            with Image.open(io.BytesIO(file_bytes)) as image:
+                if getattr(image, "is_animated", False):
+                    raise MediaValidationError("Choose a still image for the school stamp.")
+                image.load()
+        except (OSError, SyntaxError, EOFError) as exc:
+            raise MediaValidationError("Invalid school stamp image.") from exc
 
     extension = _get_effective_extension(
         original_extension=original_extension,
