@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { commentDraft, draftCommentUpdate, selectedCommentTemplate } from "./principalComment.js";
 import ReportCardStudentSearch from "./ReportCardStudentSearch";
 import ReportCardActionMenu from "./ReportCardActionMenu";
 import { reportCardActionOptions, reportCardDisplayStatus } from "./reportCardActionOptions.js";
@@ -84,8 +85,8 @@ const templatesForPerformance = (templates, performance) =>
   activeCommentTemplatesForScore(templates, performance)
     .sort((left, right) => Number(Boolean(right.is_default)) - Number(Boolean(left.is_default)));
 
-const templateOptionsForPerformance = (templates, performance) =>
-  templatesForPerformance(templates, performance).map((item) => ({
+const templateOptions = (matches) =>
+  matches.map((item) => ({
     value: item.id,
     label: commentOptionLabel(item),
     description: `${item.minimum_score}–${item.maximum_score}%${
@@ -128,6 +129,87 @@ function StatusBadge({ value }) {
   return <Badge variant={statusVariant(value)}>{humanize(value)}</Badge>;
 }
 
+function commentHint(draft, matches, disabled, editing) {
+  if (disabled) return "No score available for matching comments.";
+  if (draft.mode === "template") {
+    if (draft.templateId) return "The previous template is unavailable. Choose another comment or review the existing text in Manual.";
+    return matches.length ? "Choose a saved comment to preview it." : "No matching saved comments. Choose Manual to write one.";
+  }
+  if (matches.length) return "This range needs exactly one default. Choose Saved comments or Manual.";
+  return editing
+    ? "No default matches this score. Choose Manual to write a comment."
+    : "No default matches this score. The draft will have no principal comment unless you choose Manual.";
+}
+
+function PrincipalCommentFields({ draft, matches, onChange, disabled, busy, editing = false }) {
+  const selected = selectedCommentTemplate(draft, matches);
+  const sources = [
+    ["default", "Default", "Use my performance-range default"],
+    ["template", "Saved comments", "Choose a matching saved comment"],
+    ["manual", "Manual", "Write a manual comment"],
+  ];
+  return (
+    <fieldset className="min-w-0 space-y-3" disabled={busy}>
+      <legend className="text-sm font-semibold text-text-soft">Comment source</legend>
+      <div className="grid grid-cols-[1fr_1.5fr_1fr] rounded-xl border border-border bg-surface p-1">
+        {sources.map(([mode, label, title]) => (
+          <label key={mode} title={title} className="relative flex min-w-0">
+            <input
+              type="radio"
+              name="principal-comment-source"
+              className="peer sr-only"
+              checked={draft.mode === mode}
+              onChange={() => onChange({ mode })}
+            />
+            <span className="flex min-h-11 w-full cursor-pointer items-center justify-center rounded-lg px-1 text-center text-sm font-medium text-text-soft peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-focus-visible:ring-offset-2">
+              {label}
+            </span>
+          </label>
+        ))}
+      </div>
+      {draft.mode === "manual" ? (
+        <>
+          <label className="grid gap-1.5 text-sm font-medium text-text-soft">
+            Principal comment
+            <textarea
+              className="min-h-28 w-full rounded-xl border border-border bg-surface px-3 py-2 text-base font-normal text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 sm:text-sm"
+              rows={5}
+              maxLength={2000}
+              value={draft.comment}
+              onChange={(event) => onChange({ comment: event.target.value })}
+            />
+          </label>
+          <p className="text-sm text-text-muted">
+            You can switch options without losing this text until you close the form or change students.
+          </p>
+        </>
+      ) : (
+        <>
+          {draft.mode === "template" && matches.length > 0 ? (
+            <SelectControl
+              label="Matching saved comment"
+              value={selected?.id || ""}
+              onChange={(templateId) => onChange({ templateId })}
+              options={templateOptions(matches)}
+              disabled={disabled || busy}
+            />
+          ) : null}
+          <div role="status" className="rounded-xl bg-surface-muted/70 p-3 text-sm text-text-soft">
+            {selected ? (
+              <>
+                <p className="font-semibold">
+                  {selected.is_default ? "Default comment" : "Saved comment"} · {Number(selected.minimum_score)}–{Number(selected.maximum_score)}%
+                </p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-text">{selected.text}</p>
+              </>
+            ) : commentHint(draft, matches, disabled, editing)}
+          </div>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
 function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const { showSuccess, showError, showWarning } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -162,9 +244,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     record_state: ["current", "outdated", "superseded"].includes(initialFilters.record_state) ? initialFilters.record_state : "",
   });
   const [selectedStudent, setSelectedStudent] = useState(null);
-  const [principalMode, setPrincipalMode] = useState("default");
-  const [principalTemplateId, setPrincipalTemplateId] = useState("");
-  const [principalComment, setPrincipalComment] = useState("");
+  const [generationDraft, setGenerationDraft] = useState(commentDraft);
   const [generationError, setGenerationError] = useState("");
   const preview = useReportCardPreview("admin", { enabled: activeTab === "overview" });
   const previewCard = preview.card;
@@ -318,16 +398,16 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       setPrincipalEditor((current) => {
         if (current?.card.id !== principalCardId) return current;
         const prior = current.card;
-        const dirty = current.comment !== (prior.principal_comment || "") ||
-          current.template_id !== (prior.principal_comment_source_template_id || "");
+        const original = commentDraft(prior);
+        const dirty = current.comment !== original.comment || current.templateId !== original.templateId ||
+          current.mode !== original.mode;
         const changed = prior.principal_comment !== card.principal_comment ||
           prior.principal_comment_source_template_id !== card.principal_comment_source_template_id ||
           prior.average_score !== card.average_score;
         return {
           ...current, card,
           conflict: current.conflict || Boolean(card.superseded_at) || card.status !== "draft" || (dirty && changed),
-          comment: dirty ? current.comment : card.principal_comment || "",
-          template_id: dirty ? current.template_id : card.principal_comment_source_template_id || "",
+          ...(dirty ? {} : commentDraft(card)),
         };
       });
     }).catch(() => {});
@@ -366,7 +446,10 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   useEffect(() => {
     setGenerationError("");
-    if (activeTab !== "generate") setSelectedStudent(null);
+    if (activeTab !== "generate") {
+      setSelectedStudent(null);
+      setGenerationDraft(commentDraft());
+    }
   }, [activeTab]);
 
   const sessionOptions = useMemo(
@@ -386,12 +469,12 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   const rows = overview?.items || [];
   const readinessTotal = Number(overview?.total || 0);
-  const generationTemplateOptions = useMemo(
-    () => templateOptionsForPerformance(templates, selectedStudent?.performance_percentage),
+  const generationMatches = useMemo(
+    () => templatesForPerformance(templates, selectedStudent?.performance_percentage),
     [selectedStudent?.performance_percentage, templates],
   );
-  const principalEditorTemplateOptions = useMemo(
-    () => templateOptionsForPerformance(templates, principalEditor?.card?.average_score),
+  const editorMatches = useMemo(
+    () => templatesForPerformance(templates, principalEditor?.card?.average_score),
     [principalEditor?.card?.average_score, templates],
   );
 
@@ -416,21 +499,19 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       academic_term_id: filters.academic_term_id,
       student_id: selectedStudent.student_id,
     };
-    if (principalMode === "default") {
+    if (generationDraft.mode === "default") {
       payload.apply_default_principal_template = true;
-    } else if (principalMode === "template" && principalTemplateId) {
-      payload.principal_template_id = principalTemplateId;
-    } else if (principalMode === "manual" && principalComment.trim()) {
-      payload.principal_comment = principalComment.trim();
+    } else if (generationDraft.mode === "template") {
+      payload.principal_template_id = generationDraft.templateId;
+    } else {
+      payload.principal_comment = generationDraft.comment.trim();
     }
     return payload;
   };
 
   const resetSingleCreate = () => {
     setSelectedStudent(null);
-    setPrincipalTemplateId("");
-    setPrincipalComment("");
-    setPrincipalMode("default");
+    setGenerationDraft(commentDraft());
     setGenerationError("");
   };
 
@@ -444,11 +525,11 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       showWarning("Resolve result or teacher-comment blockers before generating this report.");
       return;
     }
-    if (principalMode === "template" && !principalTemplateId) {
+    if (generationDraft.mode === "template" && !selectedCommentTemplate(generationDraft, generationMatches)) {
       showWarning("Choose a principal comment for this performance range.");
       return;
     }
-    if (principalMode === "manual" && !principalComment.trim()) {
+    if (generationDraft.mode === "manual" && !generationDraft.comment.trim()) {
       showWarning("Enter the principal comment to use.");
       return;
     }
@@ -542,36 +623,21 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
 
   const openPrincipalEditor = (card) => {
     if (!canActOnReport(card, "editComment")) return;
-    setPrincipalEditor({
-      card,
-      template_id: card.principal_comment_source_template_id || "",
-      comment: card.principal_comment || "",
-    });
+    setPrincipalEditor({ card, ...commentDraft(card) });
   };
 
   const savePrincipalComment = async (event) => {
     event.preventDefault();
     if (!principalEditor || principalEditor.conflict || !canActOnReport(principalEditor.card, "editComment")) return;
-    const allowedTemplateIds = new Set(principalEditorTemplateOptions.map((item) => item.value));
-    const selectedTemplate = templates.find(
-      (item) => item.id === principalEditor.template_id && allowedTemplateIds.has(item.id),
-    );
-    if (principalEditor.template_id && !selectedTemplate) {
-      showWarning("Choose a principal comment covering this report's performance percentage.");
-      return;
-    }
-    const text = selectedTemplate?.text || principalEditor.comment.trim();
-    if (!text) {
+    const payload = draftCommentUpdate(principalEditor, editorMatches);
+    if (!payload) {
       showWarning("Choose a matching saved comment or enter a principal comment.");
       return;
     }
     principalRefresh.current?.abort();
     setSaving("principal");
     try {
-      const updated = await reportCardService.updatePrincipalComment(principalEditor.card.id, {
-        principal_comment: text,
-        principal_template_id: selectedTemplate?.id || null,
-      });
+      const updated = await reportCardService.updatePrincipalComment(principalEditor.card.id, payload);
       showSuccess("Principal comment updated on this draft.");
       setPrincipalEditor(null);
       preview.updateCard(updated);
@@ -695,74 +761,47 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
                 disabled={saving === "generate"}
                 onSelect={(student) => {
                   setSelectedStudent(student);
-                  setPrincipalTemplateId("");
-                  setPrincipalComment("");
+                  setGenerationDraft(commentDraft());
                   setGenerationError("");
                 }}
               />
               {selectedStudent && selectedStudent.report_readiness !== "ready" ? (
                 <p className="text-sm text-text-muted">Resolve result or teacher-comment blockers in Broadsheet before generating this report.</p>
               ) : null}
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" onClick={() => generate({ addMore: false })}
-                  disabled={saving === "generate" || selectedStudent?.report_readiness !== "ready"}>
-                  <FilePlus2 className="h-4 w-4" />
-                  {saving === "generate" ? "Creating..." : "Create & Exit"}
-                </Button>
-                <Button type="button" variant="outline" onClick={() => generate({ addMore: true })}
-                  disabled={saving === "generate" || selectedStudent?.report_readiness !== "ready"}>
-                  Create & Add More
-                </Button>
-              </div>
-              {generationError ? (
-                <p role="alert" className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{generationError}</p>
-              ) : null}
             </div>
-
-            <div className="space-y-3 rounded-xl border border-border/70 bg-surface p-4">
-              <p className="font-semibold text-text">Principal comment policy</p>
+            <div className="min-w-0 space-y-3 rounded-xl border border-border/70 bg-surface p-4">
+              <p className="font-semibold text-text">Principal comment</p>
               {selectedStudent ? (
-                <div className="rounded-lg bg-surface-muted/40 px-3 py-2 text-sm text-text-muted">
-                  Overall performance: <span className="font-semibold text-text">{formatPerformanceScore(selectedStudent.performance_percentage)}</span>
-                </div>
-              ) : null}
-              <SelectControl
-                label="Comment source"
-                value={principalMode}
-                onChange={(value) => {
-                  setPrincipalMode(value);
-                  setPrincipalTemplateId("");
-                  setPrincipalComment("");
-                }}
-                options={[
-                  { value: "default", label: "Use my performance-range default" },
-                  { value: "template", label: "Choose another comment in this range" },
-                  { value: "manual", label: "Write a manual comment" },
-                ]}
-              />
-              {principalMode === "template" ? (
-                <SelectControl
-                  label="Matching saved principal comment"
-                  value={principalTemplateId}
-                  onChange={setPrincipalTemplateId}
-                  options={generationTemplateOptions}
-                  disabled={asNumber(selectedStudent?.performance_percentage) === null}
-                  required
-                />
-              ) : null}
-              {principalMode === "manual" ? (
-                <label className="grid gap-1.5 text-sm font-medium text-text-soft">
-                  Principal comment
-                  <textarea
-                    className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary"
-                    rows={5}
-                    maxLength={2000}
-                    value={principalComment}
-                    onChange={(event) => setPrincipalComment(event.target.value)}
+                <>
+                  <div className="rounded-lg bg-surface-muted/70 px-3 py-2 text-sm text-text-soft">
+                    Overall performance: <span className="font-semibold text-text">{formatPerformanceScore(selectedStudent.performance_percentage)}</span>
+                  </div>
+                  <PrincipalCommentFields
+                    draft={generationDraft}
+                    matches={generationMatches}
+                    onChange={(patch) => setGenerationDraft((current) => ({ ...current, ...patch }))}
+                    disabled={asNumber(selectedStudent?.performance_percentage) === null}
+                    busy={saving === "generate"}
                   />
-                </label>
-              ) : null}
+                </>
+              ) : (
+                <p className="text-sm text-text-muted">Select a student to preview the default comment or write your own.</p>
+              )}
             </div>
+          </div>
+          {generationError ? (
+            <p role="alert" className="mt-3 rounded-xl border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{generationError}</p>
+          ) : null}
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
+            <Button type="button" onClick={() => generate({ addMore: false })}
+              disabled={saving === "generate" || selectedStudent?.report_readiness !== "ready"}>
+              <FilePlus2 className="h-4 w-4" />
+              {saving === "generate" ? "Creating..." : "Create & Exit"}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => generate({ addMore: true })}
+              disabled={saving === "generate" || selectedStudent?.report_readiness !== "ready"}>
+              Create & Add More
+            </Button>
           </div>
         </WorkspacePanel>
       </div>
@@ -868,37 +907,35 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
       <Modal
         open={Boolean(principalEditor)}
         title="Edit principal comment"
-        description="Draft principal comments may use only saved wording covering this report's weighted performance percentage."
+        description="Use a saved comment for this score or write your own."
         onClose={() => setPrincipalEditor(null)}
       >
         {principalEditor ? (
           <form className="space-y-4" onSubmit={savePrincipalComment}>
-            <div className="rounded-lg bg-surface-muted/40 px-3 py-2 text-sm text-text-muted">
-              Report performance: <span className="font-semibold text-text">{formatPerformanceScore(principalEditor.card.average_score)}</span>
+            <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-surface-muted/70 px-3 py-2 text-sm font-semibold text-text">
+              <span className="min-w-0 break-words">{principalEditor.card.student_name || principalEditor.card.admission_number || "Report performance"}</span>
+              <span>{formatPerformanceScore(principalEditor.card.average_score)}</span>
             </div>
-            <SelectControl
-              label="Matching saved comment"
-              value={principalEditor.template_id}
-              onChange={(value) => setPrincipalEditor((current) => ({ ...current, template_id: value, comment: "" }))}
-              options={principalEditorTemplateOptions}
-              clearable
+            <PrincipalCommentFields
+              draft={principalEditor}
+              matches={editorMatches}
+              onChange={(patch) => setPrincipalEditor((current) => ({ ...current, ...patch }))}
+              disabled={asNumber(principalEditor.card.average_score) === null}
+              busy={saving === "principal"}
+              editing
             />
-            <label className="grid gap-1.5 text-sm font-medium text-text-soft">
-              Or write a manual principal comment
-              <textarea
-                value={principalEditor.comment}
-                onChange={(event) => setPrincipalEditor((current) => ({ ...current, template_id: "", comment: event.target.value }))}
-                rows={5}
-                maxLength={2000}
-                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-primary"
-              />
-            </label>
             {principalEditor.conflict ? <p role="status" className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-text">
               This report or comment changed while you were editing. Your draft is kept here. Copy any wording you want to keep, then reopen the latest report before saving.
             </p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setPrincipalEditor(null)}>Cancel</Button>
-              <Button type="submit" disabled={principalEditor.conflict || !canActOnReport(principalEditor.card, "editComment")}>{saving === "principal" ? "Saving..." : "Save principal comment"}</Button>
+              <Button
+                type="submit"
+                disabled={principalEditor.conflict || !draftCommentUpdate(principalEditor, editorMatches) ||
+                  !canActOnReport(principalEditor.card, "editComment")}
+              >
+                {saving === "principal" ? "Saving..." : "Save principal comment"}
+              </Button>
             </div>
           </form>
         ) : null}
