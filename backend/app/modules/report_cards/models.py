@@ -1,11 +1,12 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum as PyEnum
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum as SQLEnum,
     ForeignKey,
@@ -157,6 +158,11 @@ class ReportCard(BaseModel):
         ForeignKey("report_cards.id", ondelete="RESTRICT"),
         nullable=True,
     )
+    school_stamp_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("media_assets.id", name="fk_report_cards_school_stamp", ondelete="RESTRICT"),
+    )
+    school_stamp_date: Mapped[date | None] = mapped_column(Date)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

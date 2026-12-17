@@ -19,6 +19,8 @@ from sqlalchemy import (
     Index,
     Boolean,
     BigInteger,
+    LargeBinary,
+    text,
 )
 from datetime import datetime
 from enum import Enum as PyEnum
@@ -40,6 +42,7 @@ class MediaOwnerType(str, PyEnum):
 class MediaPurpose(str, PyEnum):
     """Business purpose of a media asset"""
 
+    SCHOOL_STAMP = "school_stamp"
     SCHOOL_LOGO = "school_logo"
     STUDENT_PASSPORT = "student_passport"
     TEACHER_PASSPORT = "teacher_passport"
@@ -154,6 +157,11 @@ class MediaAsset(BaseModel):
         nullable=False,
         default=MediaStorageProvider.LOCAL,
         server_default=MediaStorageProvider.LOCAL.value,
+    )
+
+    # Never include the object key material in ordinary media queries or responses.
+    stamp_key: Mapped[bytes | None] = mapped_column(
+        LargeBinary, deferred=True, deferred_raiseload=True
     )
 
     bucket: Mapped[str] = mapped_column(
@@ -279,6 +287,15 @@ class MediaAsset(BaseModel):
     )
 
     __table_args__ = (
+        Index(
+            "uq_current_private_tenant_media",
+            "tenant_id",
+            "purpose",
+            unique=True,
+            postgresql_where=text(
+                "is_current AND owner_type = 'tenant' AND visibility = 'private'"
+            ),
+        ),
         Index(
             "ix_media_assets_tenant_owner_purpose_current",
             "tenant_id",

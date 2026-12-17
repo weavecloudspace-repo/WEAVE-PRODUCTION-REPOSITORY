@@ -46,6 +46,8 @@ def _card(tenant_id):
         principal_comment_source_template_id=None,
         version=2,
         replaces_report_card_id=uuid4(),
+        school_stamp_asset_id=uuid4(),
+        school_stamp_date=now.date(),
         published_at=now,
         published_by=uuid4(),
         is_outdated=True,
@@ -194,6 +196,8 @@ async def test_listing_uses_page_wide_batches_and_keeps_versions(monkeypatch, pa
     )
 
     assert total == 225
+    assert all(item.has_school_stamp and item.school_stamp_date for item in items)
+    assert all("school_stamp_asset_id" not in item.model_dump() for item in items)
     assert [item.id for item in items] == [card.id for card in cards]
     assert all(item.version == 2 and item.is_outdated for item in items)
     assert all(item.position == 2 and item.position_out_of == 30 for item in items)

@@ -59,3 +59,15 @@ test("the identity layout keeps student identifiers and academic summary in labe
     ["Synthetic Student", "STUDENT-1", "JSS1 A", "General"], ["0 / 100", "0", "1/18", "—"],
   ]);
 });
+
+test("stamps are mandatory, use the authenticated preview and never use an external URL", async () => {
+  const card = { has_school_stamp: true, school_stamp_url: "https://example.invalid/leak" };
+  await assert.rejects(loadReportCardImages(card), /format or size/);
+  const result = await loadReportCardImages(card, {
+    stampBlob: png,
+    rasterize: async (blob, kind) => { assert.equal(blob, png); return kind; },
+    fetchImage: () => assert.fail("No external stamp fetch"),
+  });
+  assert.equal(result.images.stamp, "stamp");
+  assert.deepEqual(result.missing, []);
+});

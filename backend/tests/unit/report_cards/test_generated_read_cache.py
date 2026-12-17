@@ -142,7 +142,9 @@ async def test_teacher_detail_rechecks_authorization_and_does_not_cache_media(
     teacher = SimpleNamespace(id=uuid4(), tenant_id=uuid4())
     card = _card(teacher.tenant_id)
     row = SimpleNamespace(
-        **card.model_dump(),
+        **card.model_dump(exclude={"status"}),
+        status=ReportCardStatus.PUBLISHED,
+        school_stamp_asset_id=uuid4(),
         class_name_snapshot="JSS1",
         class_arm_snapshot="A",
         department_name_snapshot=None,
@@ -183,6 +185,8 @@ async def test_teacher_detail_rechecks_authorization_and_does_not_cache_media(
     async def request():
         response = Response()
         payload = await teacher_router.get_teacher_report_card(card.id, object(), teacher, response)
+        assert payload.has_school_stamp
+        assert "school_stamp_asset_id" not in payload.model_dump()
         assert response.headers["Cache-Control"] == "no-store"
         return payload
 

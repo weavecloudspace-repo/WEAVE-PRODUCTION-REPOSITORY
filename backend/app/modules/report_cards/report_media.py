@@ -18,7 +18,7 @@ from app.modules.media.models import (
 )
 from app.modules.media.repository import MediaAssetRepository
 
-ReportMediaKind: TypeAlias = Literal["logo", "passport"]
+ReportMediaKind: TypeAlias = Literal["logo", "passport", "stamp"]
 _IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _PASSPORT_URL_DURATION = 300
 _STORAGE_ERRORS = (MediaStorageConfigurationError, CloudflareR2StorageError, OSError, ValueError)
@@ -31,6 +31,8 @@ async def _get_report_media(
     student_id: UUID,
     kind: ReportMediaKind,
 ) -> MediaAsset | None:
+    if kind == "stamp":
+        return None  # Stamps require an authorized issuance binding.
     if kind == "logo":
         owner_type, owner_id = MediaOwnerType.TENANT, tenant_id
         purpose, visibility = MediaPurpose.SCHOOL_LOGO, MediaVisibility.PUBLIC

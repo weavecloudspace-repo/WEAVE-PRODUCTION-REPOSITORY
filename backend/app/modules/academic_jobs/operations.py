@@ -21,6 +21,7 @@ from app.modules.report_cards.bulk_schemas import (
 from app.modules.report_cards.bulk_service import BulkReportCardService
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
 from app.modules.report_cards.schemas import ReportCardGenerateRequest
+from app.modules.report_cards.school_stamp import StampSnapshot
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.bulk_results_router import (
     AdminBulkReopenRequest,
@@ -175,6 +176,7 @@ async def execute_batch(
     payload: AcademicJobPayload,
     target_ids: list[UUID],
     *,
+    stamp: StampSnapshot | None = None,
     undo_evidence: dict[UUID, dict] | None = None,
     refreshed_targets: set[UUID] | None = None,
 ) -> dict[UUID, str | None]:
@@ -198,7 +200,7 @@ async def execute_batch(
         return _complete_outcomes(
             target_ids,
             await BulkReportCardService.publish(
-                db, actor, payload, target_ids=target_ids, commit=False
+                db, actor, payload, target_ids=target_ids, commit=False, stamp=stamp
             ),
         )
     if isinstance(payload, ReportCardBulkArchiveRequest):

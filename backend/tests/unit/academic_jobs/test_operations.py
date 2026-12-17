@@ -10,6 +10,7 @@ from app.modules.academic_jobs import operations
 from app.modules.report_cards.bulk_service import BulkReportCardService
 from app.modules.report_cards.models import ReportCardStatus
 from app.modules.report_cards.repository import ReportCardRepository
+from app.modules.report_cards.school_stamp import StampSnapshot
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics import bulk_results_router as results
 from app.modules.student_academics.models import AcademicResultStatus
@@ -210,13 +211,14 @@ async def test_publish_chunk_does_not_run_on_stale_class_or_commit(monkeypatch):
     monkeypatch.setattr(ReportCardService, "publish", publish)
     monkeypatch.setattr(BulkReportCardService, "_audit", audit)
 
+    stamp = StampSnapshot(asset_id=uuid4())
     outcomes = await operations.execute_batch(
-        db, actor, "report.publish", payload, [in_scope, moved]
+        db, actor, "report.publish", payload, [in_scope, moved], stamp=stamp
     )
 
     assert outcomes[in_scope] is None
     assert outcomes[moved] == "Report card no longer matches this job scope."
-    publish.assert_awaited_once_with(db, actor, in_scope, commit=False)
+    publish.assert_awaited_once_with(db, actor, in_scope, commit=False, stamp=stamp)
     assert audit.await_args.kwargs["action"] == "bulk_publish"
     db.commit.assert_not_awaited()
 

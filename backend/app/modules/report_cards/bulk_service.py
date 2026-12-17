@@ -20,6 +20,7 @@ from app.modules.student_academics.academic_lock import acquire_academic_lifecyc
 from app.modules.student_academics.models import AcademicLifecycleAudit
 from app.modules.student_academics.repository import StudentAcademicRepository
 from app.modules.student_academics.write_guard import ensure_academic_write_window
+from app.modules.report_cards.school_stamp import StampSnapshot, capture_stamp
 from app.modules.tenant_admins.models import TenantAdmin
 
 
@@ -97,6 +98,7 @@ class BulkReportCardService:
         actor: TenantAdmin,
         payload: ReportCardBulkPublishRequest,
         *,
+        stamp: StampSnapshot | None = None,
         target_ids: list[uuid.UUID] | None = None,
         commit: bool = True,
     ) -> BulkActionResponse:
@@ -105,6 +107,8 @@ class BulkReportCardService:
             if target_ids is not None
             else await BulkReportCardService._scope_card_ids(db, actor, payload)
         )
+        if stamp is None:
+            stamp = await capture_stamp(db, actor.tenant_id)
         matched = 0
         processed = 0
         skipped: list[BulkActionSkippedItem] = []
@@ -149,6 +153,7 @@ class BulkReportCardService:
                             actor,
                             card.id,
                             commit=False,
+                            stamp=stamp,
                         )
                         await BulkReportCardService._audit(
                             db,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import html
 import uuid
 from datetime import datetime
@@ -15,6 +16,7 @@ from app.modules.report_cards.report_media import resolve_report_student_passpor
 from app.modules.report_cards.schemas import ReportCardResponse, ReportCardSubjectComponentResponse
 from app.modules.report_cards.service import ReportCardService
 from app.modules.students.models import Student
+from app.modules.report_cards.school_stamp import capture_stamp, read_stamp
 from app.modules.tenant_admins.models import TenantAdmin
 from app.tenant_management.repository import TenantRepository
 
@@ -75,6 +77,24 @@ class ReportCardPrintService:
         if student_id is not None and card.student_id != student_id:
             raise ForbiddenException("Report card does not belong to this child.")
         tenant = await TenantRepository.get_by_id(db, actor.tenant_id)
+
+        stamp_html = ""
+        stamp_id = getattr(card, "school_stamp_asset_id", None)
+        if isinstance(actor, TenantAdmin) and card.status == "draft":
+            stamp_id = (await capture_stamp(db, actor.tenant_id)).asset_id
+        if stamp_id:
+            data, mime = await read_stamp(db, actor.tenant_id, stamp_id)
+            encoded = base64.b64encode(data).decode("ascii")
+            caption = (
+                card.school_stamp_date.strftime("Published %d %B %Y")
+                if card.school_stamp_date
+                else "Preview · Date added on publication"
+            )
+            stamp_html = (
+                f'<div style="text-align:center;break-inside:avoid;margin-top:10px">'
+                f'<img alt="School stamp" style="max-width:160px;max-height:92px" src="data:{mime};base64,{encoded}">'
+                f"<div><strong>{caption}</strong></div></div>"
+            )
 
         school_name = ReportCardPrintService._text(
             tenant.school_name if tenant else None,
@@ -260,7 +280,7 @@ class ReportCardPrintService:
 
       <section class="comments">
         <article class="comment"><h3>Class teacher's comment</h3><p>{teacher_comment}</p></article>
-        <article class="comment"><h3>Principal's comment</h3><p>{principal_comment}</p></article>
+        <article class="comment"><h3>Principal's comment</h3><p>{principal_comment}</p>{stamp_html}</article>
       </section>
 
       <footer>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
@@ -80,6 +81,7 @@ from app.modules.students.repository import (
 )
 from app.modules.subjects.repository import SubjectRepository
 from app.modules.teachers.repository import TeacherRepository
+from app.modules.report_cards.school_stamp import StampSnapshot, capture_stamp
 from app.modules.tenant_admins.models import TenantAdmin
 from app.modules.tma.academic_guard import TMAAcademicGuard
 
@@ -426,7 +428,7 @@ class ReportCardService:
         return principal_comment, None
 
     @staticmethod
-    def _subject_percentage(result, components: list[tuple[object, object]]) -> Decimal | None:
+    def _subject_percentage(result, components: Sequence[tuple[object, object]]) -> Decimal | None:
         possible = sum(
             (Decimal(str(getattr(component, "maximum_score", "0"))) for component, _ in components),
             Decimal("0"),
@@ -622,6 +624,7 @@ class ReportCardService:
                 ),
             )
             for component, score in result_components:
+                assert score is not None  # All component scores were validated above.
                 await ReportCardRepository.create_component(
                     db,
                     ReportCardSubjectComponent(
@@ -1177,7 +1180,7 @@ class ReportCardService:
         db: AsyncSession,
         actor: TenantAdmin,
         *,
-        students: list,
+        students: Sequence,
         class_id: uuid.UUID | None,
         academic_session_id: uuid.UUID,
         academic_term_id: uuid.UUID,
@@ -1269,6 +1272,7 @@ class ReportCardService:
         actor: TenantAdmin,
         report_card_id: uuid.UUID,
         *,
+        stamp: StampSnapshot | None = None,
         commit: bool = True,
     ) -> ReportCardResponse:
         await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
@@ -1358,6 +1362,10 @@ class ReportCardService:
             previous.is_outdated = True
             previous.superseded_at = now
             await ReportCardRepository.save(db, previous)
+        if stamp is None:
+            stamp = await capture_stamp(db, actor.tenant_id)
+        card.school_stamp_asset_id = stamp.asset_id
+        card.school_stamp_date = stamp.publication_date(now)
         card.status = ReportCardStatus.PUBLISHED
         card.published_at = now
         card.published_by = actor.id
@@ -1518,6 +1526,9 @@ class ReportCardService:
             principal_comment_source_template_id=card.principal_comment_source_template_id,
             version=card.version,
             replaces_report_card_id=card.replaces_report_card_id,
+            school_stamp_asset_id=card.school_stamp_asset_id,
+            has_school_stamp=card.school_stamp_asset_id is not None,
+            school_stamp_date=card.school_stamp_date,
             published_at=card.published_at,
             published_by=card.published_by,
             is_outdated=card.is_outdated,
