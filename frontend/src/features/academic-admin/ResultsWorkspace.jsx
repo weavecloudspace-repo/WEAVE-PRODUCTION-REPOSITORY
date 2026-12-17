@@ -38,6 +38,7 @@ import {
   buildAdminComponentScores,
   buildResultSubjectOptions,
   componentScoresForAssignment,
+  currentAssignmentForResultEdit,
   loadClassTeacherAssignments,
 } from "./resultEntryAvailability";
 
@@ -253,7 +254,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       if (!controller.signal.aborted) setAssignmentLoading(false);
     });
     return () => controller.abort();
-  }, [filters.class_id]);
+  }, [filters.class_id, form.result_id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -519,11 +520,15 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     () => classes.map((item) => ({ value: item.id, label: classLabel(item) })),
     [classes],
   );
+  const editAssignment = form.result_id && !assignmentLoading && !assignmentError
+    ? currentAssignmentForResultEdit(assignments, form.serverResult, filters)
+    : null;
+  const entryAssignmentId = form.result_id ? editAssignment?.id || "" : form.teacher_assignment_id;
   const assignmentOptions = useMemo(() => {
     if (form.result_id) {
-      return assignments
-        .filter((item) => item.class_id === filters.class_id)
-        .map((item) => ({ value: item.id, label: assignmentLabel(item) }));
+      return editAssignment
+        ? [{ value: editAssignment.id, label: assignmentLabel(editAssignment) }]
+        : [];
     }
     if (!form.student_id || entryResultsLoading || entryResultsError ||
         studentSubjectLoading || studentSubjectError || assignmentLoading || assignmentError) {
@@ -548,7 +553,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       return [{ value: assignment.id, label: assignmentLabel(assignment) }];
     }).sort((a, b) => a.label.localeCompare(b.label));
   }, [
-    assignments, assignmentError, assignmentLoading,
+    assignments, assignmentError, assignmentLoading, editAssignment,
     entryResults, entryResultsError, entryResultsLoading,
     filters.class_id, form.result_id, form.student_id,
     studentSubjects, studentSubjectError, studentSubjectLoading,
@@ -626,8 +631,8 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
       showWarning("Results can only be edited in the current open session and term.");
       return;
     }
-    if (!form.student_id || !form.teacher_assignment_id || !validateScores()) {
-      if (!form.student_id || !form.teacher_assignment_id) {
+    if (!form.student_id || !entryAssignmentId || !validateScores()) {
+      if (!form.student_id || !entryAssignmentId) {
         showWarning("Select a student and subject assignment.");
       }
       return;
@@ -637,7 +642,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
     try {
       const savedResult = await academicService.saveAdminResult({
         student_id: form.student_id,
-        teacher_assignment_id: form.teacher_assignment_id,
+        teacher_assignment_id: entryAssignmentId,
         academic_session_id: filters.academic_session_id,
         academic_term_id: filters.academic_term_id,
         component_scores: buildAdminComponentScores(assessmentConfig.components, form),
@@ -673,6 +678,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
   };
 
   const editResult = (item) => {
+    setAssignmentLoading(true);
     setForm({
       result_id: item.id,
       serverResult: item,
@@ -838,7 +844,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
               />
               <SelectControl
                 label="Subject assignment"
-                value={form.teacher_assignment_id}
+                value={entryAssignmentId}
                 onChange={(value) => {
                   const assignment = assignments.find((item) => item.id === value);
                   const prior = entryResults.find((item) => item.curriculum_subject_id === assignment?.curriculum_subject_id);
@@ -891,6 +897,12 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
             {entryResultsError || studentSubjectError || assignmentError ? (
               <p className="rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-sm text-error">
                 {entryResultsError || studentSubjectError || assignmentError} Refresh the page before entering another result.
+              </p>
+            ) : null}
+            {form.result_id && !assignmentLoading && !assignmentError && !editAssignment && periodEditable ? (
+              <p role="status" className="rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning">
+                No matching current teacher assignment was found for this result. Check the class’s
+                subject assignment and reopen this draft. The saved marks haven’t changed.
               </p>
             ) : null}
             {!form.result_id && form.student_id && !entryResultsLoading && !entryResultsError ? (
@@ -971,7 +983,7 @@ function ResultsWorkspace({ activeTab, onContextChange }) {
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                disabled={!periodEditable || !limitsConfigured || saving === "result" || form.conflictBlocked || Boolean(form.conflicts?.length)}
+                disabled={!periodEditable || !limitsConfigured || saving === "result" || form.conflictBlocked || Boolean(form.conflicts?.length) || Boolean(form.result_id && !editAssignment)}
                 onClick={() => saveDraft({ addMore: false })}
               >
                 {saving === "result"

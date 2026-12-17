@@ -51,6 +51,25 @@ export const loadClassTeacherAssignments = async (fetchPage, classId) => {
   }
 };
 
+// A result belongs to the curriculum scope, not to a particular teacher.
+export const currentAssignmentForResultEdit = (assignments, result, filters) => {
+  if (
+    !result?.id || !result.tenant_id || !result.curriculum_subject_id ||
+    result.class_id !== filters.class_id ||
+    result.academic_session_id !== filters.academic_session_id ||
+    result.academic_term_id !== filters.academic_term_id
+  ) return null;
+
+  const matches = assignments.filter((assignment) =>
+    assignment.id &&
+    assignment.status === "current" &&
+    assignment.tenant_id === result.tenant_id &&
+    assignment.class_id === result.class_id &&
+    assignment.curriculum_subject_id === result.curriculum_subject_id
+  );
+  return matches.length === 1 ? matches[0] : null;
+};
+
 export const buildResultSubjectOptions = (classSubjects, recordedSubjects) => {
   const byId = new Map();
   for (const subject of [...(classSubjects || []), ...(recordedSubjects || [])]) {
