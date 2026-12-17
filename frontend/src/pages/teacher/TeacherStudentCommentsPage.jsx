@@ -24,7 +24,9 @@ import { parseApiError } from "../../services/api";
 import { reportCommentService } from "../../services/reportCommentService";
 import StudentReadinessConflictsModal from "../../features/academic-admin/StudentReadinessConflictsModal";
 import { teacherReadinessConflicts } from "../../features/academic-admin/reportReadinessConflicts.js";
-import { activeCommentTemplatesForScore } from "../../utils/scoreRanges.js";
+import {
+  openTeacherComment, teacherCommentChoices, teacherCommentSelection,
+} from "../../features/report-comments/teacherCommentEditor.js";
 import { displayTeacherCommentStatus, filterStudentCommentRows } from "../../features/report-comments/filterStudentCommentRows";
 import { teacherBroadsheetCommentTotals } from "../../features/report-comments/teacherBroadsheetCommentTotals";
 
@@ -32,6 +34,11 @@ import { BroadsheetRosterIdentity } from "./BroadsheetStudentPortrait";
 import { BroadsheetResultDrawer } from "./TeacherBroadsheetResultPage";
 
 const PAGE_SIZE = 50;
+const COMMENT_SOURCES = [
+  ["default", "Default"],
+  ["template", "Saved comments"],
+  ["manual", "Manual"],
+];
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
   { value: "needs_attention", label: "Needs my attention" },
@@ -244,7 +251,7 @@ function TeacherStudentCommentsPage() {
           // Keep only the teacher's unsaved wording, not unavailable roster
           // or grade details, and make the editor read-only.
           setEditor((current) => current && ({
-            text: current.text, sourceTemplateId: "", inaccessible: true,
+            text: current.text, mode: "manual", templateId: "", inaccessible: true,
             row: { academic_ready: false },
           }));
         }
@@ -341,44 +348,28 @@ function TeacherStudentCommentsPage() {
   const editorConflict = Boolean(editor?.inaccessible || (editor && scopedRoster && (!editorCurrentRow ||
     JSON.stringify([editor.row.comment, editor.row.academic_ready, editor.row.average]) !==
     JSON.stringify([editorCurrentRow.comment, editorCurrentRow.academic_ready, editorCurrentRow.average]))));
-  const editorTemplateOptions = useMemo(() => {
-    return activeCommentTemplatesForScore(templates, editor?.row?.average)
-      .sort((left, right) => Number(right.is_default) - Number(left.is_default))
-      .map((item) => ({
-        value: item.id,
-        label: commentOptionLabel(item),
-        description: item.is_default
-          ? `Default for ${Number(item.minimum_score)}%–${Number(item.maximum_score)}%`
-          : `${Number(item.minimum_score)}%–${Number(item.maximum_score)}%`,
-      }));
-  }, [editor, templates]);
-
-  const openEditor = (row) => {
-    const suggested = row.suggested_template;
-    setEditor({
-      row,
-      sourceTemplateId: row.comment?.source_template_id || suggested?.id || "",
-      text: row.comment?.comment_text || suggested?.text || "",
-    });
-  };
-
-  const selectTemplate = (templateId) => {
-    const template = templates.find((item) => item.id === templateId);
-    setEditor((current) => ({
-      ...current,
-      sourceTemplateId: templateId,
-      text: template?.text || current.text,
-    }));
-  };
+  const editorChoices = useMemo(
+    () => teacherCommentChoices(templates, editor?.row.average),
+    [templates, editor?.row.average],
+  );
+  const editorTemplateOptions = useMemo(() => editorChoices.map((item) => ({
+    value: item.id,
+    label: commentOptionLabel(item),
+    description: item.is_default
+      ? `Default for ${Number(item.minimum_score)}%–${Number(item.maximum_score)}%`
+      : `${Number(item.minimum_score)}%–${Number(item.maximum_score)}%`,
+  })), [editorChoices]);
+  const selection = teacherCommentSelection(editor, editorChoices);
+  const canSave = Boolean(selection && !busy && !editorConflict);
+  const openEditor = (row) => setEditor(openTeacherComment(row, templates));
 
   const save = async (submit) => {
-    if (!editor || editorConflict || !editor.text.trim() || !editor.row.academic_ready) return;
+    if (!canSave) return;
     setBusy(true);
     const payload = {
       academic_session_id: sessionId,
       academic_term_id: termId,
-      comment_text: editor.text.trim(),
-      source_template_id: editor.sourceTemplateId || null,
+      ...selection,
       expected_updated_at: editor.row.comment?.updated_at ?? null,
     };
     try {
@@ -597,7 +588,7 @@ function TeacherStudentCommentsPage() {
       <Modal
         open={Boolean(editor)}
         title={editor && !editor.inaccessible ? `Teacher comment · ${editor.row.student_name || editor.row.admission_number}` : "Teacher comment"}
-        description="Only saved comments covering this student's overall-performance percentage are shown. Review the final wording before submission."
+        description="Use a saved comment for this score or write your own. Review the wording before submitting."
         onClose={() => !busy && setEditor(null)}
         closeOnOverlay={!busy}
       >
@@ -607,23 +598,69 @@ function TeacherStudentCommentsPage() {
               <span className="text-text-muted">Overall performance</span>
               <p className="font-semibold text-text">{editor.row.average != null ? `${editor.row.average}%` : "—"}</p>
             </div>
-            <SelectField
-              label="My matching comments"
-              value={editor.sourceTemplateId}
-              options={editorTemplateOptions}
-              onChange={selectTemplate}
-              placeholder="Write manually"
-              disabled={!editor.row.academic_ready}
-            />
-            {editor.row.suggested_template ? (
-              <div className="rounded-xl border border-primary/15 bg-primary/5 px-3 py-2 text-xs text-text-muted">
-                <span className="font-semibold text-text">Default suggestion:</span> {editor.row.suggested_template.text}
+            <fieldset disabled={!editor.row.academic_ready} className="min-w-0 space-y-3">
+              <legend className="text-sm font-semibold text-text-soft">Comment source</legend>
+              <div className="grid grid-cols-[1fr_1.5fr_1fr] rounded-xl border border-border bg-surface p-1">
+                {COMMENT_SOURCES.map(([mode, label]) => (
+                  <label key={mode} className="relative flex min-w-0">
+                    <input
+                      className="peer sr-only"
+                      type="radio"
+                      name="teacher-comment-source"
+                      checked={editor.mode === mode}
+                      disabled={busy}
+                      onChange={() => setEditor((current) => ({ ...current, mode }))}
+                    />
+                    <span className="flex min-h-11 w-full cursor-pointer items-center justify-center rounded-lg px-1 text-center text-sm font-medium text-text-soft peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-focus-visible:ring-offset-2 peer-disabled:cursor-default">
+                      {label}
+                    </span>
+                  </label>
+                ))}
               </div>
-            ) : null}
-            <label className="block">
-              <span className="mb-1.5 block text-sm font-semibold text-text-soft">Class-teacher comment</span>
-              <textarea className="input-base min-h-36" maxLength={2000} value={editor.text} disabled={!editor.row.academic_ready} onChange={(event) => setEditor((current) => ({ ...current, text: event.target.value }))} />
-            </label>
+              {editor.mode === "manual" ? (
+                <>
+                  <label className="block">
+                    <span className="mb-1.5 block text-sm font-semibold text-text-soft">Class-teacher comment</span>
+                    <textarea
+                      className="input-base min-h-36"
+                      maxLength={2000}
+                      value={editor.text}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const text = event.target.value;
+                        setEditor((current) => ({ ...current, text }));
+                      }}
+                    />
+                  </label>
+                  {editor.row.academic_ready ? (
+                    <p className="text-sm text-text-muted">You can switch options and return to this text while the editor is open.</p>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {editor.mode === "template" && editorChoices.length > 0 ? (
+                    <SelectField
+                      label="My matching comments"
+                      value={editor.templateId}
+                      options={editorTemplateOptions}
+                      onChange={(templateId) => setEditor((current) => ({ ...current, templateId }))}
+                      placeholder="Choose a saved comment"
+                      disabled={busy || !editor.row.academic_ready}
+                    />
+                  ) : null}
+                  <div role="status" className="rounded-xl bg-surface-muted/70 p-3 text-sm text-text-soft">
+                    {selection ? (
+                      <>
+                        <p className="font-semibold">{editor.mode === "default" ? "Default suggestion" : "Saved comment"}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-text">{selection.comment_text}</p>
+                      </>
+                    ) : editor.mode === "default" ? "No default matches this score. Choose Manual to write a comment."
+                      : editorChoices.length ? "Choose a saved comment to preview it."
+                      : "No saved comments match this score. Choose Manual to write a comment."}
+                  </div>
+                </>
+              )}
+            </fieldset>
             {!editor.row.academic_ready ? (
               <div className="rounded-xl border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-amber-800">This older draft is preserved for review but remains read-only until all expected results are finalized and locked.</div>
             ) : null}
@@ -631,8 +668,8 @@ function TeacherStudentCommentsPage() {
               The saved comment or result readiness changed. Your draft remains here. Copy any wording you want to keep, then close and reopen the editor before saving.
             </p> : null}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button type="button" variant="outline" disabled={busy || editorConflict || !editor.text.trim() || !editor.row.academic_ready} onClick={() => save(false)}>{busy ? "Saving..." : "Save Draft"}</Button>
-              <Button type="button" disabled={busy || editorConflict || !editor.text.trim() || !editor.row.academic_ready} onClick={() => save(true)}>
+              <Button type="button" variant="outline" disabled={!canSave} onClick={() => save(false)}>{busy ? "Saving..." : "Save Draft"}</Button>
+              <Button type="button" disabled={!canSave} onClick={() => save(true)}>
                 <CheckCircle2 className="h-4 w-4" /> {busy ? "Submitting..." : "Submit"}
               </Button>
             </div>
