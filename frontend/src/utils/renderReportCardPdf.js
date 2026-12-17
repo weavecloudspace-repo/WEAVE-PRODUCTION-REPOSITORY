@@ -44,7 +44,7 @@ function identityGroup(group) {
   };
 }
 
-function subjectTable({ columns, rows }) {
+function subjectTable({ columns, rows }, padding) {
   const head = (value, alignment = "left") => ({ text: text(value), bold: true, alignment });
   const mark = (value, bold = false) => ({ text: text(value), alignment: "right", bold });
   return {
@@ -76,8 +76,8 @@ function subjectTable({ columns, rows }) {
       vLineWidth: () => 0,
       paddingLeft: () => 5,
       paddingRight: () => 5,
-      paddingTop: () => 6,
-      paddingBottom: () => 6,
+      paddingTop: () => padding,
+      paddingBottom: () => padding,
     },
   };
 }
@@ -125,10 +125,13 @@ export function reportCardPdfDefinition(card, { logo, passport, stamp } = {}) {
       ...(matrix.rows.length
         ? groups.flatMap((group, i) => [
             ...(i ? [{ text: "Subject marks (continued)", style: "section" }] : []),
-            subjectTable(group),
+            subjectTable(group, card.has_school_stamp ? 4 : 6),
           ])
         : [{ text: "No subject marks on this report." }]),
       {
+        // Keep ordinary comments with the stamp. Long comments must still be able to flow.
+        unbreakable: Boolean(card.has_school_stamp) && [card.class_teacher_comment, card.principal_comment]
+          .every((value) => !value || (value.length <= 600 && value.split("\n").length <= 10)),
         columnGap: 18,
         margin: [0, 2, 0, 0],
         columns: [

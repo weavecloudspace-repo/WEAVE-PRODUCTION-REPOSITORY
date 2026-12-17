@@ -92,6 +92,9 @@ test("the PDF keeps the stamp with its frozen date and identifies drafts", async
   assert.match(JSON.stringify(reportCardPdfDefinition(card, { stamp })), /Date added on publication/);
   const issued = { ...card, status: "published", school_stamp_date: "2026-12-18" };
   const definition = reportCardPdfDefinition(issued, { stamp });
+  assert.equal(definition.content.at(-1).unbreakable, true);
+  const long = reportCardPdfDefinition({ ...issued, principal_comment: "A line\n".repeat(120) }, { stamp });
+  assert.equal(long.content.at(-1).unbreakable, false);
   const block = definition.content.at(-1).columns[1].at(-1);
   assert.equal(block.unbreakable, true);
   assert.equal(block.stack[0].image, stamp);
