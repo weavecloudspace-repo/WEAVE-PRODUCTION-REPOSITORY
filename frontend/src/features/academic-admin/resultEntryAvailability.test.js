@@ -7,6 +7,7 @@ import {
   buildAdminComponentScores,
   buildResultSubjectOptions,
   componentScoresForAssignment,
+  currentAssignmentForResultEdit,
   loadClassTeacherAssignments,
 } from "./resultEntryAvailability.js";
 
@@ -124,4 +125,57 @@ test("admin save omits TMA marks while preserving manual zero and explicit clear
     { assessment_component_id: "manual-zero", score: 0 },
     { assessment_component_id: "manual-clear", score: null },
   ]);
+});
+
+const ccaPeriod = { class_id: "jss2-a", academic_session_id: "session", academic_term_id: "term" };
+const ccaResult = {
+  ...ccaPeriod,
+  id: "existing-result",
+  tenant_id: "school-a",
+  curriculum_subject_id: "cca",
+  teacher_assignment_id: "old-assignment",
+  components: [{ assessment_component_id: "ca1", score: 0 }],
+};
+const ccaReplacement = {
+  id: "new-assignment",
+  tenant_id: ccaResult.tenant_id,
+  class_id: ccaResult.class_id,
+  curriculum_subject_id: ccaResult.curriculum_subject_id,
+  status: "current",
+};
+
+test("editing an inherited CCA result resolves the replacement without changing the draft", () => {
+  const original = structuredClone(ccaResult);
+  const current = currentAssignmentForResultEdit([
+    { ...ccaReplacement, id: ccaResult.teacher_assignment_id, status: "ended" },
+    ccaReplacement,
+  ], ccaResult, ccaPeriod);
+  assert.equal(current?.id, "new-assignment");
+  assert.deepEqual(ccaResult, original);
+  assert.equal(currentAssignmentForResultEdit([
+    { ...ccaReplacement, id: ccaResult.teacher_assignment_id },
+  ], ccaResult, ccaPeriod)?.id, "old-assignment");
+});
+
+test("editing fails closed for a missing, unrelated, or ambiguous teacher assignment", () => {
+  assert.equal(currentAssignmentForResultEdit([
+    { ...ccaReplacement, status: "scheduled" },
+    { ...ccaReplacement, tenant_id: "school-b" },
+    { ...ccaReplacement, class_id: "jss2-b" },
+    { ...ccaReplacement, curriculum_subject_id: "different-cca-entry" },
+  ], ccaResult, ccaPeriod), null);
+  assert.equal(currentAssignmentForResultEdit([
+    ccaReplacement, { ...ccaReplacement, id: "ambiguous" },
+  ], ccaResult, ccaPeriod), null);
+  assert.equal(currentAssignmentForResultEdit([ccaReplacement], ccaResult, {
+    ...ccaPeriod, academic_term_id: "another-term",
+  }), null);
+});
+
+test("the locked edit field and save payload use the resolved assignment without removing the version check", () => {
+  const workspace = readFileSync(new URL("./ResultsWorkspace.jsx", import.meta.url), "utf8");
+  assert.match(workspace, /currentAssignmentForResultEdit\(assignments, form\.serverResult, filters\)/);
+  assert.match(workspace, /value=\{entryAssignmentId\}/);
+  assert.match(workspace, /teacher_assignment_id: entryAssignmentId,/);
+  assert.match(workspace, /expected_updated_at: form\.serverResult\?\.updated_at/);
 });
