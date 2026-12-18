@@ -250,6 +250,7 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
   const previewCard = preview.card;
   const [principalEditor, setPrincipalEditor] = useState(null);
   const [revisionTarget, setRevisionTarget] = useState(null);
+  const [rankReview, setRankReview] = useState(null);
   const [saving, setSaving] = useState("");
   const [loading, setLoading] = useState(true);
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -557,15 +558,23 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
     return true;
   };
 
-  const publish = async (card) => {
+  const publish = async (card, confirmation) => {
     if (!canActOnReport(card, "publish")) return;
     setSaving(card.id);
     try {
-      await reportCardService.publishReportCard(card.id);
+      await reportCardService.publishReportCard(card.id, confirmation);
+      setRankReview(null);
       showSuccess("Report card published as the current official version.");
       if (preview.cardId === card.id) preview.close();
       await Promise.all([loadCards(), loadOverview()]);
     } catch (requestError) {
+      const impact = requestError?.response?.data;
+      if (requestError?.response?.status === 409 &&
+          impact?.conflict_code === "report_rank_confirmation" && impact.rank_confirmation) {
+        setRankReview({ card, impact, changed: Boolean(confirmation) });
+        return;
+      }
+      setRankReview(null);
       showError(getErrorMessage(requestError, "Could not publish report card."));
       await refreshLifecycleConflict(requestError);
     } finally {
@@ -938,6 +947,43 @@ function ReportCardsWorkspace({ activeTab, onContextChange }) {
               </Button>
             </div>
           </form>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(rankReview)}
+        title={rankReview?.impact.is_revision ? "Publish this revision?" : "Update class positions?"}
+        description="Review the class positions before publishing."
+        onClose={() => { if (!saving) setRankReview(null); }}
+        closeOnOverlay={!saving}
+        showClose={!saving}
+        footer={rankReview ? (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" disabled={Boolean(saving)} onClick={() => setRankReview(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="success"
+              disabled={!canActOnReport(rankReview.card, "publish")}
+              onClick={() => publish(rankReview.card, rankReview.impact.rank_confirmation)}>
+              {saving ? "Publishing…" : rankReview.impact.affected_count ? "Publish and update positions" : "Publish revision"}
+            </Button>
+          </div>
+        ) : null}
+      >
+        {rankReview ? (
+          <div className="space-y-3 text-sm" aria-live="polite">
+            {rankReview.changed ? <p role="alert" className="text-warning">The report or rankings changed. Review the new details before confirming.</p> : null}
+            <p className="font-semibold">
+              {rankReview.card.student_name || rankReview.card.admission_number || "Student"}
+              {" · Position "}{rankReview.impact.position} of {rankReview.impact.position_out_of}
+            </p>
+            <p>
+              {rankReview.impact.affected_count
+                ? `Weave will reissue ${rankReview.impact.affected_count} other report ${rankReview.impact.affected_count === 1 ? "card" : "cards"} with updated positions. Classmates’ marks and comments will stay the same.`
+                : "No other published report cards will change."}
+            </p>
+            <p className="text-text-muted">No position alerts will be sent.</p>
+          </div>
         ) : null}
       </Modal>
 

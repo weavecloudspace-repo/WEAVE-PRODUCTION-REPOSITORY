@@ -202,6 +202,7 @@ async def test_publish_chunk_does_not_run_on_stale_class_or_commit(monkeypatch):
         **{**period, "class_id": uuid4()},
     )
     publish = AsyncMock()
+    db.flush = AsyncMock()
     audit = AsyncMock()
     monkeypatch.setattr(operations, "ensure_entitlement", AsyncMock())
     monkeypatch.setattr(ReportCardService, "_lock_academic_evidence", AsyncMock())
@@ -209,6 +210,11 @@ async def test_publish_chunk_does_not_run_on_stale_class_or_commit(monkeypatch):
         ReportCardRepository, "get_by_id", AsyncMock(side_effect=[original, moved_card])
     )
     monkeypatch.setattr(ReportCardService, "publish", publish)
+    monkeypatch.setattr(BulkReportCardService, "_scope_cards", AsyncMock(return_value=[]))
+    reconcile = AsyncMock()
+    monkeypatch.setattr(
+        "app.modules.report_cards.bulk_service.PublicationRanks.reconcile", reconcile
+    )
     monkeypatch.setattr(BulkReportCardService, "_audit", audit)
 
     stamp = StampSnapshot(asset_id=uuid4())
@@ -218,7 +224,11 @@ async def test_publish_chunk_does_not_run_on_stale_class_or_commit(monkeypatch):
 
     assert outcomes[in_scope] is None
     assert outcomes[moved] == "Report card no longer matches this job scope."
-    publish.assert_awaited_once_with(db, actor, in_scope, commit=False, stamp=stamp)
+    publish.assert_awaited_once_with(
+        db, actor, in_scope, commit=False, stamp=stamp, defer_batch_ranking=True
+    )
+    reconcile.assert_awaited_once()
+    assert reconcile.await_args.kwargs["batch_ids"] == {in_scope}
     assert audit.await_args.kwargs["action"] == "bulk_publish"
     db.commit.assert_not_awaited()
 

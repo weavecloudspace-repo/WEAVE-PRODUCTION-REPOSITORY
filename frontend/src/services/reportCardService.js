@@ -90,9 +90,10 @@ export const reportCardService = {
     );
     return rememberRecord(reportCardsById, response);
   },
-  publishReportCard: async (reportCardId) => {
+  publishReportCard: async (reportCardId, rankConfirmation) => {
     const response = await api.post(
       `/tenant-admin/academic/report-cards/${reportCardId}/publish`,
+      rankConfirmation ? { rank_confirmation: rankConfirmation } : undefined,
     );
     return rememberRecord(reportCardsById, response);
   },

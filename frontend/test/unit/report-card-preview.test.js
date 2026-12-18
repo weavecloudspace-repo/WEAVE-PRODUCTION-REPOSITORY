@@ -103,3 +103,43 @@ test("opening a report focuses the preview, not the back button", async () => {
   assert.doesNotMatch(preview, /<PageBackAction[^>]*ref=/);
   assert.match(backAction, /focus-visible:ring-2/);
 });
+
+test("only an explicit admin confirmation retries a publication with its current ranking token", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const source = await read("features/academic-admin/ReportCardsWorkspace.jsx");
+  const requests = [];
+  let review;
+  const card = { id: "corrected" };
+  const publish = runInNewContext(
+    source.slice(source.indexOf("const publish = async"), source.indexOf("const regenerate = async")) + "\npublish",
+    {
+      reportCardService: {
+        async publishReportCard(id, confirmation) {
+          requests.push([id, confirmation]);
+          if (confirmation === "current") return;
+          const data = { conflict_code: "report_rank_confirmation", affected_count: 2,
+            rank_confirmation: confirmation ? "current" : "previous" };
+          throw Object.assign(new Error("Review required"), { response: { status: 409, data } });
+        },
+      },
+      canActOnReport: () => true,
+      setSaving() {},
+      setRankReview: (value) => { review = value; },
+      showSuccess() {},
+      loadCards() {},
+      loadOverview() {},
+      preview: {},
+    },
+  );
+  await publish(card);
+  assert.equal(requests.length, 1);
+  assert.equal(review.impact.affected_count, 2);
+  await publish(review.card, review.impact.rank_confirmation);
+  assert.equal(review.changed, true);
+  await publish(review.card, review.impact.rank_confirmation);
+  assert.deepEqual(requests, [["corrected", undefined], ["corrected", "previous"], ["corrected", "current"]]);
+  assert.equal(review, null);
+  for (const page of ["student/StudentReportCardsPage", "parent/ParentReportCardsPage"]) {
+    assert.doesNotMatch(await read(`pages/${page}.jsx`), /rankReview|rank_confirmation|publishReportCard/);
+  }
+});
