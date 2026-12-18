@@ -31,6 +31,10 @@ class OutputBase(BaseModel):
         return normalize_class_name(value) or value
 
 
+class ReportPublicationConfirmation(InputBase):
+    rank_confirmation: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class ReportCardGenerateRequest(InputBase):
     student_id: uuid.UUID | None = None
     class_id: uuid.UUID | None = None

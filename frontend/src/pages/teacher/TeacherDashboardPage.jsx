@@ -243,17 +243,17 @@ function TeacherDashboardPage() {
                 to="/teacher/students"
               />
               <DashboardMetricCard
-                label="Finalized results"
+                label="Submitted results"
                 value={metrics?.stats?.result_rows_submitted ?? "—"}
-                description="Completed result rows available to you"
+                description="Includes approved and locked results"
                 icon={CheckCircle2}
                 tone="success"
                 to="/teacher/results"
               />
               <DashboardMetricCard
-                label="Pending results"
+                label="Pending submission"
                 value={metrics?.stats?.pending_score_rows ?? "—"}
-                description="Awaiting finalization by the school"
+                description="Draft results awaiting submission"
                 icon={FilePenLine}
                 tone="warning"
                 to="/teacher/results"

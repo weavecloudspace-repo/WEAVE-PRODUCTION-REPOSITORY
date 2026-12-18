@@ -31,6 +31,13 @@ from app.modules.teachers.models import Teacher, TeacherAccount
 from app.tenant_management.models import SubscriptionPlan
 
 
+SUBMISSION_STAGES = (
+    AcademicResultStatus.SUBMITTED,
+    AcademicResultStatus.APPROVED,
+    AcademicResultStatus.LOCKED,
+)
+
+
 class MetricsService:
     """Business logic for dashboard metrics and cache orchestration."""
 
@@ -68,7 +75,7 @@ class MetricsService:
         rows = (
             await db.execute(
                 select(ReportCard.status, func.count(ReportCard.id).label("value"))
-                .where(ReportCard.tenant_id == tenant_id)
+                .where(ReportCard.tenant_id == tenant_id, ReportCard.superseded_at.is_(None))
                 .group_by(ReportCard.status)
             )
         ).all()
@@ -88,7 +95,7 @@ class MetricsService:
                 )
                 .join(AcademicSession, AcademicSession.id == ReportCard.academic_session_id)
                 .join(AcademicTerm, AcademicTerm.id == ReportCard.academic_term_id)
-                .where(ReportCard.tenant_id == tenant_id)
+                .where(ReportCard.tenant_id == tenant_id, ReportCard.superseded_at.is_(None))
                 .group_by(AcademicSession.name, AcademicTerm.name)
                 .order_by(AcademicSession.name.asc(), AcademicTerm.name.asc())
             )
@@ -170,7 +177,7 @@ class MetricsService:
                     Teacher.staff_id,
                     func.count(StudentSubjectResult.id).label("total_rows"),
                     func.count(StudentSubjectResult.id)
-                    .filter(StudentSubjectResult.status == AcademicResultStatus.SUBMITTED)
+                    .filter(StudentSubjectResult.status.in_(SUBMISSION_STAGES))
                     .label("submitted_rows"),
                 )
                 .select_from(Teacher)
@@ -216,7 +223,7 @@ class MetricsService:
                     Subject.name,
                     func.count(StudentSubjectResult.id).label("total_rows"),
                     func.count(StudentSubjectResult.id)
-                    .filter(StudentSubjectResult.status == AcademicResultStatus.SUBMITTED)
+                    .filter(StudentSubjectResult.status.in_(SUBMISSION_STAGES))
                     .label("submitted_rows"),
                 )
                 .join(Subject, Subject.id == StudentSubjectResult.subject_id)
@@ -283,7 +290,7 @@ class MetricsService:
                 .where(
                     StudentSubjectResult.tenant_id == tenant_id,
                     StudentSubjectResult.teacher_membership_id == teacher_id,
-                    StudentSubjectResult.status == AcademicResultStatus.SUBMITTED,
+                    StudentSubjectResult.status == AcademicResultStatus.LOCKED,
                 )
                 .group_by(AcademicSession.name, AcademicTerm.name)
                 .order_by(AcademicSession.name.asc(), AcademicTerm.name.asc())
@@ -581,9 +588,6 @@ class MetricsService:
             assignment_count = await MetricsRepository.active_teacher_assignment_count(
                 db, tenant_id=tenant_id, teacher_id=teacher_id
             )
-            submitted_results = await MetricsRepository.submitted_result_count_for_teacher(
-                db, tenant_id=tenant_id, teacher_id=teacher_id
-            )
             teacher_grade_rows = await MetricsRepository.teacher_grade_counts(
                 db, tenant_id=tenant_id, teacher_id=teacher_id
             )
@@ -615,19 +619,23 @@ class MetricsService:
                 item.label: int(item.value or 0) for item in result_status_distribution
             }
             result_rows_total = sum(status_counts.values())
-            result_rows_submitted = status_counts.get(AcademicResultStatus.SUBMITTED.value, 0)
+            result_rows_submitted = sum(
+                status_counts.get(stage.value, 0) for stage in SUBMISSION_STAGES
+            )
+            locked = status_counts.get(AcademicResultStatus.LOCKED.value, 0)
             result_rows_draft = status_counts.get(AcademicResultStatus.DRAFT.value, 0)
             return DashboardMetricsResponse(
                 stats={
                     "total_classes": len(class_rows),
                     "assigned_subjects": assignment_count,
                     "total_notices": len(own_notice_ids),
-                    "results_submitted": submitted_results,
-                    "results_published": submitted_results,
+                    "results_submitted": result_rows_submitted,
+                    "results_published": locked,
+                    "result_rows_locked": locked,
                     "result_rows_total": result_rows_total,
                     "result_rows_submitted": result_rows_submitted,
                     "result_rows_draft": result_rows_draft,
-                    "pending_score_rows": max(result_rows_total - result_rows_submitted, 0),
+                    "pending_score_rows": result_rows_draft,
                     "result_completion_percent": MetricsService._percent(
                         result_rows_submitted, result_rows_total
                     ),

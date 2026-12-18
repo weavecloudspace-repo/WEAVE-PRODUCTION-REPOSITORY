@@ -170,11 +170,13 @@ class MetricsRepository:
                     MetricsRepository._count_subquery(
                         ReportCard,
                         ReportCard.tenant_id == tenant_id,
+                        ReportCard.superseded_at.is_(None),
                     ).label("report_cards_generated"),
                     MetricsRepository._count_subquery(
                         ReportCard,
                         ReportCard.tenant_id == tenant_id,
                         ReportCard.status == ReportCardStatus.PUBLISHED,
+                        ReportCard.superseded_at.is_(None),
                     ).label("report_cards_published"),
                     MetricsRepository._count_subquery(
                         Student,
@@ -380,21 +382,6 @@ class MetricsRepository:
         )
 
     @staticmethod
-    async def submitted_result_count_for_teacher(
-        db: AsyncSession,
-        *,
-        tenant_id: uuid.UUID,
-        teacher_id: uuid.UUID,
-    ) -> int:
-        return await MetricsRepository.count(
-            db,
-            StudentSubjectResult,
-            StudentSubjectResult.tenant_id == tenant_id,
-            StudentSubjectResult.teacher_membership_id == teacher_id,
-            StudentSubjectResult.status == AcademicResultStatus.SUBMITTED,
-        )
-
-    @staticmethod
     async def teacher_grade_counts(
         db: AsyncSession,
         *,
@@ -407,6 +394,7 @@ class MetricsRepository:
                 .where(
                     StudentSubjectResult.tenant_id == tenant_id,
                     StudentSubjectResult.teacher_membership_id == teacher_id,
+                    StudentSubjectResult.status == AcademicResultStatus.LOCKED,
                 )
                 .group_by(StudentSubjectResult.grade)
             )

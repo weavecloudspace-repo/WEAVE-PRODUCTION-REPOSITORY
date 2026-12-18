@@ -211,7 +211,9 @@ async def test_full_class_ranking_repairs_legacy_partial_but_leaves_published_ra
     assert (other_card.position, other_card.position_out_of) == (1, 2)
     official = await w.db.get(ReportCard, first.id, populate_existing=True)
     assert (official.position, official.position_out_of) == (1, 1)
-    assert [call.args[1].id for call in writes.await_args_list] == [other_card.id]
+    writes.assert_not_awaited()  # one flush for every changed draft
+    await w.db.refresh(other_card)
+    assert (other_card.position, other_card.position_out_of) == (1, 2)
 
 
 @pytest.mark.asyncio
