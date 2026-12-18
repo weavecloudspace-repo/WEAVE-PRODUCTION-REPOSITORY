@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select
 
-from app.core.exceptions import BadRequestException
+from app.core.exceptions import BadRequestException, ConflictException
 from app.modules.academic_jobs import operations
 from app.modules.report_cards.comment_models import StudentTermTeacherComment, TeacherCommentStatus
 from app.modules.report_cards.comment_service import ReportCommentService
@@ -91,7 +91,12 @@ async def test_reopen_correct_and_replace_published_card(tma_world):
     second = await ReportCardService.regenerate(w.db, w.admin, first.id)
     assert second.version == first.version + 1
     assert second.average_score == Decimal("80")
-    await ReportCardService.publish(w.db, w.admin, second.id)
+    with pytest.raises(ConflictException) as review:
+        await ReportCardService.publish(w.db, w.admin, second.id)
+    assert review.value.payload["affected_count"] == 0
+    await ReportCardService.publish(
+        w.db, w.admin, second.id, rank_confirmation=review.value.payload["rank_confirmation"]
+    )
 
     await w.db.refresh(first_snapshot)
     assert first_snapshot.status == ReportCardStatus.PUBLISHED

@@ -50,6 +50,8 @@ from app.modules.report_cards.principal_comment_policy import (
 )
 from app.modules.report_cards.overview_batch import ReportOverviewBatch
 from app.modules.report_cards.publication_guard import require_finalized_class_positions
+from app.modules.report_cards.rank_reissue import PublicationRanks
+from app.modules.report_cards.ranking_policy import _dense_rank
 from app.modules.report_cards.repository import (
     ReportCardMetadata,
     ReportCardRepository,
@@ -251,19 +253,6 @@ class ReportCardService:
         if missing_names:
             raise BadRequestException(f"Missing locked scores for: {', '.join(missing_names)}")
         return expected, applicable, missing_names
-
-    @staticmethod
-    def _dense_rank(values: list[tuple[uuid.UUID, Decimal]]) -> dict[uuid.UUID, int]:
-        sorted_values = sorted(values, key=lambda item: item[1], reverse=True)
-        ranks: dict[uuid.UUID, int] = {}
-        current_rank = 0
-        previous_score: Decimal | None = None
-        for student_id, score in sorted_values:
-            if previous_score is None or score != previous_score:
-                current_rank += 1
-                previous_score = score
-            ranks[student_id] = current_rank
-        return ranks
 
     @staticmethod
     async def _teacher_name_for_result(
@@ -655,15 +644,13 @@ class ReportCardService:
             academic_session_id,
             academic_term_id,
         )
-        ranks = ReportCardService._dense_rank(
-            [(card.student_id, card.average_score) for card in cards]
-        )
+        ranks = _dense_rank([(card.student_id, card.average_score) for card in cards])
         for card in cards:
             if card.status != ReportCardStatus.DRAFT:
                 continue
             card.position = ranks.get(card.student_id)
             card.position_out_of = len(cards)
-            await ReportCardRepository.save(db, card)
+        await db.flush()
 
     @staticmethod
     async def generate(
@@ -1273,6 +1260,8 @@ class ReportCardService:
         report_card_id: uuid.UUID,
         *,
         stamp: StampSnapshot | None = None,
+        rank_confirmation: str | None = None,
+        defer_batch_ranking: bool = False,
         commit: bool = True,
     ) -> ReportCardResponse:
         await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
@@ -1302,12 +1291,9 @@ class ReportCardService:
         expected_ids = {item.curriculum_subject_id for item in expected}
         lines = await ReportCardRepository.list_lines(db, actor.tenant_id, card.id)
         line_curriculum_ids: set[uuid.UUID] = set()
+        ready_by_id = {result.id: result for result in ready_results}
         for line in lines:
-            result = await StudentAcademicRepository.get_result_by_id(
-                db,
-                actor.tenant_id,
-                line.student_subject_result_id,
-            )
+            result = ready_by_id.get(line.student_subject_result_id)
             if result is None or result.status != AcademicResultStatus.LOCKED:
                 raise BadRequestException("Report source results must remain locked.")
             if result.total_score != line.total_score:
@@ -1357,7 +1343,23 @@ class ReportCardService:
             card.academic_session_id,
             card.academic_term_id,
         )
+        if card.class_id is None or (previous is not None and previous.class_id != card.class_id):
+            raise BadRequestException("Resolve the report class before publishing this revision.")
         now = datetime.now(timezone.utc)
+        if defer_batch_ranking:
+            if commit:
+                raise ValueError("Only an uncommitted bulk chunk can defer ranking.")
+        else:
+            ranks = PublicationRanks(
+                await ReportCardRepository.list_current_cards_for_class_period(
+                    db,
+                    actor.tenant_id,
+                    card.class_id,
+                    card.academic_session_id,
+                    card.academic_term_id,
+                )
+            )
+            await ranks.reconcile(db, actor, card, now, confirmation=rank_confirmation)
         if previous is not None and previous.id != card.id:
             previous.is_outdated = True
             previous.superseded_at = now

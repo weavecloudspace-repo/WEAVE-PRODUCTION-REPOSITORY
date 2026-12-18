@@ -28,6 +28,7 @@ from app.modules.report_cards.report_media import (
 from app.modules.report_cards.schemas import (
     ReportCardListResponse,
     ReportCardPrincipalCommentUpdate,
+    ReportPublicationConfirmation,
     ReportCardResponse,
 )
 from app.modules.report_cards.service import ReportCardService
@@ -337,8 +338,14 @@ async def publish_report_card(
     report_card_id: UUID,
     db: DbSession,
     current_admin: CurrentTenantAdmin,
+    confirmation: ReportPublicationConfirmation | None = None,
 ) -> ReportCardResponse:
-    card = await ReportCardService.publish(db, current_admin, report_card_id)
+    card = await ReportCardService.publish(
+        db,
+        current_admin,
+        report_card_id,
+        rank_confirmation=confirmation.rank_confirmation if confirmation else None,
+    )
     return await _brand_card(db, tenant_id=current_admin.tenant_id, card=card)
 
 

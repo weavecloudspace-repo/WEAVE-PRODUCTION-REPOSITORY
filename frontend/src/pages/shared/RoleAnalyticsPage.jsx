@@ -175,9 +175,9 @@ const roleCopy = {
     insightLabel: "Finalized result average",
     trendKey: "performance_trend",
     metricCards: [
-      { key: "result_completion_percent", label: "Result availability", suffix: "%", icon: CheckCircle2, tone: "success", description: "Academic result rows available for review" },
-      { key: "pending_score_rows", label: "Pending result rows", icon: FileText, tone: "warning", description: "Result rows not finalized by the school yet" },
-      { key: "result_rows_submitted", label: "Finalized result rows", icon: BarChart3, tone: "primary", description: "Completed academic result rows visible to you" },
+      { key: "result_completion_percent", label: "Submission progress", suffix: "%", icon: CheckCircle2, tone: "success", description: "Includes submitted, approved and locked results" },
+      { key: "pending_score_rows", label: "Pending submission", icon: FileText, tone: "warning", description: "Draft results awaiting submission" },
+      { key: "result_rows_locked", label: "Finalized results", icon: BarChart3, tone: "primary", description: "Locked results included in your performance trend" },
       { key: "assigned_subjects", label: "Assignments", icon: BookOpen, tone: "accent", description: "Active teaching assignments" },
     ],
     charts: [

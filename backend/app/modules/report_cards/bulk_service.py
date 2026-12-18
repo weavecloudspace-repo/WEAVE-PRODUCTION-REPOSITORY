@@ -14,6 +14,7 @@ from app.modules.report_cards.bulk_schemas import (
     ReportCardBulkReopenRequest,
 )
 from app.modules.report_cards.models import ReportCard, ReportCardStatus
+from app.modules.report_cards.rank_reissue import PublicationRanks
 from app.modules.report_cards.repository import ReportCardRepository
 from app.modules.report_cards.service import ReportCardService
 from app.modules.student_academics.academic_lock import acquire_academic_lifecycle_lock
@@ -22,6 +23,7 @@ from app.modules.student_academics.repository import StudentAcademicRepository
 from app.modules.student_academics.write_guard import ensure_academic_write_window
 from app.modules.report_cards.school_stamp import StampSnapshot, capture_stamp
 from app.modules.tenant_admins.models import TenantAdmin
+from app.shared.mixins import utc_now
 
 
 BULK_REPORT_LIFECYCLE_BATCH_SIZE = 50
@@ -118,8 +120,8 @@ class BulkReportCardService:
                 # The route's write-window lock was released by the prior commit.
                 await ensure_academic_write_window(db, tenant_id=actor.tenant_id)
             batch_ids = card_ids[start : start + BULK_REPORT_LIFECYCLE_BATCH_SIZE]
-            if target_ids is not None:
-                await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
+            await ReportCardService._lock_academic_evidence(db, actor.tenant_id)
+            issued: list[ReportCard] = []
             for card_id in batch_ids:
                 card = await ReportCardRepository.get_by_id(
                     db,
@@ -127,9 +129,7 @@ class BulkReportCardService:
                     card_id,
                     lock=target_ids is not None,
                 )
-                if target_ids is not None and not BulkReportCardService._matches_frozen_scope(
-                    card, payload
-                ):
+                if not BulkReportCardService._matches_frozen_scope(card, payload):
                     skipped.append(
                         BulkActionSkippedItem(
                             id=card_id, reason="Report card no longer matches this job scope."
@@ -154,6 +154,7 @@ class BulkReportCardService:
                             card.id,
                             commit=False,
                             stamp=stamp,
+                            defer_batch_ranking=True,
                         )
                         await BulkReportCardService._audit(
                             db,
@@ -163,9 +164,25 @@ class BulkReportCardService:
                             previous_status=previous,
                             new_status=ReportCardStatus.PUBLISHED,
                         )
+                    issued.append(card)
                     processed += 1
                 except (BadRequestException, NotFoundException) as exc:
                     skipped.append(BulkActionSkippedItem(id=card_id, reason=str(exc)))
+            # Only successful savepoints contribute new marks. Reconcile once before the
+            # chunk commits so several corrections never create intermediate peer revisions.
+            if issued:
+                ranks = PublicationRanks(
+                    await BulkReportCardService._scope_cards(db, actor, payload)
+                )
+                await ranks.reconcile(
+                    db,
+                    actor,
+                    issued[0],
+                    utc_now(),
+                    confirmation=None,
+                    batch_ids={row.id for row in issued},
+                )
+                await db.flush()
             if commit:
                 await db.commit()
 

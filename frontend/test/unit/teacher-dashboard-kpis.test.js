@@ -79,8 +79,8 @@ test("subject teachers see four useful KPI cards even without class-teacher duti
     [
       ["Assigned subjects", 1],
       ["Subject classes", 3],
-      ["Finalized results", 18],
-      ["Pending results", 7],
+      ["Submitted results", 18],
+      ["Pending submission", 7],
     ],
   );
   assert.ok(

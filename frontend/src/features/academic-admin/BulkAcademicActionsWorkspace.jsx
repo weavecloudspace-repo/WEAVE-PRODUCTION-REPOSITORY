@@ -408,6 +408,11 @@ function BulkAcademicActionsWorkspace({
               placeholder="Explain why this class-wide lifecycle change is needed"
             />
           </label>
+        ) : pendingAction?.id === "publish" ? (
+          <p className="text-sm text-text-muted">
+            Weave will recalculate class positions and reissue affected reports.
+            Classmates’ marks and comments stay the same. No position alerts will be sent.
+          </p>
         ) : pendingAction?.id === "generate" ? (
           <p className="text-sm text-text-muted">
             New drafts use the matching default principal comment when available. Refreshed drafts keep manual comments and recheck saved templates. If no template matches, the comment is left blank for review. This job does not publish reports.
