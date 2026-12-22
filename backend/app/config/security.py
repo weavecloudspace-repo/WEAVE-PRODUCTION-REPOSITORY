@@ -135,7 +135,8 @@ def create_access_token(
 
     to_encode = data.copy()
 
-    expire = datetime.now(timezone.utc) + (
+    issued_at = datetime.now(timezone.utc)
+    expire = issued_at + (
         expires_delta
         or timedelta(
             minutes=(60 if settings.ENV == "dev" else settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -144,6 +145,7 @@ def create_access_token(
 
     to_encode.update(
         {
+            "iat": issued_at,
             "exp": expire,
             "token_type": "access",
             "jti": token_jti or generate_token_jti(),

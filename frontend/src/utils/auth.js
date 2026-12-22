@@ -26,9 +26,7 @@ export const getStoredTokenPayload = () => {
 
 export const getValidTokenPayload = () => {
   const payload = getStoredTokenPayload();
-  const expiresAt = payload?.exp ? payload.exp * 1000 : null;
-
-  if (!payload || !expiresAt || expiresAt <= Date.now()) {
+  if (!payload || !authSession.isTokenValid()) {
     return null;
   }
 
