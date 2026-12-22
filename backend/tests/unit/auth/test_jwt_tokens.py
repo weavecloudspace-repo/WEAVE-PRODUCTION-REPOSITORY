@@ -44,7 +44,10 @@ def test_create_access_token_contains_expiration_claim() -> None:
         algorithms=[settings.ALGORITHM],
     )
 
-    assert "exp" in payload
+    assert isinstance(payload["iat"], int)
+    assert isinstance(payload["exp"], int)
+    expected_minutes = 60 if settings.ENV == "dev" else settings.ACCESS_TOKEN_EXPIRE_MINUTES
+    assert payload["exp"] - payload["iat"] == expected_minutes * 60
 
 
 @pytest.fixture()

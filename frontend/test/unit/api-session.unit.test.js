@@ -215,3 +215,76 @@ test("AI payment verification distinguishes unpaid and provider unavailable from
   );
   assert.match(getErrorMessage(new TypeError("Failed to fetch")), /reach the server/i);
 });
+
+test("scheduled refresh uses server token lifetime despite a device clock ahead", async () => {
+  const originalNow = Date.now;
+  const issuedAt = Math.floor(originalNow() / 1000);
+  let refreshCalls = 0;
+  const harness = installBrowserHarness({
+    fetchImpl: async () => {
+      refreshCalls++;
+      return jsonResponse(200, { access_token: createJwt({
+        sid: "clock-skew", jti: "replacement-" + refreshCalls,
+        iat: issuedAt, exp: issuedAt + 300,
+      }) });
+    },
+  });
+  try {
+    Date.now = () => originalNow() + 10 * 60 * 1000;
+    const { authSession, authRefreshCoordinator } = await importFreshApi();
+    const token = createJwt({ sid: "clock-skew", jti: "original", iat: issuedAt, exp: issuedAt + 300 });
+    authSession.setToken(token);
+    assert.equal(authSession.isTokenValid(), true);
+    const timer = [...harness.window.__timers.values()][0];
+    assert.ok(timer.delay > 224_000 && timer.delay <= 225_000, String(timer.delay));
+    assert.equal(await authRefreshCoordinator.refresh({ trigger: "visibility" }), token);
+    assert.equal(refreshCalls, 0);
+
+    // Force one scheduled callback, as if its timer had elapsed. A successful
+    // rotation must schedule another normal interval, rather than a 0ms loop.
+    timer.callback();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(refreshCalls, 1);
+    assert.equal(harness.window.__timers.size, 1);
+    const next = [...harness.window.__timers.values()][0];
+    assert.ok(next.delay > 224_000 && next.delay <= 225_000, String(next.delay));
+    assert.equal(authSession.isTokenValid(), true);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("legacy expired credentials cannot schedule a zero-delay refresh loop", async () => {
+  const harness = installBrowserHarness();
+  const { authSession } = await importFreshApi();
+  authSession.setToken(createJwt({ exp: Math.floor(Date.now() / 1000) - 600 }));
+  assert.equal([...harness.window.__timers.values()][0].delay, 15_000);
+  assert.equal(authSession.isTokenValid(), false);
+});
+
+test("short token lifetimes use an adaptive proactive-refresh window", async () => {
+  const harness = installBrowserHarness();
+  const { authSession } = await importFreshApi();
+  const issuedAt = Math.floor(Date.now() / 1000);
+  authSession.setToken(createJwt({ iat: issuedAt, exp: issuedAt + 60 }));
+  const timer = [...harness.window.__timers.values()][0];
+  assert.ok(timer.delay > 44_000 && timer.delay <= 45_000, String(timer.delay));
+});
+
+test("changing device wall clock does not invalidate a freshly anchored token", async () => {
+  const originalNow = Date.now;
+  installBrowserHarness();
+  const { authSession } = await importFreshApi();
+  const issuedAt = Math.floor(originalNow() / 1000);
+  authSession.setToken(createJwt({ iat: issuedAt, exp: issuedAt + 300 }));
+  try {
+    Date.now = () => originalNow() + 86_400_000;
+    assert.equal(authSession.isTokenValid(), true);
+    Date.now = () => originalNow() - 86_400_000;
+    assert.equal(authSession.isTokenValid(), true);
+    authSession.clearToken();
+    assert.equal(authSession.isTokenValid(), false);
+  } finally {
+    Date.now = originalNow;
+  }
+});
