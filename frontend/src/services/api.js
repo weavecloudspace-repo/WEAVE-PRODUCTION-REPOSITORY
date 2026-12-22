@@ -39,6 +39,8 @@ const NETWORK_ERROR_MESSAGE =
 const TECHNICAL_ERROR_PATTERN =
   /traceback|sql|sqlalchemy|asyncpg|psycopg|uuid|pydantic|stack trace|internal server error|syntax error/i;
 const REFRESH_BEFORE_EXPIRY_MS = 75 * 1000;
+const MIN_SCHEDULED_REFRESH_DELAY_MS = 15 * 1000;
+let tokenClock = null;
 
 let refreshRetryDelay = 2000;
 let refreshTimerId = null;
@@ -118,6 +120,58 @@ const decodeTokenPayload = (token) => {
   }
 };
 
+// JWT issuance and expiry are on the server's clock. Anchor freshly issued
+// tokens to elapsed monotonic time rather than the device's wall clock.
+const tokenLifetimeMs = (payload) =>
+  Number.isFinite(payload?.iat) && Number.isFinite(payload?.exp) &&
+  payload.exp > payload.iat
+    ? (payload.exp - payload.iat) * 1000
+    : null;
+
+const refreshLeadMs = (payload) => {
+  const lifetime = tokenLifetimeMs(payload);
+  return lifetime === null
+    ? REFRESH_BEFORE_EXPIRY_MS
+    : Math.min(REFRESH_BEFORE_EXPIRY_MS, lifetime / 4);
+};
+
+const remainingTokenMs = (token, { incoming = false } = {}) => {
+  const payload = decodeTokenPayload(token);
+  if (!Number.isFinite(payload?.exp)) return null;
+  const now = globalThis.performance.now();
+  if (tokenClock?.token === token) return tokenClock.deadline - now;
+
+  const lifetime = tokenLifetimeMs(payload);
+  if (incoming && lifetime !== null) {
+    // An incoming token is issued by the server or carries the coordinator's
+    // current revision. Bound delayed cross-tab messages by the previous anchor.
+    if (tokenClock && payload.sid && tokenClock.sid === payload.sid) {
+      const estimatedServerNow = tokenClock.expiresAt - (tokenClock.deadline - now);
+      return Math.min(lifetime, payload.exp * 1000 - estimatedServerNow);
+    }
+    return lifetime;
+  }
+  // A legacy or restored token has no receipt anchor in this document.
+  return payload.exp * 1000 - Date.now();
+};
+
+const anchorIncomingToken = (token) => {
+  if (tokenClock?.token === token) return;
+  const payload = decodeTokenPayload(token);
+  const lifetime = tokenLifetimeMs(payload);
+  if (lifetime === null) {
+    tokenClock = null;
+    return;
+  }
+  const remaining = remainingTokenMs(token, { incoming: true });
+  tokenClock = {
+    token,
+    sid: payload.sid,
+    expiresAt: payload.exp * 1000,
+    deadline: globalThis.performance.now() + remaining,
+  };
+};
+
 const getStoredRememberPreference = () =>
   localStorage.getItem(REMEMBER_KEY) === "true";
 
@@ -190,13 +244,14 @@ const scheduleAccessTokenRefresh = (token) => {
   clearRefreshTimer();
 
   const payload = decodeTokenPayload(token);
-  const expiresAt = payload?.exp ? payload.exp * 1000 : null;
+  const remaining = remainingTokenMs(token);
+  if (remaining === null) return;
 
-  if (!expiresAt) return;
-
+  // Even a legacy token, skewed clock, or very short token lifetime must
+  // never create an immediate successful-refresh loop.
   const refreshInMs = Math.max(
-    expiresAt - Date.now() - REFRESH_BEFORE_EXPIRY_MS,
-    0,
+    remaining - refreshLeadMs(payload),
+    MIN_SCHEDULED_REFRESH_DELAY_MS,
   );
 
   refreshTimerId = window.setTimeout(() => {
@@ -426,18 +481,25 @@ export const clearStoredSecurityBlockState = () => {
 export const authSession = {
   getToken: () => sessionStorage.getItem(ACCESS_TOKEN_KEY),
 
+  isTokenValid: (token = authSession.getToken()) => {
+    const remaining = remainingTokenMs(token);
+    return remaining !== null && remaining > 0;
+  },
+
   setToken: (token, { remember = true } = {}) => {
     removeStoredValue(LEGACY_TOKEN_KEY);
     setStoredRememberPreference(remember);
     clearRefreshTimer();
 
     if (!token) {
+      tokenClock = null;
       sessionStorage.removeItem(ACCESS_TOKEN_KEY);
       notifyAuthTokenListeners(null);
       return;
     }
 
     refreshRetryDelay = 2000;
+    anchorIncomingToken(token);
     sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
     scheduleAccessTokenRefresh(token);
     notifyAuthTokenListeners(token);
@@ -445,6 +507,7 @@ export const authSession = {
 
   clearToken: () => {
     clearRefreshTimer();
+    tokenClock = null;
     sessionStorage.removeItem(ACCESS_TOKEN_KEY);
     removeStoredValue(LEGACY_TOKEN_KEY);
     notifyAuthTokenListeners(null);
@@ -693,8 +756,10 @@ export const authRefreshCoordinator = createAuthRefreshCoordinator({
   getToken: authSession.getToken,
   getIdentity: tokenIdentity,
   isFresh: (token) => {
-    const expiresAt = decodeTokenPayload(token)?.exp * 1000;
-    return Number.isFinite(expiresAt) && expiresAt > Date.now() + REFRESH_BEFORE_EXPIRY_MS;
+    const remaining = remainingTokenMs(token, {
+      incoming: token !== authSession.getToken(),
+    });
+    return remaining !== null && remaining > refreshLeadMs(decodeTokenPayload(token));
   },
   transport: requestRefresh,
   applyToken: (token) => authSession.setToken(token, {
